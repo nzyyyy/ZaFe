@@ -1,6 +1,9 @@
 import AppKit
+import ImageIO
 import SwiftData
+import SwiftUI
 import Testing
+import UniformTypeIdentifiers
 @testable import ZaFeKit
 
 private final class MemoryDefaults: UserDefaults, @unchecked Sendable {
@@ -206,6 +209,7 @@ struct LibraryTests {
             #expect(note.title == "标题")
             #expect(note.body == "长期内容\n第二行")
             store.updateNote(note, title: "修改后的标题", body: "再次编辑\n保留换行")
+            #expect(store.flush())
             let image = try #require(store.records.first { $0.id == imageID })
             #expect(try store.imageData(for: image) == png)
         }
@@ -537,20 +541,20 @@ struct LibraryTests {
             #expect(controller.quickSelection == controller.quickRecords.last?.id)
             controller.moveQuickSelection(-1)
             #expect(controller.quickSelection == controller.quickRecords.first?.id)
-            let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller })
+            let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller } as? QuickPanel)
             #expect(panel.styleMask.contains(.resizable))
             #expect(!panel.isOpaque)
             #expect(panel.backgroundColor == .clear)
             #expect(panel.alphaValue == 1)
-            let glass = try #require(panel.contentView as? NSGlassEffectView)
+            let glass = try #require(panel.glassView)
             #expect(glass.style == .clear)
             #expect(glass.cornerRadius == QuickPanel.cornerRadius)
-            let content = try #require(glass.contentView)
+            let content = try #require(panel.contentView?.subviews.compactMap { $0 as? NSHostingView<QuickPanelView> }.first)
             #expect(!content.isOpaque)
             #expect(content.alphaValue == 1)
             panel.setFrame(target, display: false)
             panel.contentView?.layoutSubtreeIfNeeded()
-            #expect(content.frame == glass.bounds)
+            #expect(content.frame == panel.contentView?.bounds)
             controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
             #expect(QuickPanel.savedFrame(in: library.settings.defaults) == target)
             controller.newNote()
@@ -805,6 +809,294 @@ struct LibraryTests {
         #expect(captured?.modifiers == 6144)
         #expect(captured?.label == "⌃⌥Space")
         #expect(!button.recording)
+    }
+
+    @Test func rowPresentationAvoidsDuplicateTitlesAndUsesDeletionLabels() throws {
+        let record = try LibraryRecord(kind: .text, isClipboard: true, body: "标题\n第二行\n第三行", now: now)
+        #expect(record.displayTitle == "标题")
+        #expect(record.subtitle == "第二行 第三行")
+        #expect(record.deletionTitle == "彻底删除")
+        record.isFavorite = true
+        #expect(record.deletionTitle == "移到最近删除")
+        let singleLine = try LibraryRecord(kind: .text, isClipboard: true, body: "只有一行", now: now)
+        #expect(singleLine.subtitle.isEmpty)
+    }
+
+    @Test func textToNotePreservesSourceAndClipboardDeduplication() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let source = try store.capture(.text("标题\n完整正文"), now: now)
+        let note = try #require(store.makeNote(from: source))
+        #expect(note.id != source.id)
+        #expect(note.kind == .note)
+        #expect(!note.isClipboard)
+        #expect(note.body == source.body)
+        #expect(store.records.count == 2)
+        #expect(store.makeNote(from: note) == nil)
+        let copiedAgain = try store.capture(.text("标题\n完整正文"), now: now.addingTimeInterval(30))
+        #expect(copiedAgain.id == source.id)
+        #expect(store.records.count == 2)
+    }
+
+    @Test func batchFavoriteAndMixedDeleteKeepUnselectedRecordsAndOriginalFiles() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let ordinary = try store.capture(.text("ordinary"))
+        let note = try #require(store.newNote())
+        let unselected = try #require(store.newNote())
+        let original = try library.file()
+        let file = try #require(store.addFiles([original]))
+        store.setFavorite([ordinary.id, note.id], true)
+        #expect(ordinary.isFavorite && note.isFavorite)
+        store.setFavorite([ordinary.id, note.id], false)
+        #expect(!ordinary.isFavorite && !note.isFavorite)
+
+        store.delete([ordinary.id, note.id, file.id], now: now)
+        #expect(!store.records.contains { $0.id == ordinary.id })
+        #expect(note.deletedAt == now)
+        #expect(file.deletedAt == now)
+        #expect(unselected.deletedAt == nil)
+        #expect(FileManager.default.fileExists(atPath: original.path))
+        store.restore([note.id, file.id])
+        #expect(note.deletedAt == nil && file.deletedAt == nil)
+    }
+
+    @Test func managerNoteCreationStaysInManager() throws {
+        let application = NSApplication.shared
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let pasteboard = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+        let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard,
+                                       temporaryContent: TemporaryContentStore(directory: library.root.appendingPathComponent("Content")))
+        controller.clipboard.stop()
+        defer {
+            controller.stop()
+            for window in application.windows where !existingWindows.contains(ObjectIdentifier(window)) { window.close() }
+        }
+        controller.newNote(origin: .manager)
+        let note = try #require(store.records.first)
+        #expect(controller.quickDetail == nil)
+        #expect(controller.mainFilter == .notes)
+        #expect(controller.mainSelection == note.id)
+        #expect(controller.mainSelectedIDs == [note.id])
+        #expect(!application.windows.contains { $0 is QuickPanel && $0.delegate === controller })
+        controller.editNote(note, origin: .manager)
+        #expect(controller.quickDetail == nil)
+        #expect(controller.mainSelection == note.id)
+    }
+
+    @Test func addingFilesReturnsToTheOriginatingView() throws {
+        let application = NSApplication.shared
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let pasteboard = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+        let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard,
+                                       temporaryContent: TemporaryContentStore(directory: library.root.appendingPathComponent("Content")))
+        controller.clipboard.stop()
+        defer {
+            controller.stop()
+            for window in application.windows where !existingWindows.contains(ObjectIdentifier(window)) { window.close() }
+        }
+        controller.quickFilter = .favorites
+        controller.quickQuery = "旧搜索"
+        let quickFile = try library.file("quick.txt")
+        #expect(controller.addFiles([quickFile], origin: .quickPanel))
+        let quickRecord = try #require(store.records.first { $0.references.first?.path == quickFile.path })
+        #expect(controller.quickFilter == .files)
+        #expect(controller.quickQuery.isEmpty)
+        #expect(controller.quickSelection == quickRecord.id)
+        #expect(application.windows.contains { $0 is QuickPanel && $0.delegate === controller && $0.isVisible })
+
+        let managerFile = try library.file("manager.txt")
+        #expect(controller.addFiles([managerFile], origin: .manager))
+        let managerRecord = try #require(store.records.first { $0.references.first?.path == managerFile.path })
+        #expect(controller.mainFilter == .files)
+        #expect(controller.mainSelection == managerRecord.id)
+        #expect(!application.windows.contains { $0 is QuickPanel && $0.delegate === controller && $0.isVisible })
+    }
+
+    @Test func explicitCopyUpdatesCopyTimeWithoutReorderingAndFailurePreservesIt() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store(inMemory: false)
+        let captured = Date.now.addingTimeInterval(-60)
+        let text = try store.capture(.text("copy timestamp"), now: captured)
+        let originalTouch = text.touchedAt
+        let pasteboard = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let monitor = ClipboardMonitor(store: store, pasteboard: pasteboard)
+        #expect(monitor.copy(text))
+        #expect(try #require(text.lastCopiedAt) > captured)
+        #expect(text.touchedAt == originalTouch)
+        let persistedCopyTime = try #require(text.lastCopiedAt)
+        let reopened = try library.store(inMemory: false)
+        #expect(reopened.records.first { $0.id == text.id }?.lastCopiedAt == persistedCopyTime)
+        monitor.poll()
+        #expect(store.records.count == 1)
+
+        let file = try library.file()
+        let files = try store.capture(.files([file]), now: captured)
+        let failedCopyTime = files.lastCopiedAt
+        try FileManager.default.removeItem(at: file)
+        #expect(!monitor.copy(files))
+        #expect(files.lastCopiedAt == failedCopyTime)
+    }
+
+    @Test func noticesExpireOnlyForLatestSuccess() async throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try LibraryStore(directory: library.root.appendingPathComponent("Library"), settings: library.settings,
+                                     inMemory: true, noticeSuccessDuration: .milliseconds(20))
+        store.notify("已复制", level: .success)
+        #expect(store.notice?.level == .success)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(store.notice == nil)
+        store.notify("警告", level: .warning)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(store.notice?.message == "警告")
+        store.notify("短暂成功", level: .success)
+        store.notify("新的错误", level: .error)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(store.notice?.message == "新的错误")
+        store.clearNotice()
+        #expect(store.notice == nil)
+    }
+
+    @Test func noteChangesSaveAfterDebounceAndFlushImmediately() async throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let directory = library.root.appendingPathComponent("Library")
+        let store = try LibraryStore(directory: directory, settings: library.settings, inMemory: false,
+                                     noteSaveDelay: .milliseconds(20))
+        let note = try #require(store.newNote())
+        store.updateNote(note, title: "第一版")
+        store.updateNote(note, title: "最终标题", body: "防抖正文")
+        try await Task.sleep(for: .milliseconds(80))
+        let reopened = try LibraryStore(directory: directory, settings: library.settings, inMemory: false)
+        #expect(reopened.records.first?.title == "最终标题")
+        #expect(reopened.records.first?.body == "防抖正文")
+        let reopenedNote = try #require(reopened.records.first)
+        reopened.updateNote(reopenedNote, body: "立即保存")
+        #expect(reopened.flush())
+        let reopenedAgain = try LibraryStore(directory: directory, settings: library.settings, inMemory: false)
+        #expect(reopenedAgain.records.first?.body == "立即保存")
+    }
+
+    @Test func previewDragAndImageExportUseExternalRepresentations() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let text = try store.capture(.text("标题\n正文"))
+        let png = try samplePNG()
+        let image = try store.capture(.image(png))
+        let original = try library.file()
+        let files = try store.capture(.files([original]))
+        let pasteboard = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setString("保留剪贴板", forType: .string)
+        let temporary = TemporaryContentStore(directory: library.root.appendingPathComponent("Content"))
+        let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard, temporaryContent: temporary)
+        controller.clipboard.stop()
+        defer { controller.stop() }
+
+        let textPreview = try #require(controller.previewItemURLs(for: text).first)
+        #expect(textPreview.pathExtension == "txt")
+        #expect(try String(contentsOf: textPreview, encoding: .utf8) == text.body)
+        let imagePreview = try #require(controller.previewItemURLs(for: image).first)
+        #expect(imagePreview.pathExtension == "png")
+        #expect(try Data(contentsOf: imagePreview) == png)
+        #expect(try controller.previewItemURLs(for: files) == [original])
+
+        let textWriter = try #require(controller.draggingWriters(for: text).first as? NSString)
+        #expect(textWriter as String == text.body)
+        let imageWriter = try #require(controller.draggingWriters(for: image).first as? NSPasteboardItem)
+        #expect(imageWriter.data(forType: .png) == png)
+        #expect(imageWriter.string(forType: .fileURL) == imagePreview.absoluteString)
+        #expect(try controller.draggingWriters(for: files).count == 1)
+        #expect(pasteboard.string(forType: .string) == "保留剪贴板")
+
+        let exported = library.root.appendingPathComponent("exported.png")
+        let metadata = try temporary.exportImage(image, to: exported, store: store)
+        #expect(metadata.fileExtension == "png")
+        #expect(try Data(contentsOf: exported) == png)
+        #expect(store.records.count == 3)
+        #expect(pasteboard.string(forType: .string) == "保留剪贴板")
+    }
+
+    @Test func selectionReconciliationAndDeletionRequestsAreScoped() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let text = try store.capture(.text("visible"))
+        let note = try #require(store.newNote())
+        let pasteboard = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard,
+                                       temporaryContent: TemporaryContentStore(directory: library.root.appendingPathComponent("Content")))
+        controller.clipboard.stop()
+        defer { controller.stop() }
+        controller.quickSelection = text.id
+        controller.reconcileMainSelection()
+        #expect(controller.mainSelectedIDs.count == 1)
+        #expect(controller.quickSelection == text.id)
+        controller.mainSelectedIDs = [text.id, note.id]
+        controller.reconcileMainSelection()
+        #expect(controller.mainSelectedIDs == [text.id, note.id])
+        controller.mainQuery = "no matches"
+        controller.reconcileMainSelection()
+        #expect(controller.mainSelectedIDs.isEmpty)
+        #expect(controller.mainSelection == nil)
+
+        controller.requestDeletion(of: [text], origin: .quickPanel)
+        #expect(controller.pendingDeletion?.origin == .quickPanel)
+        #expect(store.records.contains { $0.id == text.id })
+        controller.confirmPendingDeletion()
+        #expect(!store.records.contains { $0.id == text.id })
+        #expect(controller.pendingDeletion == nil)
+    }
+
+    @Test func failedSecondFileReferenceTargetsThatReferenceForRelocation() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let first = try library.file("first.txt")
+        let second = try library.file("second.txt")
+        let record = try store.capture(.files([first, second]))
+        let secondReference = try #require(record.references.last)
+        try FileManager.default.removeItem(at: second)
+        let pasteboard = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let monitor = ClipboardMonitor(store: store, pasteboard: pasteboard)
+        #expect(!monitor.copy(record))
+        guard case let .relocate(recordID, referenceID)? = store.notice?.action else {
+            Issue.record("Expected a relocation action for the failed reference, got \(String(describing: store.notice))")
+            return
+        }
+        #expect(recordID == record.id)
+        #expect(referenceID == secondReference.id)
+    }
+
+    @Test func orientedImageCacheUsesTransformedDimensions() async throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 4, bitsPerSample: 8,
+                                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                               bytesPerRow: 8, bitsPerPixel: 32))
+        rep.bitmapData?.initialize(repeating: 255, count: 32)
+        let raw = try #require(rep.representation(using: .tiff, properties: [:]))
+        let source = try #require(CGImageSourceCreateWithData(raw as CFData, nil))
+        let cgImage = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let output = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(output, UTType.tiff.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, cgImage, [
+            kCGImagePropertyOrientation: 6,
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFOrientation: 6]
+        ] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+        let data = output as Data
+        let url = library.root.appendingPathComponent("oriented.tiff")
+        try data.write(to: url)
+        let image = try #require(await RecordImageCache.shared.image(name: UUID().uuidString, url: url, maximumPixelSize: 100))
+        #expect(image.pixelWidth == 4)
+        #expect(image.pixelHeight == 2)
+        #expect(image.image.width > image.image.height)
     }
 
     private func samplePNG() throws -> Data {

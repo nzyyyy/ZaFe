@@ -8,20 +8,67 @@ private enum Appearance {
     static let corner: CGFloat = 10
 }
 
+private extension LibraryFilter {
+    var emptyTitle: String {
+        switch self {
+        case .all: "留住有用的内容"
+        case .clipboard: "暂无剪贴板记录"
+        case .files: "暂无文件"
+        case .notes: "暂无便签"
+        case .favorites: "暂无收藏"
+        case .trash: "最近删除为空"
+        }
+    }
+
+    var emptyDescription: String {
+        switch self {
+        case .all: "复制文字或图片、添加文件，或者新建便签。"
+        case .clipboard: "允许记录后，复制的文字、图片和文件会显示在这里。"
+        case .files: "添加文件或文件夹后，可以快速打开、预览和拖出。"
+        case .notes: "新建便签，保存需要长期保留的内容。"
+        case .favorites: "收藏记录后会显示在这里，也不会参与普通历史清理。"
+        case .trash: "移到最近删除的内容会保留 7 天。"
+        }
+    }
+}
+
 private extension EnvironmentValues {
     @Entry var quickPanelHover = false
 }
 
 private extension View {
-    func fileDropDestination(controller: AppController, isTargeted: Binding<Bool>) -> some View {
+    func fileDropDestination(controller: AppController, origin: OperationOrigin, isTargeted: Binding<Bool>) -> some View {
         dropDestination(for: URL.self, isEnabled: true) { urls, session in
-            controller.addDroppedFiles(urls, isLocal: session.localSession != nil)
+            controller.addDroppedFiles(urls, isLocal: session.localSession != nil, origin: origin)
         }
         .dropConfiguration { session in
             DropConfiguration(operation: session.localSession == nil ? .copy : .forbidden)
         }
         .onDropSessionUpdated { session in
             isTargeted.wrappedValue = session.localSession == nil && (session.phase == .entering || session.phase == .active)
+        }
+    }
+
+    func deletionConfirmation(controller: AppController, origin: OperationOrigin) -> some View {
+        confirmationDialog("确认删除所选记录？", isPresented: Binding(
+            get: { controller.pendingDeletion?.origin == origin },
+            set: { if !$0 { controller.pendingDeletion = nil } }
+        ), titleVisibility: .visible, presenting: controller.pendingDeletion) { request in
+            Button(request.permanentCount > 0 ? "确认删除" : "移到最近删除", role: .destructive) {
+                controller.confirmPendingDeletion()
+            }
+        } message: { request in
+            VStack {
+                if request.permanentCount > 0 {
+                    Text("\(request.permanentCount) 条普通历史将被永久删除，无法恢复。")
+                }
+                if request.protectedCount > 0 {
+                    Text("\(request.protectedCount) 条记录将移到最近删除。")
+                }
+                if request.includesFiles {
+                    Text("文件记录只删除 ZaFe 引用，不会删除原文件。")
+                }
+            }
         }
     }
 }
@@ -33,81 +80,76 @@ private struct PanelHover: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .frame(minWidth: 28, minHeight: 28)
+            .contentShape(Rectangle())
             .background {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.primary.opacity(enabled && isEnabled && hovering ? 0.07 : 0))
-                    .padding(-4).allowsHitTesting(false)
+                    .fill(Color.primary.opacity(enabled && isEnabled && hovering ? 0.08 : 0))
+                    .allowsHitTesting(false)
             }
             .onHover { hovering = $0 }
             .onDisappear { hovering = false }
     }
 }
 
-private struct ClearScrollTrack: NSViewRepresentable {
-    func makeNSView(context: Context) -> Attachment { Attachment() }
-    func updateNSView(_ nsView: Attachment, context: Context) {}
+private struct QuickRowHover: ViewModifier {
+    let isSelected: Bool
+    @State private var hovering = false
 
-    final class Attachment: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            // Wait for SwiftUI to attach the list's AppKit scroll view.
-            Task { @MainActor [weak self] in
-                guard let content = self?.window?.contentView,
-                      let scrollView = Self.firstScrollView(in: content),
-                      let current = scrollView.verticalScroller,
-                      !(current is TracklessScroller) else { return }
-
-                let scroller = TracklessScroller(frame: current.frame)
-                scroller.controlSize = current.controlSize
-                scrollView.verticalScroller = scroller
-                scrollView.reflectScrolledClipView(scrollView.contentView)
-            }
-        }
-
-        private static func firstScrollView(in view: NSView) -> NSScrollView? {
-            if let scrollView = view as? NSScrollView { return scrollView }
-            for subview in view.subviews {
-                if let scrollView = firstScrollView(in: subview) { return scrollView }
-            }
-            return nil
-        }
+    func body(content: Content) -> some View {
+        content
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.primary.opacity(hovering && !isSelected ? 0.05 : 0))
+                    .padding(.horizontal, 4)
+            )
+            .onHover { hovering = $0 }
+            .onDisappear { hovering = false }
     }
 }
 
-private final class TracklessScroller: NSScroller {
-    override class var isCompatibleWithOverlayScrollers: Bool { true }
-    override var isOpaque: Bool { false }
-    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+private struct FileRowPresentation {
+    let icon: NSImage
+    let summary: String
+}
+
+@MainActor
+private func fileRowPresentation(for record: LibraryRecord) -> FileRowPresentation? {
+    let references = record.references
+    guard let first = references.first else { return nil }
+    let resolved = references.map { try? $0.resolved().url }
+    let url = resolved[0] ?? URL(fileURLWithPath: first.path)
+    let values = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
+    let type = values?.contentType?.localizedDescription
+        ?? UTType(filenameExtension: url.pathExtension)?.localizedDescription
+        ?? (first.isDirectory ? "文件夹" : (url.pathExtension.isEmpty ? "文件" : url.pathExtension.uppercased()))
+    let unavailable = resolved.contains(where: { $0 == nil })
+    var components = [references.count > 1 ? "\(references.count) 项" : type]
+    if references.count == 1, let size = values?.fileSize {
+        components.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+    }
+    if unavailable { components.append("引用不可用") }
+    components.append(first.path)
+    return FileRowPresentation(icon: NSWorkspace.shared.icon(forFile: url.path), summary: components.joined(separator: " · "))
 }
 
 struct RecordRow: View {
     let record: LibraryRecord
     let store: LibraryStore
     var compact = false
-    @State private var thumbnail: CGImage?
+    @State private var thumbnail: RecordImage?
+    @State private var filePresentation: FileRowPresentation?
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: Appearance.corner).fill(.quaternary.opacity(0.65))
-                if record.kind == .image, let thumbnail {
-                    Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
-                        .frame(width: Appearance.iconSize, height: Appearance.iconSize).clipped()
-                } else {
-                    Image(systemName: record.kind.symbol).font(.system(size: 17, weight: .regular)).foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: Appearance.iconSize, height: Appearance.iconSize)
-            .clipShape(RoundedRectangle(cornerRadius: Appearance.corner))
-            .accessibilityHidden(true)
+            recordIcon
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
                     Text(record.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    if record.isFavorite { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.secondary) }
+                    if record.isFavorite { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.secondary) }
                 }
                 Text(subtitle)
-                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(compact ? 1 : 2)
+                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(compact ? 1 : 2)
             }
             Spacer(minLength: 3)
             if !compact {
@@ -118,7 +160,41 @@ struct RecordRow: View {
         .padding(.vertical, compact ? 5 : 8)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .task(id: record.imageName) { await loadThumbnail() }
+    }
+
+    @ViewBuilder private var recordIcon: some View {
+        if record.kind == .image {
+            icon {
+                if let thumbnail {
+                    Image(decorative: thumbnail.image, scale: 1).resizable().scaledToFill()
+                        .frame(width: Appearance.iconSize, height: Appearance.iconSize).clipped()
+                } else {
+                    Image(systemName: record.kind.symbol).font(.system(size: 17)).foregroundStyle(.secondary)
+                }
+            }
+            .task(id: record.imageName) { await loadThumbnail() }
+        } else if record.kind == .files {
+            icon {
+                if let filePresentation {
+                    Image(nsImage: filePresentation.icon).resizable().scaledToFit().padding(4)
+                } else {
+                    Image(systemName: record.kind.symbol).font(.system(size: 17)).foregroundStyle(.secondary)
+                }
+            }
+            .task(id: record.referencesData) { filePresentation = fileRowPresentation(for: record) }
+        } else {
+            icon { Image(systemName: record.kind.symbol).font(.system(size: 17)).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func icon<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: Appearance.corner).fill(.quaternary.opacity(0.8))
+            content()
+        }
+        .frame(width: Appearance.iconSize, height: Appearance.iconSize)
+        .clipShape(RoundedRectangle(cornerRadius: Appearance.corner))
+        .accessibilityHidden(true)
     }
 
     private var subtitle: String {
@@ -126,31 +202,28 @@ struct RecordRow: View {
             let copiedAt = record.lastCopiedAt ?? record.touchedAt
             return "复制于 \(copiedAt.formatted(.dateTime.year().month().day().hour().minute().second()))"
         }
-        let subtitle = record.subtitle
-        return subtitle.isEmpty ? record.kind.label : subtitle
+        switch record.kind {
+        case .image:
+            let size = record.subtitle
+            if let thumbnail { return "\(thumbnail.pixelWidth)×\(thumbnail.pixelHeight) · \(size)" }
+            return size
+        case .files:
+            return filePresentation?.summary ?? record.subtitle
+        case .text, .note:
+            return record.subtitle.isEmpty ? record.kind.label : record.subtitle
+        }
     }
 
     private func loadThumbnail() async {
         thumbnail = nil
-        guard record.kind == .image, let url = store.imageURL(for: record) else { return }
-        let image = await Task.detached(priority: .utility) { Self.makeThumbnail(at: url) }.value
-        guard !Task.isCancelled else { return }
-        thumbnail = image
-    }
-
-    nonisolated private static func makeThumbnail(at url: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 100,
-            kCGImageSourceCreateThumbnailWithTransform: true
-        ] as CFDictionary)
+        guard record.kind == .image, let name = record.imageName, let url = store.imageURL(for: record) else { return }
+        thumbnail = await RecordImageCache.shared.image(name: name, url: url, maximumPixelSize: 100)
     }
 }
 
-private struct FileDrag: NSGestureRecognizerRepresentable {
+private struct RecordDrag: NSGestureRecognizerRepresentable {
     let record: LibraryRecord
-    let store: LibraryStore
+    let controller: AppController
 
     func makeNSGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
 
@@ -158,18 +231,27 @@ private struct FileDrag: NSGestureRecognizerRepresentable {
         guard recognizer.state == .began, let event = recognizer.mouseDownEvent,
               let view = event.window?.contentView else { return }
         do {
-            let urls = try store.readableFiles(for: record)
+            let writers = try controller.draggingWriters(for: record)
+            guard !writers.isEmpty else { return }
             let location = view.convert(event.locationInWindow, from: nil)
             let size = Appearance.iconSize
             let frame = NSRect(x: location.x - size / 2, y: location.y - size / 2, width: size, height: size)
-            let items = urls.map { url in
-                let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-                item.setDraggingFrame(frame, contents: NSWorkspace.shared.icon(forFile: url.path))
+            let items = writers.map { writer in
+                let item = NSDraggingItem(pasteboardWriter: writer)
+                let icon: NSImage?
+                if record.kind == .files, let url = writer as? NSURL {
+                    icon = NSWorkspace.shared.icon(forFile: url.path ?? "")
+                } else if record.kind == .image, let url = try? controller.temporaryContent.url(for: record, store: controller.store) {
+                    icon = NSImage(contentsOf: url)
+                } else {
+                    icon = NSImage(systemSymbolName: record.kind.symbol, accessibilityDescription: nil)
+                }
+                item.setDraggingFrame(frame, contents: icon)
                 return item
             }
             view.beginDraggingSession(with: items, event: event, source: recognizer).draggingFormation = .stack
         } catch {
-            store.notice = error.localizedDescription
+            controller.store.report(error, record: record)
         }
     }
 
@@ -195,26 +277,35 @@ private struct FileDrag: NSGestureRecognizerRepresentable {
 struct RecordMenu: View {
     let record: LibraryRecord
     let controller: AppController
+    let origin: OperationOrigin
     var body: some View {
         if record.deletedAt != nil {
             Button("恢复", systemImage: "arrow.uturn.backward") { controller.store.restore(record) }
         } else {
             if record.kind == .note {
-                Button("查看与编辑", systemImage: "square.and.pencil") { controller.showQuickDetail(record) }
+                Button("查看与编辑", systemImage: "square.and.pencil") { controller.editNote(record, origin: origin) }
             } else {
-                Button("复制", systemImage: "doc.on.doc") { _ = controller.clipboard.copy(record) }
+                Button("复制", systemImage: "doc.on.doc") { _ = controller.copy(record) }
+                Button("快速查看", systemImage: "eye") { controller.preview(record, origin: origin) }
+            }
+            if record.kind == .text {
+                Button("转为便签", systemImage: "note.text.badge.plus") { controller.convertToNote(record, origin: origin) }
+            }
+            if record.kind == .image {
+                Button("图片另存为…", systemImage: "square.and.arrow.down") { controller.saveImage(record, origin: origin) }
             }
             if record.kind == .files {
                 Button("打开", systemImage: "arrow.up.forward.app") { controller.openFile(record) }
-                Button("快速查看", systemImage: "eye") { controller.preview(record) }
                 Button("在 Finder 中显示", systemImage: "folder") { controller.revealFile(record) }
-                Button("复制路径", systemImage: "link") { _ = controller.clipboard.copy(record, pathsOnly: true) }
+                Button("复制路径", systemImage: "link") { _ = controller.copy(record, pathsOnly: true) }
             }
             Divider()
             Button(record.isFavorite ? "取消收藏" : "收藏", systemImage: record.isFavorite ? "star.slash" : "star") {
                 controller.store.setFavorite(record, !record.isFavorite)
             }
-            Button("删除", systemImage: "trash", role: .destructive) { controller.store.delete(record) }
+            Button(record.deletionTitle + (record.isProtected ? "" : "…"), systemImage: "trash", role: .destructive) {
+                controller.requestDeletion(of: [record], origin: origin)
+            }
         }
     }
 }
@@ -236,18 +327,32 @@ struct StatusArea: View {
                 }.padding(10).background(.quaternary.opacity(0.4))
             }
             if let notice = controller.store.notice {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-                    Text(notice).font(.caption).lineLimit(2).help(notice).textSelection(.enabled)
+                let color: Color = switch notice.level {
+                case .success: .green
+                case .warning: .orange
+                case .error: .red
+                }
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: notice.level == .success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(color)
+                    Text(notice.message).font(.caption).lineLimit(3).help(notice.message).textSelection(.enabled)
                     Spacer(minLength: 0)
-                    Button { _ = controller.store.flush() } label: { Image(systemName: "arrow.clockwise") }
-                        .help("重试保存").accessibilityLabel("重试保存")
-                        .modifier(PanelHover())
-                    Button { controller.store.notice = nil } label: { Image(systemName: "xmark") }
+                    if notice.action == .retrySave {
+                        Button { _ = controller.store.flush() } label: { Image(systemName: "arrow.clockwise") }
+                            .help("重试保存").accessibilityLabel("重试保存")
+                            .modifier(PanelHover())
+                    }
+                    if case let .relocate(recordID, referenceID)? = notice.action,
+                       let record = controller.store.records.first(where: { $0.id == recordID }),
+                       let reference = record.references.first(where: { $0.id == referenceID }) {
+                        Button("重新定位") { controller.relocate(record, reference: reference) }
+                            .controlSize(.small).modifier(PanelHover())
+                    }
+                    Button { controller.store.clearNotice() } label: { Image(systemName: "xmark") }
                         .help("关闭提示").accessibilityLabel("关闭提示")
                         .modifier(PanelHover())
                 }
-                .buttonStyle(.plain).padding(10).background(.orange.opacity(0.07))
+                .buttonStyle(.plain).padding(.horizontal, 10).padding(.vertical, 6).background(color.opacity(0.08))
             }
         }
     }
@@ -255,10 +360,11 @@ struct StatusArea: View {
 
 struct AddFilesMenu: View {
     let controller: AppController
+    let origin: OperationOrigin
     var body: some View {
         Menu {
-            Button("选择文件…", systemImage: "folder.badge.plus") { controller.chooseFiles() }
-            Button("从剪贴板添加", systemImage: "clipboard") { controller.pasteFiles() }
+            Button("选择文件…", systemImage: "folder.badge.plus") { controller.chooseFiles(origin: origin) }
+            Button("从剪贴板添加", systemImage: "clipboard") { controller.pasteFiles(origin: origin) }
         } label: { Label("添加文件", systemImage: "folder.badge.plus") }
         .help("添加文件或文件夹")
         .modifier(PanelHover())
@@ -273,7 +379,6 @@ struct QuickPanelView: View {
     @FocusState private var fileDetailFocused: Bool
     @State private var searchSelection: TextSelection?
     @State private var dropTargeted = false
-    @State private var hoveredRecordID: UUID?
     @State private var hoveredFilter: LibraryFilter?
 
     var body: some View {
@@ -305,13 +410,13 @@ struct QuickPanelView: View {
                     .help("打开管理窗口").accessibilityLabel("打开管理窗口")
                     .modifier(PanelHover())
             }
-            .buttonStyle(.borderless).padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 13)
+            .buttonStyle(.borderless).padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 9)
             appearanceControls
 
             if let record {
                 VStack(spacing: 0) {
                     Divider()
-                    RecordDetailView(record: record, controller: controller, showsBackground: false,
+                    RecordDetailView(record: record, controller: controller, origin: .quickPanel, showsBackground: false,
                                      fileDetailFocus: $fileDetailFocused).id(record.id)
                     StatusArea(controller: controller)
                 }
@@ -325,18 +430,14 @@ struct QuickPanelView: View {
         .environment(\.quickPanelHover, true)
         .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 1 - controller.settings.quickPanelTransparency))
         .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 2).padding(4).allowsHitTesting(false) } }
-        .fileDropDestination(controller: controller, isTargeted: $dropTargeted)
+        .fileDropDestination(controller: controller, origin: .quickPanel, isTargeted: $dropTargeted)
+        .deletionConfirmation(controller: controller, origin: .quickPanel)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             guard let window = notification.object as? QuickPanel, window.delegate === controller else { return }
             searchFocused = false
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusQuickSearch)) { _ in
-            searchFocused = controller.quickDetail == nil && !controller.isAdjustingPanelAppearance
-            // Apply the insertion point after the field's default focus selection.
-            DispatchQueue.main.async {
-                guard searchFocused else { return }
-                searchSelection = TextSelection(insertionPoint: controller.quickQuery.endIndex)
-            }
+            focusSearchAtEnd()
         }
         .onChange(of: controller.quickDetail?.id) { _, id in
             if id == nil { controller.closeQuickDetail() }
@@ -369,13 +470,13 @@ struct QuickPanelView: View {
         if controller.isAdjustingPanelAppearance {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
-                    Text("通透度").font(.system(size: 11))
+                    Text("通透度").font(.system(size: 12))
                     Slider(value: $settings.quickPanelTransparency, in: 0...1)
                         .focused($appearanceFocused).disabled(reduceTransparency)
                         .accessibilityLabel("通透度")
                         .accessibilityValue(controller.settings.quickPanelTransparency.formatted(.percent.precision(.fractionLength(0))))
                     Text(controller.settings.quickPanelTransparency, format: .percent.precision(.fractionLength(0)))
-                        .font(.system(size: 11)).monospacedDigit().frame(width: 38, alignment: .trailing)
+                        .font(.system(size: 12)).monospacedDigit().frame(width: 38, alignment: .trailing)
                 }
                 if reduceTransparency {
                     Text("系统已开启“减少透明度”，暂时使用实色背景。")
@@ -387,27 +488,26 @@ struct QuickPanelView: View {
     }
 
     @ViewBuilder private func rowContent(_ record: LibraryRecord) -> some View {
-        if record.kind == .files {
-            RecordRow(record: record, store: controller.store, compact: true)
-                .onTapGesture { controller.showQuickDetail(record) }
-                .gesture(FileDrag(record: record, store: controller.store))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { controller.showQuickDetail(record) }
-                .help("点击查看详情，按住拖出文件")
-        } else if record.kind == .note || record.isClipboard {
+        if record.kind == .note {
             Button { controller.showQuickDetail(record) } label: {
                 RecordRow(record: record, store: controller.store, compact: true)
             }
             .buttonStyle(.plain)
-            .help(record.kind == .note ? "查看与编辑便签" : "查看详情")
+            .help("查看与编辑便签")
         } else {
             RecordRow(record: record, store: controller.store, compact: true)
-                .onTapGesture(count: 2) { controller.activateFromQuick(record) }
+                .contentShape(Rectangle())
+                .onTapGesture { controller.showQuickDetail(record) }
+                .gesture(RecordDrag(record: record, controller: controller))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { controller.showQuickDetail(record) }
+                .help("点击查看详情，按住可拖出内容")
         }
     }
 
     private var recordList: some View {
-        VStack(spacing: 0) {
+        let records = controller.quickRecords
+        return VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("搜索记录", text: $controller.quickQuery, selection: $searchSelection).textFieldStyle(.plain)
@@ -424,7 +524,7 @@ struct QuickPanelView: View {
             HStack(spacing: 4) {
                 ForEach(LibraryFilter.quickFilters) { filter in
                     Button { controller.quickFilter = filter } label: {
-                        Text(filter.label).font(.system(size: 11, weight: controller.quickFilter == filter ? .semibold : .regular))
+                        Text(filter.label).font(.system(size: 12, weight: controller.quickFilter == filter ? .semibold : .regular))
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(Color.primary.opacity(controller.quickFilter == filter ? 0.08 : hoveredFilter == filter ? 0.05 : 0), in: Capsule())
                     }.buttonStyle(.plain)
@@ -439,17 +539,34 @@ struct QuickPanelView: View {
                 .onDisappear { hoveredFilter = nil }
 
             Divider()
-            if controller.quickRecords.isEmpty {
+            if records.isEmpty {
                 ContentUnavailableView {
-                    Label(controller.quickQuery.isEmpty ? "留住有用的内容" : "没有找到记录", systemImage: controller.quickQuery.isEmpty ? "square.stack.3d.up" : "magnifyingglass")
+                    Label(controller.quickQuery.isEmpty ? controller.quickFilter.emptyTitle : "没有找到记录",
+                          systemImage: controller.quickQuery.isEmpty ? controller.quickFilter.symbol : "magnifyingglass")
+                } description: {
+                    Text(controller.quickQuery.isEmpty ? controller.quickFilter.emptyDescription : "尝试其他关键词，或清除搜索和筛选。")
                 } actions: {
-                    Button("新建便签") { controller.newNote() }.modifier(PanelHover())
-                    Button("添加文件") { controller.chooseFiles() }.modifier(PanelHover())
+                    if !controller.quickQuery.isEmpty {
+                        Button("清除搜索") { controller.quickQuery = "" }.modifier(PanelHover())
+                    } else {
+                        if controller.quickFilter != .all {
+                            Button("查看全部") { controller.quickFilter = .all }.modifier(PanelHover())
+                        }
+                        if controller.quickFilter == .notes || controller.quickFilter == .all {
+                            Button("新建便签") { controller.newNote(origin: .quickPanel) }.modifier(PanelHover())
+                        }
+                        if controller.quickFilter == .files || controller.quickFilter == .all {
+                            Button("添加文件") { controller.chooseFiles(origin: .quickPanel) }.modifier(PanelHover())
+                        }
+                        if controller.quickFilter == .clipboard, controller.clipboard.state != .running {
+                            Button("开启记录") { controller.clipboard.resumeByUser() }.modifier(PanelHover())
+                        }
+                    }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
                     List(selection: $controller.quickSelection) {
-                        ForEach(controller.quickRecords) { record in
+                        ForEach(records) { record in
                             HStack(spacing: 6) {
                                 rowContent(record)
                                 if record.kind != .note {
@@ -458,23 +575,13 @@ struct QuickPanelView: View {
                                         .modifier(PanelHover())
                                 }
                             }
-                            .tag(record.id).id(record.id)
+                            .tag(record.id)
                             .contentShape(Rectangle())
-                            .onHover { hovering in
-                                if hovering { hoveredRecordID = record.id }
-                                else if hoveredRecordID == record.id { hoveredRecordID = nil }
-                            }
-                            .listRowBackground(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color.primary.opacity(hoveredRecordID == record.id && controller.quickSelection != record.id ? 0.05 : 0))
-                                    .padding(.horizontal, 4)
-                            )
-                            .contextMenu { RecordMenu(record: record, controller: controller) }
+                            .modifier(QuickRowHover(isSelected: controller.quickSelection == record.id))
+                            .contextMenu { RecordMenu(record: record, controller: controller, origin: .quickPanel) }
                         }
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden)
-                    .background { ClearScrollTrack().frame(width: 0, height: 0) }
-                    .onDisappear { hoveredRecordID = nil }
                     .onChange(of: controller.quickSelection, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
                 }
             }
@@ -484,19 +591,32 @@ struct QuickPanelView: View {
                 Button { controller.newNote() } label: { Image(systemName: "square.and.pencil") }
                     .help("新建便签 ⌘N").accessibilityLabel("新建便签")
                     .modifier(PanelHover())
-                AddFilesMenu(controller: controller).labelStyle(.iconOnly).menuIndicator(.hidden)
+                AddFilesMenu(controller: controller, origin: .quickPanel).labelStyle(.iconOnly).menuIndicator(.hidden)
                 Spacer()
-                Text("\(controller.quickRecords.count) 项").font(.system(size: 10)).foregroundStyle(.tertiary)
-                Text(controller.settings.hotKeyLabel).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                Text("\(records.count) 项").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(controller.settings.hotKeyLabel).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 4))
                 Button { controller.showSettings() } label: { Image(systemName: "gearshape") }
                     .help("设置").accessibilityLabel("设置")
                     .modifier(PanelHover())
             }
-            .buttonStyle(.borderless).padding(.horizontal, 18).padding(.vertical, 12)
+            .buttonStyle(.borderless).padding(.horizontal, 18).padding(.vertical, 8)
         }
-        .onAppear { searchFocused = true }
+        .onAppear { focusSearchAtEnd() }
+    }
+
+    private func focusSearchAtEnd() {
+        searchFocused = controller.quickDetail == nil && !controller.isAdjustingPanelAppearance
+        // AppKit selects the field contents when focus is restored; apply the caret after that transition.
+        DispatchQueue.main.async {
+            guard searchFocused, controller.quickDetail == nil else { return }
+            searchSelection = TextSelection(insertionPoint: controller.quickQuery.endIndex)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+            guard searchFocused, controller.quickDetail == nil else { return }
+            searchSelection = TextSelection(insertionPoint: controller.quickQuery.endIndex)
+        }
     }
 }
 
@@ -557,22 +677,31 @@ struct ManagerView: View {
                 }.padding(.horizontal, 16).padding(.bottom, 10)
                 Divider()
                 if records.isEmpty {
-                    ContentUnavailableView(controller.mainQuery.isEmpty ? "暂无记录" : "没有找到记录", systemImage: controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).symbol : "magnifyingglass")
-                        .frame(maxHeight: .infinity)
+                    ContentUnavailableView {
+                        Label(controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).emptyTitle : "没有找到记录",
+                              systemImage: controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).symbol : "magnifyingglass")
+                    } description: {
+                        Text(controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).emptyDescription : "尝试其他关键词，或清除搜索。")
+                    } actions: {
+                        if !controller.mainQuery.isEmpty {
+                            Button("清除搜索") { controller.mainQuery = "" }
+                        } else if controller.mainFilter == .notes {
+                            Button("新建便签") { controller.newNote(origin: .manager) }
+                        } else if controller.mainFilter == .files {
+                            Button("添加文件") { controller.chooseFiles(origin: .manager) }
+                        } else if controller.mainFilter != .all && controller.mainFilter != .trash {
+                            Button("查看全部") { controller.mainFilter = .all }
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
                 } else if controller.mainFilter == .trash {
                     List(records, selection: $trashDetailSelection) { record in
                         trashRow(record).tag(record.id)
                     }
                     .listStyle(.inset).scrollContentBackground(.hidden)
                 } else {
-                    List(records, selection: $controller.mainSelection) { record in
-                        RecordRow(record: record, store: controller.store).tag(record.id)
-                            .contextMenu { RecordMenu(record: record, controller: controller) }
-                            .onTapGesture(count: 2) {
-                                controller.mainSelection = record.id
-                                if record.deletedAt == nil, record.kind == .files { controller.openFile(record) }
-                            }
-                            .onTapGesture { controller.mainSelection = record.id }
+                    List(records, selection: $controller.mainSelectedIDs) { record in
+                        managerRecordRow(record)
                     }.listStyle(.inset).scrollContentBackground(.hidden)
                     // Avoid diffing hundreds of unrelated rows when changing filters.
                     .id(controller.mainFilter)
@@ -582,31 +711,42 @@ struct ManagerView: View {
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 430)
         } detail: {
             let inTrash = controller.mainFilter == .trash
-            let selected = inTrash ? visibleCheckedTrashIDs : []
-            if !selected.isEmpty {
+            let selected = inTrash ? visibleCheckedTrashIDs : controller.mainSelectedIDs.intersection(controller.mainRecords.map(\.id))
+            if selected.count > 1 || (inTrash && !selected.isEmpty) {
                 ContentUnavailableView {
-                    Label("已勾选 \(selected.count) 条记录", systemImage: "trash")
+                    Label("\(inTrash ? "已勾选" : "已选择") \(selected.count) 条记录", systemImage: inTrash ? "trash" : "checkmark.circle")
                 } actions: {
-                    trashActions(selected).buttonStyle(.bordered)
+                    if inTrash { trashActions(selected).buttonStyle(.bordered) }
+                    else { batchActions(selected).buttonStyle(.bordered) }
                 }
             } else if let record = controller.mainRecords.first(where: { $0.id == (inTrash ? trashDetailSelection : controller.mainSelection) }) {
-                RecordDetailView(record: record, controller: controller).id(record.id)
+                RecordDetailView(record: record, controller: controller, origin: .manager).id(record.id)
+            } else if !controller.mainRecords.isEmpty {
+                ContentUnavailableView("选择一条记录", systemImage: "sidebar.right", description: Text("在列表中选择记录以查看详情；可使用 Shift 或 Command 多选。"))
             } else {
                 ContentUnavailableView {
                     Label("随时取用", systemImage: "square.stack.3d.up")
                 } actions: {
-                    Button("新建便签") { controller.newNote() }.buttonStyle(.bordered)
-                    Button("添加文件") { controller.chooseFiles() }.buttonStyle(.borderless)
+                    Button("新建便签") { controller.newNote(origin: .manager) }.buttonStyle(.bordered)
+                    Button("添加文件") { controller.chooseFiles(origin: .manager) }.buttonStyle(.borderless)
                 }
             }
         }
         .navigationTitle("ZaFe")
+        .onAppear { controller.reconcileMainSelection() }
         .onChange(of: controller.mainRecords.map(\.id)) { _, visibleIDs in
             checkedTrashIDs.formIntersection(visibleIDs)
+            if let trashDetailSelection, !visibleIDs.contains(trashDetailSelection) { self.trashDetailSelection = nil }
+            controller.reconcileMainSelection()
         }
         .onChange(of: controller.mainFilter) { _, _ in
+            _ = controller.store.flush()
             checkedTrashIDs.removeAll()
             trashDetailSelection = nil
+            controller.reconcileMainSelection()
+        }
+        .onChange(of: controller.mainSelectedIDs) { _, _ in
+            _ = controller.store.flush()
         }
         .confirmationDialog("彻底删除 \(pendingTrashDeletion.count) 条记录？此操作无法恢复。",
                             isPresented: Binding(get: { !pendingTrashDeletion.isEmpty },
@@ -616,13 +756,36 @@ struct ManagerView: View {
         }
         .toolbar {
             ToolbarItemGroup {
-                AddFilesMenu(controller: controller)
-                Button { controller.newNote() } label: { Label("新建便签", systemImage: "square.and.pencil") }
+                AddFilesMenu(controller: controller, origin: .manager)
+                Button { controller.newNote(origin: .manager) } label: { Label("新建便签", systemImage: "square.and.pencil") }
                     .help("新建便签 ⌘N")
             }
         }
         .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 3).padding(6).allowsHitTesting(false) } }
-        .fileDropDestination(controller: controller, isTargeted: $dropTargeted)
+        .fileDropDestination(controller: controller, origin: .manager, isTargeted: $dropTargeted)
+        .deletionConfirmation(controller: controller, origin: .manager)
+    }
+
+    @ViewBuilder private func managerRecordRow(_ record: LibraryRecord) -> some View {
+        let row = RecordRow(record: record, store: controller.store).tag(record.id)
+            .contextMenu { RecordMenu(record: record, controller: controller, origin: .manager) }
+            .onTapGesture(count: 2) {
+                controller.mainSelection = record.id
+                if record.deletedAt == nil, record.kind == .files { controller.openFile(record) }
+            }
+        if record.kind == .note { row }
+        else { row.gesture(RecordDrag(record: record, controller: controller)) }
+    }
+
+    @ViewBuilder private func batchActions(_ ids: Set<UUID>) -> some View {
+        let selected = controller.mainRecords.filter { ids.contains($0.id) }
+        let allFavorite = !selected.isEmpty && selected.allSatisfy(\.isFavorite)
+        Button(allFavorite ? "取消收藏所选" : "收藏所选", systemImage: allFavorite ? "star.slash" : "star") {
+            controller.store.setFavorite(ids, !allFavorite)
+        }
+        Button("删除所选…", systemImage: "trash", role: .destructive) {
+            controller.requestDeletion(of: selected, origin: .manager)
+        }
     }
 
     private func trashRow(_ record: LibraryRecord) -> some View {
@@ -661,6 +824,7 @@ struct ManagerView: View {
 struct RecordDetailView: View {
     @Bindable var record: LibraryRecord
     let controller: AppController
+    let origin: OperationOrigin
     var showsBackground = true
     var fileDetailFocus: FocusState<Bool>.Binding?
     @State private var confirmPermanentDelete = false
@@ -688,12 +852,25 @@ struct RecordDetailView: View {
                     }.help(record.isFavorite ? "取消收藏" : "收藏").accessibilityLabel(record.isFavorite ? "取消收藏" : "收藏")
                         .modifier(PanelHover())
                     if record.kind != .note {
-                        Button { _ = controller.clipboard.copy(record) } label: { Image(systemName: "doc.on.doc") }
+                        Button { controller.preview(record, origin: origin) } label: { Image(systemName: "eye") }
+                            .help("快速查看").accessibilityLabel("快速查看")
+                            .modifier(PanelHover())
+                        Button { _ = controller.copy(record) } label: { Image(systemName: "doc.on.doc") }
                             .help("复制").accessibilityLabel("复制")
                             .modifier(PanelHover())
                     }
-                    Button(role: .destructive) { controller.store.delete(record) } label: { Image(systemName: "trash") }
-                        .help("删除").accessibilityLabel("删除")
+                    if record.kind == .text {
+                        Button { controller.convertToNote(record, origin: origin) } label: { Image(systemName: "note.text") }
+                            .help("转为便签并保留原记录").accessibilityLabel("转为便签")
+                            .modifier(PanelHover())
+                    }
+                    if record.kind == .image {
+                        Button { controller.saveImage(record, origin: origin) } label: { Image(systemName: "square.and.arrow.down") }
+                            .help("图片另存为").accessibilityLabel("图片另存为")
+                            .modifier(PanelHover())
+                    }
+                    Button(role: .destructive) { controller.requestDeletion(of: [record], origin: origin) } label: { Image(systemName: "trash") }
+                        .help(record.deletionTitle).accessibilityLabel(record.deletionTitle)
                         .modifier(PanelHover())
                 }
             }.buttonStyle(.borderless).padding(.horizontal, 24).padding(.vertical, 17)
@@ -701,7 +878,7 @@ struct RecordDetailView: View {
             if let deletedAt = record.deletedAt {
                 HStack {
                     Image(systemName: "clock")
-                    Text("保留至 \(deletedAt.addingTimeInterval(7 * 86_400).formatted(date: .abbreviated, time: .omitted))")
+                    Text("保留至 \(deletedAt.addingTimeInterval(Double(HistoryLimits.trashDays) * 86_400).formatted(date: .abbreviated, time: .omitted))")
                     Spacer()
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.top, 14)
             }
@@ -711,7 +888,7 @@ struct RecordDetailView: View {
                 Text(record.touchedAt, format: .dateTime.year().month().day().hour().minute())
                 Spacer()
                 if record.kind == .note || record.kind == .text { Text("\(record.body.count) 字") }
-            }.font(.system(size: 10)).foregroundStyle(.tertiary).padding(.horizontal, 24).padding(.vertical, 12)
+            }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.vertical, 12)
         }
         .background(showsBackground ? Color(nsColor: .textBackgroundColor) : .clear)
         .confirmationDialog("彻底删除？此操作无法恢复。", isPresented: $confirmPermanentDelete, titleVisibility: .visible) {
@@ -736,27 +913,22 @@ struct RecordDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
             }
         case .image:
-            if let url = controller.store.imageURL(for: record), let image = NSImage(contentsOf: url) {
-                VStack {
-                    Spacer()
-                    Image(nsImage: image).resizable().scaledToFit().padding(24).accessibilityLabel("已保存的图片")
-                    Spacer()
-                    Text(record.subtitle).font(.caption).foregroundStyle(.secondary).padding(.bottom, 16)
-                }
-            } else { ContentUnavailableView("找不到图片", systemImage: "photo.badge.exclamationmark") }
+            ZoomableRecordImageView(record: record, store: controller.store)
         case .files:
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    Text("ZaFe 仅保存文件引用，不会移动或删除原文件。")
+                        .font(.caption).foregroundStyle(.secondary)
                     ForEach(record.references) { reference in fileCard(reference) }
                     if record.deletedAt == nil {
                         HStack(spacing: 12) {
                             Button("打开", systemImage: "arrow.up.forward.app") { controller.openFile(record) }
                                 .buttonStyle(.borderedProminent).tint(.primary)
-                            Button("快速查看", systemImage: "eye") { controller.preview(record) }.buttonStyle(.bordered)
+                            Button("快速查看", systemImage: "eye") { controller.preview(record, origin: origin) }.buttonStyle(.bordered)
                         }
                         HStack(spacing: 16) {
                             Button("Finder 定位") { controller.revealFile(record) }
-                            Button("复制路径") { _ = controller.clipboard.copy(record, pathsOnly: true) }
+                            Button("复制路径") { _ = controller.copy(record, pathsOnly: true) }
                         }.buttonStyle(.link).font(.caption)
                     }
                 }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
@@ -765,12 +937,22 @@ struct RecordDetailView: View {
     }
 
     private func fileCard(_ reference: FileReference) -> some View {
-        let available = controller.store.fileIsAvailable(reference)
+        let resolved = try? reference.resolved().url
+        let available = resolved != nil
+        let url = resolved ?? URL(fileURLWithPath: reference.path)
+        let values = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
+        let type = values?.contentType?.localizedDescription ?? (reference.isDirectory ? "文件夹" : "文件")
         return VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: reference.isDirectory ? "folder.fill" : "doc.fill")
-                .font(.system(size: 48, weight: .light)).foregroundStyle(.secondary).padding(.vertical, 10)
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable().scaledToFit().frame(width: 56, height: 56).padding(.vertical, 6)
             Text(reference.name).font(.system(size: 21, weight: .semibold)).textSelection(.enabled)
-            Text(reference.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text(type)
+                if let size = values?.fileSize {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                }
+            }.font(.caption).foregroundStyle(.secondary)
+            Text(reference.path).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if !available {
                 Label("找不到文件或暂时无法访问", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)

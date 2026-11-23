@@ -129,11 +129,23 @@ final class LibraryRecord {
     }
     var subtitle: String {
         switch kind {
-        case .text, .note: body.replacingOccurrences(of: "\n", with: " ")
-        case .image: ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file)
-        case .files: references.map(\.path).joined(separator: " · ")
+        case .text, .note:
+            let content: String
+            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let newline = body.firstIndex(of: "\n") {
+                    content = String(body[body.index(after: newline)...])
+                } else {
+                    content = ""
+                }
+            } else {
+                content = body
+            }
+            return content.replacingOccurrences(of: "\n", with: " ")
+        case .image: return ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file)
+        case .files: return references.map(\.path).joined(separator: " · ")
         }
     }
+    var deletionTitle: String { isProtected ? "移到最近删除" : "彻底删除" }
     func matches(_ query: String, filter: LibraryFilter) -> Bool {
         if filter == .trash {
             guard deletedAt != nil else { return false }
@@ -151,6 +163,25 @@ final class LibraryRecord {
         return query.isEmpty || ([title, body] + references.flatMap { [$0.name, $0.path] })
             .contains { $0.localizedStandardContains(query) }
     }
+}
+
+struct LibraryNotice: Identifiable, Equatable {
+    enum Level: Equatable { case success, warning, error }
+    enum Action: Equatable {
+        case retrySave
+        case relocate(recordID: UUID, referenceID: UUID)
+    }
+
+    let id = UUID()
+    let level: Level
+    let message: String
+    let action: Action?
+}
+
+struct FileReferenceError: LocalizedError {
+    let referenceID: UUID
+    let underlying: Error
+    var errorDescription: String? { underlying.localizedDescription }
 }
 
 enum LibraryError: LocalizedError {

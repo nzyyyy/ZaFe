@@ -2,6 +2,20 @@ import AppKit
 import Observation
 import Quartz
 import SwiftUI
+import UniformTypeIdentifiers
+
+enum OperationOrigin: Equatable {
+    case quickPanel, manager, background
+}
+
+struct DeleteRequest: Identifiable {
+    let id = UUID()
+    let origin: OperationOrigin
+    let ids: Set<UUID>
+    let protectedCount: Int
+    let permanentCount: Int
+    let includesFiles: Bool
+}
 
 @MainActor @Observable
 final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
@@ -10,8 +24,22 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     let settings: AppSettings
     let loginItems = LoginItemSettings()
     let hotKey = GlobalHotKey()
+    let temporaryContent: TemporaryContentStore
     var mainFilter: LibraryFilter? = .all
-    var mainSelection: UUID?
+    private var mainPrimarySelection: UUID?
+    var mainSelectedIDs = Set<UUID>() {
+        didSet {
+            if let mainPrimarySelection, mainSelectedIDs.contains(mainPrimarySelection) { return }
+            mainPrimarySelection = mainRecords.first { mainSelectedIDs.contains($0.id) }?.id ?? mainSelectedIDs.first
+        }
+    }
+    var mainSelection: UUID? {
+        get { mainPrimarySelection }
+        set {
+            mainPrimarySelection = newValue
+            mainSelectedIDs = newValue.map { [$0] } ?? []
+        }
+    }
     var mainQuery = ""
     var quickFilter: LibraryFilter = .all
     var quickQuery = ""
@@ -19,6 +47,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     private var quickDetailID: UUID?
     var isPinned = false
     var isAdjustingPanelAppearance = false
+    var pendingDeletion: DeleteRequest?
+    @ObservationIgnored private var copyFeedbackTask: Task<Void, Never>?
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private var mainWindow: NSWindow?
     @ObservationIgnored private var settingsWindow: NSWindow?
@@ -29,15 +59,17 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var previewURLs: [URL] = []
     @ObservationIgnored var statusItem: NSStatusItem?
 
-    init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general) {
+    init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
+         temporaryContent: TemporaryContentStore = TemporaryContentStore()) {
         self.store = store
         self.settings = settings
+        self.temporaryContent = temporaryContent
         clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard)
         super.init()
         nextResponder = NSApp
         hotKey.onPress = { [weak self] in self?.toggleQuickPanel() }
         do { try hotKey.register(code: settings.hotKeyCode, modifiers: settings.hotKeyModifiers) }
-        catch { store.notice = error.localizedDescription }
+        catch { store.notify(error.localizedDescription) }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let consumed = MainActor.assumeIsolated {
                 guard let self else { return false }
@@ -72,35 +104,48 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         hotKey.stop()
         clipboard.stop()
         cleanupTimer?.invalidate()
+        copyFeedbackTask?.cancel()
+        temporaryContent.cleanup()
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
     }
 
     func handleKey(_ event: NSEvent) -> NSEvent? {
+        let responder = NSApp.keyWindow?.firstResponder
+        let isEditingText = responder is NSTextView || responder is NSTextField
         if NSApp.keyWindow === panel {
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
             if isAdjustingPanelAppearance {
                 if event.keyCode == 53 { isAdjustingPanelAppearance = false; return nil }
                 return event
             }
-            if quickDetail != nil {
+            if let detail = quickDetail {
                 if event.keyCode == 53 { closeQuickDetail(); return nil }
+                if event.keyCode == 49, !isEditingText, canPreview(detail) {
+                    preview(detail, origin: .quickPanel)
+                    return nil
+                }
                 return event
             }
             switch event.keyCode {
             case 53: closeQuickPanel(); return nil
             case 125: moveQuickSelection(1); return nil
             case 126: moveQuickSelection(-1); return nil
+            case 49:
+                if !isEditingText, let record = quickRecords.first(where: { $0.id == quickSelection }), canPreview(record) {
+                    preview(record, origin: .quickPanel)
+                    return nil
+                }
+                return event
             case 36, 76:
                 if let record = quickRecords.first(where: { $0.id == quickSelection }) ?? quickRecords.first { activateFromQuick(record) }
                 return nil
             default: return event
             }
         }
-        if NSApp.keyWindow === mainWindow, mainFilter != .trash, event.keyCode == 49,
-           !(NSApp.keyWindow?.firstResponder is NSTextView),
-           let record = store.records.first(where: { $0.id == mainSelection }), record.kind == .files, record.deletedAt == nil {
-            preview(record)
+        if NSApp.keyWindow === mainWindow, mainFilter != .trash, event.keyCode == 49, !isEditingText,
+           let record = store.records.first(where: { $0.id == mainSelection }), canPreview(record) {
+            preview(record, origin: .manager)
             return nil
         }
         return event
@@ -142,16 +187,20 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             window.delegate = self
             window.nextResponder = self
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
-            let glass = NSGlassEffectView(frame: window.contentView?.bounds ?? .zero)
+            let container = NSView(frame: window.contentView?.bounds ?? .zero)
+            let glass = NSGlassEffectView(frame: container.bounds)
             glass.style = .clear
             glass.cornerRadius = QuickPanel.cornerRadius
+            glass.autoresizingMask = [.width, .height]
+            window.glassView = glass
             let content = NSHostingView(rootView: QuickPanelView(controller: self))
             // The panel draws its own header across the full glass surface.
             content.safeAreaRegions = []
-            content.frame = glass.bounds
+            content.frame = container.bounds
             content.autoresizingMask = [.width, .height]
-            glass.contentView = content
-            window.contentView = glass
+            container.addSubview(glass)
+            container.addSubview(content)
+            window.contentView = container
             panel = window
             if savedFrame == nil { positionPanel() }
         }
@@ -190,7 +239,30 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func activateFromQuick(_ record: LibraryRecord) {
         if record.kind == .note { showQuickDetail(record) }
-        else if clipboard.copy(record), !isPinned { closeQuickPanel() }
+        else if copy(record), !isPinned { closeQuickPanel() }
+    }
+
+    @discardableResult
+    func copy(_ record: LibraryRecord, pathsOnly: Bool = false) -> Bool {
+        store.clearNotice()
+        guard clipboard.copy(record, pathsOnly: pathsOnly) else { return false }
+        if store.notice?.level != .warning {
+            store.notify(pathsOnly ? "已复制路径" : "已复制", level: .success)
+        }
+        flashCopyConfirmation()
+        return true
+    }
+
+    private func flashCopyConfirmation() {
+        copyFeedbackTask?.cancel()
+        guard let button = statusItem?.button else { return }
+        button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "已复制")
+        copyFeedbackTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(900)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            statusItem?.button?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "ZaFe")
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -265,11 +337,46 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
-    func newNote() {
+    func newNote(origin: OperationOrigin = .quickPanel) {
         guard let record = store.newNote() else { return }
-        quickFilter = .notes
-        quickQuery = ""
-        showQuickDetail(record)
+        revealNote(record, origin: origin)
+    }
+
+    func convertToNote(_ source: LibraryRecord, origin: OperationOrigin) {
+        guard let record = store.makeNote(from: source) else { return }
+        store.notify("已保存为便签，原剪贴板记录已保留", level: .success)
+        revealNote(record, origin: origin)
+    }
+
+    private func revealNote(_ record: LibraryRecord, origin: OperationOrigin) {
+        switch origin {
+        case .quickPanel, .background:
+            quickFilter = .notes
+            quickQuery = ""
+            showQuickDetail(record)
+        case .manager:
+            _ = store.flush()
+            showManager()
+            mainFilter = .notes
+            mainQuery = ""
+            mainSelection = record.id
+        }
+    }
+
+    func editNote(_ record: LibraryRecord, origin: OperationOrigin) {
+        switch origin {
+        case .quickPanel, .background:
+            showQuickDetail(record)
+        case .manager:
+            _ = store.flush()
+            mainSelection = record.id
+        }
+    }
+
+    func reconcileMainSelection() {
+        let visible = mainRecords
+        mainSelectedIDs.formIntersection(visible.map(\.id))
+        if mainSelectedIDs.isEmpty, let first = visible.first { mainSelection = first.id }
     }
 
     func showQuickDetail(_ record: LibraryRecord) {
@@ -291,41 +398,61 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         quickSelection = quickRecords.contains { $0.id == id } ? id : nil
     }
 
-    func chooseFiles() {
+    func chooseFiles(origin: OperationOrigin = .background) {
         let picker = NSOpenPanel()
         picker.canChooseDirectories = true
         picker.canChooseFiles = true
         picker.allowsMultipleSelection = true
         picker.prompt = "添加"
-        closeQuickPanel(returnFocus: false)
+        if origin == .quickPanel { closeQuickPanel(returnFocus: false) }
         NSApp.activate()
         picker.begin { [weak self] result in
-            guard result == .OK else { return }
-            MainActor.assumeIsolated { _ = self?.addFiles(picker.urls) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if result == .OK { _ = self.addFiles(picker.urls, origin: origin) }
+                else if origin == .quickPanel { self.showQuickPanel() }
+            }
         }
     }
 
     @discardableResult
-    func addFiles(_ urls: [URL]) -> Bool {
-        guard let record = store.addFiles(urls) else { return false }
-        mainFilter = .files
-        mainQuery = ""
-        mainSelection = record.id
+    func addFiles(_ urls: [URL], origin: OperationOrigin = .background) -> Bool {
+        guard let record = store.addFiles(urls) else {
+            if origin == .quickPanel { showQuickPanel() }
+            return false
+        }
+        switch origin {
+        case .quickPanel:
+            quickFilter = .files
+            quickQuery = ""
+            quickDetailID = nil
+            showQuickPanel()
+            quickSelection = record.id
+        case .manager:
+            showManager()
+            mainFilter = .files
+            mainQuery = ""
+            mainSelection = record.id
+        case .background:
+            mainFilter = .files
+            mainQuery = ""
+            mainSelection = record.id
+        }
         return true
     }
 
     @discardableResult
-    func addDroppedFiles(_ urls: [URL], isLocal: Bool) -> Bool {
+    func addDroppedFiles(_ urls: [URL], isLocal: Bool, origin: OperationOrigin = .background) -> Bool {
         guard !isLocal else { return false }
-        return addFiles(urls.filter(\.isFileURL))
+        return addFiles(urls.filter(\.isFileURL), origin: origin)
     }
 
-    func pasteFiles() {
+    func pasteFiles(origin: OperationOrigin = .background) {
         guard let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty else {
-            store.notice = "剪贴板中没有文件。"
+            store.notify("剪贴板中没有文件。", level: .warning)
             return
         }
-        addFiles(urls)
+        addFiles(urls, origin: origin)
     }
 
     func relocate(_ record: LibraryRecord, reference: FileReference) {
@@ -343,28 +470,112 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func openFile(_ record: LibraryRecord) {
         do {
             for url in try store.resolvedFiles(for: record) {
-                if !NSWorkspace.shared.open(url) { store.notice = "无法打开 \(url.lastPathComponent)" }
+                if !NSWorkspace.shared.open(url) { store.notify("无法打开 \(url.lastPathComponent)") }
             }
-        } catch { store.notice = error.localizedDescription }
+        } catch { store.report(error, record: record) }
     }
 
     func revealFile(_ record: LibraryRecord) {
         do { NSWorkspace.shared.activateFileViewerSelecting(try store.resolvedFiles(for: record)) }
-        catch { store.notice = error.localizedDescription }
+        catch { store.report(error, record: record) }
     }
 
-    func preview(_ record: LibraryRecord) {
+    func canPreview(_ record: LibraryRecord) -> Bool {
+        record.deletedAt == nil && record.kind != .note
+    }
+
+    func previewItemURLs(for record: LibraryRecord) throws -> [URL] {
+        switch record.kind {
+        case .files: try store.resolvedFiles(for: record)
+        case .text, .image: [try temporaryContent.url(for: record, store: store)]
+        case .note: []
+        }
+    }
+
+    func preview(_ record: LibraryRecord, origin: OperationOrigin = .manager) {
+        guard canPreview(record) else { return }
         do {
-            previewURLs = try store.resolvedFiles(for: record)
-            mainFilter = .files
-            mainQuery = ""
-            mainSelection = record.id
-            showManager()
+            previewURLs = try previewItemURLs(for: record)
+            NSApp.activate()
             guard let previewPanel = QLPreviewPanel.shared() else { return }
+            // Keep the originating window in the responder chain until Quick Look takes control.
             previewPanel.updateController()
+            previewPanel.dataSource = self
+            previewPanel.delegate = self
             previewPanel.reloadData()
             previewPanel.makeKeyAndOrderFront(nil)
-        } catch { store.notice = error.localizedDescription }
+            if origin == .quickPanel, !isPinned { closeQuickPanel(returnFocus: false) }
+        } catch { store.report(error, record: record) }
+    }
+
+    func saveImage(_ record: LibraryRecord, origin: OperationOrigin) {
+        guard record.kind == .image, record.deletedAt == nil else { return }
+        do {
+            guard let imageURL = store.imageURL(for: record) else { throw LibraryError.missingImage }
+            let metadata = try ImageContent.metadata(at: imageURL)
+            let picker = NSSavePanel()
+            picker.nameFieldStringValue = "图片." + metadata.fileExtension
+            if let type = UTType(metadata.typeIdentifier) { picker.allowedContentTypes = [type] }
+            picker.prompt = "导出"
+            if origin == .quickPanel { closeQuickPanel(returnFocus: false) }
+            NSApp.activate()
+            picker.begin { [weak self] result in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if result == .OK, let url = picker.url {
+                        do {
+                            _ = try self.temporaryContent.exportImage(record, to: url, store: self.store)
+                            self.store.notify("图片已导出", level: .success)
+                        } catch { self.store.notify("图片导出失败：\(error.localizedDescription)") }
+                    }
+                    if origin == .quickPanel { self.showQuickPanel() }
+                }
+            }
+        } catch { store.notify(error.localizedDescription) }
+    }
+
+    func draggingWriters(for record: LibraryRecord) throws -> [NSPasteboardWriting] {
+        guard record.deletedAt == nil else { return [] }
+        switch record.kind {
+        case .text:
+            return [record.body as NSString]
+        case .image:
+            let data = try store.imageData(for: record)
+            let metadata = try ImageContent.metadata(for: data)
+            let url = try temporaryContent.url(for: record, store: store)
+            let item = NSPasteboardItem()
+            item.setString(url.absoluteString, forType: .fileURL)
+            item.setData(data, forType: NSPasteboard.PasteboardType(metadata.typeIdentifier))
+            return [item]
+        case .files:
+            return try store.readableFiles(for: record).map { $0 as NSURL }
+        case .note:
+            return []
+        }
+    }
+
+    func requestDeletion(of records: [LibraryRecord], origin: OperationOrigin) {
+        let active = records.filter { $0.deletedAt == nil }
+        guard !active.isEmpty else { return }
+        let permanentCount = active.filter { !$0.isProtected }.count
+        if permanentCount == 0, active.count == 1 {
+            store.clearNotice()
+            if store.delete([active[0].id]), store.notice == nil {
+                store.notify("已移到最近删除", level: .success)
+            }
+            return
+        }
+        pendingDeletion = DeleteRequest(origin: origin, ids: Set(active.map(\.id)), protectedCount: active.count - permanentCount,
+                                        permanentCount: permanentCount, includesFiles: active.contains { $0.kind == .files })
+    }
+
+    func confirmPendingDeletion() {
+        guard let request = pendingDeletion else { return }
+        pendingDeletion = nil
+        store.clearNotice()
+        if store.delete(request.ids), store.notice == nil {
+            store.notify(request.permanentCount > 0 ? "所选记录已删除" : "所选记录已移到最近删除", level: .success)
+        }
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURLs.count }
@@ -379,7 +590,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        MainActor.assumeIsolated { panel.dataSource = nil; panel.delegate = nil }
+        MainActor.assumeIsolated { panel.dataSource = nil; panel.delegate = nil; previewURLs = [] }
     }
 
     func changeHotKey(_ combination: HotKeyCombination) -> Bool {
@@ -390,7 +601,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             settings.hotKeyModifiers = combination.modifiers
             settings.hotKeyLabel = combination.label
             return true
-        } catch { store.notice = error.localizedDescription; return false }
+        } catch { store.notify(error.localizedDescription); return false }
     }
 }
 
@@ -398,6 +609,7 @@ final class QuickPanel: NSPanel {
     static let minimumSize = NSSize(width: 380, height: 400)
     static let cornerRadius: CGFloat = 12
     static let frameKey = "quickPanelFrame"
+    var glassView: NSGlassEffectView?
 
     static func savedFrame(in defaults: UserDefaults) -> NSRect? {
         guard let value = defaults.string(forKey: frameKey) else { return nil }

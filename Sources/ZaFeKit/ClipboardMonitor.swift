@@ -61,12 +61,12 @@ final class ClipboardMonitor {
     func resumeByUser() {
         updateAccessState()
         if state == .denied {
-            store.notice = "剪贴板访问已被系统拒绝，请在系统设置中允许后重试。"
+            store.notify("剪贴板访问已被系统拒绝，请在系统设置中允许后重试。", level: .warning)
             return
         }
         captureCurrent()
         updateAccessState()
-        if state == .needsConsent { store.notice = "后台记录需要在系统设置中允许始终读取剪贴板。" }
+        if state == .needsConsent { store.notify("后台记录需要在系统设置中允许始终读取剪贴板。", level: .warning) }
         tracker = ClipboardChangeTracker(initialCount: pasteboard.changeCount)
     }
 
@@ -80,7 +80,7 @@ final class ClipboardMonitor {
         do {
             guard let payload = try Self.read(from: pasteboard) else { return }
             try store.capture(payload)
-        } catch { store.notice = error.localizedDescription }
+        } catch { store.notify(error.localizedDescription) }
         updateAccessState()
     }
 
@@ -133,10 +133,16 @@ final class ClipboardMonitor {
                 throw CocoaError(.fileWriteUnknown)
             }
             tracker.didWrite(changeCount: pasteboard.changeCount)
+            _ = store.recordCopied(record)
             return true
-        } catch let error as CocoaError where error.code == .fileReadNoPermission {
-            store.notice = "无权读取文件。请在系统设置的“隐私与安全性 → 文件与文件夹”中允许 ZaFe 访问，或重新选择该文件。"
+        } catch let error as FileReferenceError where (error.underlying as? CocoaError)?.code == .fileReadNoPermission {
+            store.notify("无权读取文件。请在系统设置的“隐私与安全性 → 文件与文件夹”中允许 ZaFe 访问，或重新选择该文件。",
+                         level: .warning, action: .relocate(recordID: record.id, referenceID: error.referenceID))
             return false
-        } catch { store.notice = error.localizedDescription; return false }
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            let action = record.references.first.map { LibraryNotice.Action.relocate(recordID: record.id, referenceID: $0.id) }
+            store.notify("无权读取文件。请在系统设置的“隐私与安全性 → 文件与文件夹”中允许 ZaFe 访问，或重新选择该文件。", level: .warning, action: action)
+            return false
+        } catch { store.report(error, record: record); return false }
     }
 }

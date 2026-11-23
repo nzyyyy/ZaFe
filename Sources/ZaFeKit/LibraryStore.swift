@@ -27,17 +27,24 @@ enum ClipboardPayload {
 @MainActor @Observable
 final class LibraryStore {
     private(set) var records: [LibraryRecord] = []
-    var notice: String?
+    private(set) var notice: LibraryNotice?
     let settings: AppSettings
     @ObservationIgnored let container: ModelContainer
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored let directory: URL
     @ObservationIgnored private let writeImage: (Data, URL) throws -> Void
+    @ObservationIgnored private let noteSaveDelay: Duration
+    @ObservationIgnored private let noticeSuccessDuration: Duration
+    @ObservationIgnored private var noteSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeDismissalTask: Task<Void, Never>?
 
     init(directory: URL, settings: AppSettings, inMemory: Bool = false,
+         noteSaveDelay: Duration = .milliseconds(350), noticeSuccessDuration: Duration = .seconds(2),
          writeImage: @escaping (Data, URL) throws -> Void = { data, url in try data.write(to: url, options: .atomic) }) throws {
         self.settings = settings
         self.directory = directory
+        self.noteSaveDelay = noteSaveDelay
+        self.noticeSuccessDuration = noticeSuccessDuration
         self.writeImage = writeImage
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("Images"), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -56,6 +63,38 @@ final class LibraryStore {
             .appendingPathComponent("ZaFe", isDirectory: true)
     }
 
+    func notify(_ message: String, level: LibraryNotice.Level = .error, action: LibraryNotice.Action? = nil) {
+        noticeDismissalTask?.cancel()
+        let current = LibraryNotice(level: level, message: message, action: action)
+        notice = current
+        guard level == .success else { return }
+        let dismissalDelay = noticeSuccessDuration
+        noticeDismissalTask = Task { [weak self] in
+            do { try await Task.sleep(for: dismissalDelay) }
+            catch { return }
+            guard let self, !Task.isCancelled, notice?.id == current.id else { return }
+            notice = nil
+        }
+    }
+
+    func clearNotice() {
+        noticeDismissalTask?.cancel()
+        noticeDismissalTask = nil
+        notice = nil
+    }
+
+    func report(_ error: Error, record: LibraryRecord? = nil) {
+        let referenceError = error as? FileReferenceError
+        let underlying = referenceError?.underlying ?? error
+        let canRelocate = referenceError != nil || underlying is LibraryError || (underlying as? CocoaError)?.code == .fileReadNoPermission
+        let reference = record?.references.first { $0.id == referenceError?.referenceID } ?? record?.references.first
+        if let record, let reference, canRelocate {
+            notify(underlying.localizedDescription, action: .relocate(recordID: record.id, referenceID: reference.id))
+        } else {
+            notify(underlying.localizedDescription)
+        }
+    }
+
     func visibleRecords(query: String, filter: LibraryFilter) -> [LibraryRecord] {
         records.filter { $0.matches(query, filter: filter) }.sorted {
             let lhs = filter == .trash ? $0.deletedAt ?? $0.touchedAt : $0.touchedAt
@@ -66,8 +105,15 @@ final class LibraryStore {
 
     @discardableResult
     func flush() -> Bool {
+        noteSaveTask?.cancel()
+        noteSaveTask = nil
+        return saveImmediately()
+    }
+
+    @discardableResult
+    private func saveImmediately() -> Bool {
         do { try context.save(); return true }
-        catch { notice = "保存失败：\(error.localizedDescription)"; return false }
+        catch { notify("保存失败：\(error.localizedDescription)", action: .retrySave); return false }
     }
 
     private func reload() throws {
@@ -81,12 +127,12 @@ final class LibraryStore {
             try action()
             try context.save()
             do { try reload() }
-            catch { notice = "已保存，但列表刷新失败：\(error.localizedDescription)" }
+            catch { notify("已保存，但列表刷新失败：\(error.localizedDescription)", level: .warning, action: .retrySave) }
             return true
         } catch {
             context.rollback()
             try? reload()
-            notice = error.localizedDescription
+            notify(error.localizedDescription)
             return false
         }
     }
@@ -144,7 +190,7 @@ final class LibraryStore {
             do { try reload() }
             catch {
                 records.insert(record, at: 0)
-                notice = "已保存，但列表刷新失败：\(error.localizedDescription)"
+                notify("已保存，但列表刷新失败：\(error.localizedDescription)", level: .warning, action: .retrySave)
             }
             cleanup(now: now)
             return record
@@ -170,7 +216,16 @@ final class LibraryStore {
         do {
             let record = try LibraryRecord(kind: .note, isClipboard: false)
             return change { context.insert(record) } ? record : nil
-        } catch { notice = error.localizedDescription; return nil }
+        } catch { notify(error.localizedDescription); return nil }
+    }
+
+    @discardableResult
+    func makeNote(from source: LibraryRecord) -> LibraryRecord? {
+        guard source.kind == .text, source.deletedAt == nil else { return nil }
+        do {
+            let record = try LibraryRecord(kind: .note, isClipboard: false, title: source.title, body: source.body)
+            return change { context.insert(record) } ? record : nil
+        } catch { notify(error.localizedDescription); return nil }
     }
 
     func updateNote(_ record: LibraryRecord, title: String? = nil, body: String? = nil) {
@@ -178,12 +233,38 @@ final class LibraryStore {
         if let title { record.title = title }
         if let body { record.body = body }
         record.touchedAt = .now
-        _ = flush()
+        noteSaveTask?.cancel()
+        let saveDelay = noteSaveDelay
+        noteSaveTask = Task { [weak self] in
+            do { try await Task.sleep(for: saveDelay) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            noteSaveTask = nil
+            _ = saveImmediately()
+        }
+    }
+
+    @discardableResult
+    func recordCopied(_ record: LibraryRecord, now: Date = .now) -> Bool {
+        guard record.isClipboard, record.deletedAt == nil else { return true }
+        let previous = record.lastCopiedAt
+        record.lastCopiedAt = now
+        do {
+            try context.save()
+            try reload()
+            return true
+        } catch {
+            record.lastCopiedAt = previous
+            try? reload()
+            notify("已复制，但复制时间保存失败：\(error.localizedDescription)", level: .warning, action: .retrySave)
+            return false
+        }
     }
 
     @discardableResult
     func addFiles(_ urls: [URL]) -> LibraryRecord? {
         var last: LibraryRecord?
+        var savedCount = 0
         var failures = [String]()
         for url in urls {
             do {
@@ -191,28 +272,52 @@ final class LibraryStore {
                 if let existing = records.first(where: {
                     !$0.isClipboard && $0.kind == .files && $0.deletedAt == nil && $0.references.first?.path == url.standardizedFileURL.resolvingSymlinksInPath().path
                 }) {
-                    if change({ existing.touchedAt = .now }) { last = existing }
+                    if change({ existing.touchedAt = .now }) { last = existing; savedCount += 1 }
                     continue
                 }
                 let reference = try FileReference(url: url.standardizedFileURL)
                 let record = try LibraryRecord(kind: .files, isClipboard: false, references: [reference])
-                if change({ context.insert(record) }) { last = record }
+                if change({ context.insert(record) }) { last = record; savedCount += 1 }
                 else { failures.append(url.lastPathComponent) }
             } catch { failures.append("\(url.lastPathComponent)：\(error.localizedDescription)") }
         }
-        if !failures.isEmpty { notice = "部分文件未添加：" + failures.joined(separator: "；") }
+        if !failures.isEmpty {
+            let prefix = savedCount > 0 ? "已添加 \(savedCount) 个文件，但有部分失败：" : "文件未添加："
+            notify(prefix + failures.joined(separator: "；"), level: .warning)
+        } else if savedCount > 0 {
+            notify(savedCount == 1 ? "已添加文件" : "已添加 \(savedCount) 个文件", level: .success)
+        }
         return last
     }
 
     func setFavorite(_ record: LibraryRecord, _ value: Bool) {
-        guard record.deletedAt == nil else { return }
-        if change({ record.isFavorite = value }) { cleanup() }
+        setFavorite([record.id], value)
     }
 
-    func delete(_ record: LibraryRecord, now: Date = .now) {
-        guard record.deletedAt == nil else { return }
-        if record.isProtected { _ = change { record.deletedAt = now } }
-        else { permanentlyDelete([record]) }
+    func setFavorite(_ ids: Set<UUID>, _ value: Bool) {
+        let targets = records.filter { $0.deletedAt == nil && ids.contains($0.id) && $0.isFavorite != value }
+        guard !targets.isEmpty else { return }
+        if change({ for record in targets { record.isFavorite = value } }) { cleanup() }
+    }
+
+    @discardableResult
+    func delete(_ record: LibraryRecord, now: Date = .now) -> Bool {
+        delete([record.id], now: now)
+    }
+
+    @discardableResult
+    func delete(_ ids: Set<UUID>, now: Date = .now) -> Bool {
+        let targets = records.filter { $0.deletedAt == nil && ids.contains($0.id) }
+        guard !targets.isEmpty else { return false }
+        let protected = targets.filter(\.isProtected)
+        let ordinary = targets.filter { !$0.isProtected }
+        let imageNames = ordinary.compactMap(\.imageName)
+        guard change({
+            for record in protected { record.deletedAt = now }
+            for record in ordinary { context.delete(record) }
+        }) else { return false }
+        removeImageAttachments(named: imageNames)
+        return true
     }
 
     func restore(_ record: LibraryRecord) {
@@ -244,11 +349,15 @@ final class LibraryStore {
     func permanentlyDelete(_ records: [LibraryRecord]) {
         let names = records.compactMap(\.imageName)
         guard change({ for record in records { context.delete(record) } }) else { return }
+        removeImageAttachments(named: names)
+    }
+
+    private func removeImageAttachments(named names: [String]) {
         for name in names {
             do {
                 let url = try imageURL(name: name)
                 if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-            } catch { notice = "图片清理未完成，将在下次启动重试。" }
+            } catch { notify("图片清理未完成，将在下次启动重试。", level: .warning) }
         }
     }
 
@@ -280,7 +389,7 @@ final class LibraryStore {
                     try FileManager.default.removeItem(at: url)
                 }
             }
-        } catch { notice = "图片清理未完成：\(error.localizedDescription)" }
+        } catch { notify("图片清理未完成：\(error.localizedDescription)", level: .warning) }
     }
 
     func resolvedFiles(for record: LibraryRecord) throws -> [URL] {
@@ -288,9 +397,11 @@ final class LibraryStore {
         guard !references.isEmpty else { throw LibraryError.invalidFile }
         var refreshed = references
         let urls = try references.enumerated().map { index, reference in
-            let result = try reference.resolved()
-            if let update = result.refreshed { refreshed[index] = update }
-            return result.url
+            do {
+                let result = try reference.resolved()
+                if let update = result.refreshed { refreshed[index] = update }
+                return result.url
+            } catch { throw FileReferenceError(referenceID: reference.id, underlying: error) }
         }
         if refreshed != references {
             let data = try JSONEncoder().encode(refreshed)
@@ -304,11 +415,12 @@ final class LibraryStore {
     func readableFiles(for record: LibraryRecord) throws -> [URL] {
         let urls = try resolvedFiles(for: record)
         // Opening without reading lets macOS request protected-folder access before sharing the URLs.
-        for url in urls {
+        for (index, url) in urls.enumerated() {
             let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
             guard descriptor >= 0 else {
                 let code: CocoaError.Code = errno == EACCES || errno == EPERM ? .fileReadNoPermission : .fileReadUnknown
-                throw CocoaError(code, userInfo: [NSFilePathErrorKey: url.path])
+                let error = CocoaError(code, userInfo: [NSFilePathErrorKey: url.path])
+                throw FileReferenceError(referenceID: record.references[index].id, underlying: error)
             }
             close(descriptor)
         }
@@ -324,6 +436,6 @@ final class LibraryStore {
             references[index] = newReference
             let data = try JSONEncoder().encode(references)
             guard change({ record.referencesData = data; record.fingerprint = nil }) else { return }
-        } catch { notice = error.localizedDescription }
+        } catch { notify(error.localizedDescription) }
     }
 }
