@@ -85,13 +85,14 @@ struct RecordRow: View {
     let record: LibraryRecord
     let store: LibraryStore
     var compact = false
+    @State private var thumbnail: CGImage?
 
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: Appearance.corner).fill(.quaternary.opacity(0.65))
                 if record.kind == .image, let thumbnail {
-                    Image(nsImage: thumbnail).resizable().scaledToFill()
+                    Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
                         .frame(width: Appearance.iconSize, height: Appearance.iconSize).clipped()
                 } else {
                     Image(systemName: record.kind.symbol).font(.system(size: 17, weight: .regular)).foregroundStyle(.secondary)
@@ -117,6 +118,7 @@ struct RecordRow: View {
         .padding(.vertical, compact ? 5 : 8)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .task(id: record.imageName) { await loadThumbnail() }
     }
 
     private var subtitle: String {
@@ -128,15 +130,21 @@ struct RecordRow: View {
         return subtitle.isEmpty ? record.kind.label : subtitle
     }
 
-    private var thumbnail: NSImage? {
-        guard let url = store.imageURL(for: record),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: 100,
-                kCGImageSourceCreateThumbnailWithTransform: true
-              ] as CFDictionary) else { return nil }
-        return NSImage(cgImage: image, size: .zero)
+    private func loadThumbnail() async {
+        thumbnail = nil
+        guard record.kind == .image, let url = store.imageURL(for: record) else { return }
+        let image = await Task.detached(priority: .utility) { Self.makeThumbnail(at: url) }.value
+        guard !Task.isCancelled else { return }
+        thumbnail = image
+    }
+
+    nonisolated private static func makeThumbnail(at url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 100,
+            kCGImageSourceCreateThumbnailWithTransform: true
+        ] as CFDictionary)
     }
 }
 
@@ -566,6 +574,8 @@ struct ManagerView: View {
                             }
                             .onTapGesture { controller.mainSelection = record.id }
                     }.listStyle(.inset).scrollContentBackground(.hidden)
+                    // Avoid diffing hundreds of unrelated rows when changing filters.
+                    .id(controller.mainFilter)
                 }
                 StatusArea(controller: controller)
             }
