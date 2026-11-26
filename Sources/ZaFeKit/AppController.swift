@@ -52,6 +52,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private var mainWindow: NSWindow?
     @ObservationIgnored private var settingsWindow: NSWindow?
+    @ObservationIgnored private var notePreviewWindow: NSWindow?
+    @ObservationIgnored private weak var notePreviewReturnWindow: NSWindow?
+    @ObservationIgnored private weak var notePreviewReturnResponder: NSResponder?
     @ObservationIgnored private var previousApplication: NSRunningApplication?
     @ObservationIgnored private var localKeyMonitor: Any?
     @ObservationIgnored private var cleanupTimer: Timer?
@@ -106,6 +109,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         cleanupTimer?.invalidate()
         copyFeedbackTask?.cancel()
         temporaryContent.cleanup()
+        notePreviewWindow?.close()
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
     }
@@ -120,7 +124,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 return event
             }
             if let detail = quickDetail {
-                if event.keyCode == 53 { closeQuickDetail(); return nil }
+                if event.keyCode == 53 {
+                    if let textView = responder as? NoteTextView, textView.isResizingImage || textView.hasSelectedImage { return event }
+                    closeQuickDetail()
+                    return nil
+                }
                 if event.keyCode == 49, !isEditingText, canPreview(detail) {
                     preview(detail, origin: .quickPanel)
                     return nil
@@ -164,7 +172,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     private func showQuickPanel() {
-        if panel?.isVisible == true { panel?.makeKeyAndOrderFront(nil); return }
+        if panel?.isVisible == true {
+            panel?.makeKeyAndOrderFront(nil)
+            panel?.makeFirstResponder(nil)
+            return
+        }
         let savedFrame = QuickPanel.savedFrame(in: settings.defaults)
         if let application = NSWorkspace.shared.frontmostApplication, application.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previousApplication = application
@@ -211,8 +223,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             panel.setFrame(QuickPanel.constrainedFrame(savedFrame ?? panel.frame, visibleFrames: NSScreen.screens.map(\.visibleFrame), fallback: fallback), display: false)
         }
         panel?.makeKeyAndOrderFront(nil)
+        panel?.makeFirstResponder(nil)
         savePanelFrame()
-        NotificationCenter.default.post(name: .focusQuickSearch, object: nil)
     }
 
     private func positionPanel() {
@@ -267,6 +279,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func windowDidResignKey(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === panel {
+            if notePreviewWindow?.isVisible == true { return }
             window.makeFirstResponder(nil)
             if !isPinned, store.flush() {
                 savePanelFrame()
@@ -297,8 +310,20 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === notePreviewWindow { return true }
         sender.makeFirstResponder(nil)
         return store.flush()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === notePreviewWindow else { return }
+        notePreviewWindow = nil
+        if let returnWindow = notePreviewReturnWindow, returnWindow.isVisible {
+            returnWindow.makeKeyAndOrderFront(nil)
+            if let responder = notePreviewReturnResponder { returnWindow.makeFirstResponder(responder) }
+        }
+        notePreviewReturnWindow = nil
+        notePreviewReturnResponder = nil
     }
 
     func showManager() {
@@ -383,6 +408,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         guard record.deletedAt == nil, record.kind == .note || record.kind == .files || record.isClipboard else { return }
         panel?.makeFirstResponder(nil)
         guard store.flush() else { return }
+        if record.kind == .note { isPinned = true }
         quickSelection = record.id
         quickDetailID = record.id
         showQuickPanel()
@@ -396,6 +422,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         }
         quickDetailID = nil
         quickSelection = quickRecords.contains { $0.id == id } ? id : nil
+        panel?.makeFirstResponder(nil)
     }
 
     func chooseFiles(origin: OperationOrigin = .background) {
@@ -494,18 +521,64 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func preview(_ record: LibraryRecord, origin: OperationOrigin = .manager) {
         guard canPreview(record) else { return }
+        do { presentPreview(try previewItemURLs(for: record), origin: origin) }
+        catch { store.report(error, record: record) }
+    }
+
+    func previewNoteAttachment(_ record: LibraryRecord, attachmentID: UUID, origin: OperationOrigin) {
+        guard record.kind == .note, record.deletedAt == nil, let data = record.noteDocumentData,
+              let document = try? NoteDocument.decode(data), let image = document.image(id: attachmentID) else { return }
         do {
-            previewURLs = try previewItemURLs(for: record)
-            NSApp.activate()
-            guard let previewPanel = QLPreviewPanel.shared() else { return }
-            // Keep the originating window in the responder chain until Quick Look takes control.
-            previewPanel.updateController()
-            previewPanel.dataSource = self
-            previewPanel.delegate = self
-            previewPanel.reloadData()
-            previewPanel.makeKeyAndOrderFront(nil)
-            if origin == .quickPanel, !isPinned { closeQuickPanel(returnFocus: false) }
+            let url = try store.noteAttachmentURL(for: record, image: image)
+            guard FileManager.default.fileExists(atPath: url.path) else { throw LibraryError.missingImage }
+            presentNotePreview(record, image: image)
         } catch { store.report(error, record: record) }
+    }
+
+    private func presentNotePreview(_ record: LibraryRecord, image: NoteImageMetadata) {
+        let returnWindow = NSApp.keyWindow
+        if returnWindow !== notePreviewWindow {
+            notePreviewReturnWindow = returnWindow
+            notePreviewReturnResponder = returnWindow?.firstResponder
+        }
+        let window: NoteImagePreviewWindow
+        if let existing = notePreviewWindow as? NoteImagePreviewWindow {
+            window = existing
+        } else {
+            window = NoteImagePreviewWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
+                                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.backgroundColor = .black
+            window.level = .statusBar
+            window.minSize = NSSize(width: 480, height: 360)
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(button)?.isHidden = true
+            }
+            window.center()
+            notePreviewWindow = window
+        }
+        window.title = image.originalName
+        window.contentView = NSHostingView(rootView: NoteAttachmentPreviewView(record: record, metadata: image, store: store) { [weak self] in
+            self?.notePreviewWindow?.close()
+        })
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func presentPreview(_ urls: [URL], origin: OperationOrigin) {
+        previewURLs = urls
+        NSApp.activate()
+        guard let previewPanel = QLPreviewPanel.shared() else { return }
+        // Keep the originating window in the responder chain until Quick Look takes control.
+        previewPanel.updateController()
+        previewPanel.dataSource = self
+        previewPanel.delegate = self
+        previewPanel.reloadData()
+        previewPanel.makeKeyAndOrderFront(nil)
+        if origin == .quickPanel, !isPinned { closeQuickPanel(returnFocus: false) }
     }
 
     func saveImage(_ record: LibraryRecord, origin: OperationOrigin) {
@@ -605,6 +678,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 }
 
+private final class NoteImagePreviewWindow: NSWindow {
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { close() } else { super.keyDown(with: event) }
+    }
+}
+
 final class QuickPanel: NSPanel {
     static let minimumSize = NSSize(width: 380, height: 400)
     static let cornerRadius: CGFloat = 12
@@ -634,10 +713,6 @@ final class QuickPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-}
-
-extension Notification.Name {
-    static let focusQuickSearch = Notification.Name("ZaFe.focusQuickSearch")
 }
 
 @MainActor

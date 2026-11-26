@@ -87,6 +87,7 @@ final class LibraryRecord {
     var isClipboard: Bool
     var title: String
     var body: String
+    var noteDocumentData: Data?
     var referencesData: Data
     var imageName: String?
     var fingerprint: String?
@@ -104,6 +105,7 @@ final class LibraryRecord {
         self.isClipboard = isClipboard
         self.title = title
         self.body = body
+        noteDocumentData = nil
         referencesData = try JSONEncoder().encode(references)
         self.imageName = imageName
         self.fingerprint = fingerprint
@@ -185,7 +187,7 @@ struct FileReferenceError: LocalizedError {
 }
 
 enum LibraryError: LocalizedError {
-    case invalidFile, missingFile, missingImage, tooLarge, emptyClipboard, invalidImage
+    case invalidFile, missingFile, missingImage, tooLarge, emptyClipboard, invalidImage, invalidNoteDocument
     var errorDescription: String? {
         switch self {
         case .invalidFile: "无法添加这个文件。"
@@ -194,6 +196,7 @@ enum LibraryError: LocalizedError {
         case .tooLarge: "内容超过 20 MB，未自动保存。"
         case .emptyClipboard: "剪贴板中没有可记录的内容。"
         case .invalidImage: "无法读取这张图片。"
+        case .invalidNoteDocument: "无法读取便签内容。"
         }
     }
 }

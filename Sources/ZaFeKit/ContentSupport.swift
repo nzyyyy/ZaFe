@@ -1,4 +1,5 @@
 import AppKit
+import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -28,6 +29,187 @@ enum ImageContent {
               width > 0, height > 0 else { throw LibraryError.invalidImage }
         let fileExtension = UTType(type)?.preferredFilenameExtension ?? (type == UTType.tiff.identifier ? "tiff" : "png")
         return ImageContentMetadata(pixelWidth: width, pixelHeight: height, typeIdentifier: type, fileExtension: fileExtension)
+    }
+}
+
+struct NoteImageMetadata: Codable, Equatable, Identifiable {
+    let id: UUID
+    let storedName: String
+    let originalName: String
+    let typeIdentifier: String
+    let pixelWidth: Int
+    let pixelHeight: Int
+    let byteCount: Int
+    var displayWidthRatio: Double
+
+    static let ratioRange = 0.1...1.0
+
+    static func normalizedRatio(_ ratio: Double) -> Double {
+        ratio.isFinite ? min(ratioRange.upperBound, max(ratioRange.lowerBound, ratio)) : 1
+    }
+
+    static func initialRatio(pixelWidth: Int, availableWidth: CGFloat) -> Double {
+        normalizedRatio(Double(pixelWidth) / Double(max(1, availableWidth)))
+    }
+
+    func displaySize(availableWidth: CGFloat) -> CGSize {
+        let width = max(1, availableWidth) * CGFloat(Self.normalizedRatio(displayWidthRatio))
+        let aspectRatio = pixelWidth > 0 && pixelHeight > 0 ? CGFloat(pixelHeight) / CGFloat(pixelWidth) : 1
+        return CGSize(width: width, height: max(1, width * aspectRatio))
+    }
+
+    func hasSameStructure(as other: Self) -> Bool {
+        id == other.id && storedName == other.storedName && originalName == other.originalName
+            && typeIdentifier == other.typeIdentifier && pixelWidth == other.pixelWidth
+            && pixelHeight == other.pixelHeight && byteCount == other.byteCount
+    }
+}
+
+struct NoteDocument: Codable, Equatable {
+    static let currentVersion = 1
+    var version: Int
+    var blocks: [Block]
+
+    enum Block: Codable, Equatable {
+        case text(String)
+        case image(NoteImageMetadata)
+    }
+
+    init(blocks: [Block]) {
+        version = Self.currentVersion
+        self.blocks = Self.normalized(blocks).blocks
+    }
+
+    var plainText: String {
+        blocks.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined()
+    }
+
+    var images: [NoteImageMetadata] {
+        blocks.compactMap { if case .image(let image) = $0 { image } else { nil } }
+    }
+
+    func image(id: UUID) -> NoteImageMetadata? {
+        images.first { $0.id == id }
+    }
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(Self.normalized(blocks))
+    }
+
+    static func decode(_ data: Data) throws -> Self {
+        do {
+            let document = try JSONDecoder().decode(Self.self, from: data)
+            guard document.version == currentVersion else { throw LibraryError.invalidNoteDocument }
+            return document
+        } catch {
+            throw LibraryError.invalidNoteDocument
+        }
+    }
+
+    func hasSameStructure(as other: Self) -> Bool {
+        guard blocks.count == other.blocks.count else { return false }
+        return zip(blocks, other.blocks).allSatisfy { lhs, rhs in
+            switch (lhs, rhs) {
+            case (.text(let lhs), .text(let rhs)): lhs == rhs
+            case (.image(let lhs), .image(let rhs)): lhs.hasSameStructure(as: rhs)
+            default: false
+            }
+        }
+    }
+
+    private static func normalized(_ blocks: [Block]) -> Self {
+        var normalized: [Block] = []
+        for block in blocks {
+            switch block {
+            case .text(let text):
+                guard !text.isEmpty else { continue }
+                if case .text(let previous) = normalized.last {
+                    normalized[normalized.count - 1] = .text(previous + text)
+                } else {
+                    normalized.append(.text(text))
+                }
+            case .image(var image):
+                image.displayWidthRatio = NoteImageMetadata.normalizedRatio(image.displayWidthRatio)
+                normalized.append(.image(image))
+            }
+        }
+        return Self(version: currentVersion, blocks: normalized)
+    }
+
+    private init(version: Int, blocks: [Block]) {
+        self.version = version
+        self.blocks = blocks
+    }
+
+    @MainActor
+    static func attributedString(for document: Self, availableWidth: CGFloat,
+                                 imageProvider: (NoteImageMetadata) -> NSImage?) -> NSMutableAttributedString {
+        let result = NSMutableAttributedString()
+        for block in document.blocks {
+            switch block {
+            case .text(let text):
+                result.append(NSAttributedString(string: text))
+            case .image(let metadata):
+                let attachment = NoteImageAttachment(metadata: metadata, image: imageProvider(metadata))
+                attachment.bounds = CGRect(origin: .zero, size: metadata.displaySize(availableWidth: availableWidth))
+                result.append(NSAttributedString(attachment: attachment))
+            }
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 6
+        result.addAttributes([.font: NSFont.systemFont(ofSize: 14), .paragraphStyle: paragraph],
+                             range: NSRange(location: 0, length: result.length))
+        return result
+    }
+
+    @MainActor
+    init(attributedString: NSAttributedString) throws {
+        var blocks: [Block] = []
+        var cursor = 0
+        var invalidAttachment = false
+        func appendText(upTo location: Int) {
+            guard location > cursor else { return }
+            let text = attributedString.attributedSubstring(from: NSRange(location: cursor, length: location - cursor)).string
+            if !text.isEmpty { blocks.append(.text(text)) }
+        }
+        attributedString.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributedString.length)) { value, range, _ in
+            guard let value else { return }
+            appendText(upTo: range.location)
+            guard let attachment = value as? NoteImageAttachment else {
+                invalidAttachment = true
+                return
+            }
+            blocks.append(.image(attachment.metadata))
+            cursor = range.location + range.length
+        }
+        guard !invalidAttachment else { throw LibraryError.invalidImage }
+        appendText(upTo: attributedString.length)
+        self.init(blocks: blocks)
+    }
+}
+
+@MainActor
+final class NoteImageAttachment: NSTextAttachment {
+    nonisolated(unsafe) var metadata: NoteImageMetadata
+
+    init(metadata: NoteImageMetadata, image: NSImage?) {
+        self.metadata = metadata
+        super.init(data: nil, ofType: nil)
+        self.image = image
+    }
+
+    required init?(coder: NSCoder) {
+        guard let data = coder.decodeObject(forKey: "ZaFeNoteImageMetadata") as? Data,
+              let metadata = try? JSONDecoder().decode(NoteImageMetadata.self, from: data) else { return nil }
+        self.metadata = metadata
+        super.init(coder: coder)
+    }
+
+    override func encode(with coder: NSCoder) {
+        super.encode(with: coder)
+        if let data = try? JSONEncoder().encode(metadata) { coder.encode(data, forKey: "ZaFeNoteImageMetadata") }
     }
 }
 

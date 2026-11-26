@@ -56,6 +56,7 @@ final class LibraryStore {
         try reload()
         cleanup()
         removeOrphanedImages()
+        removeOrphanedNoteAttachments()
     }
 
     static func applicationDirectory() throws -> URL {
@@ -231,8 +232,33 @@ final class LibraryStore {
     func updateNote(_ record: LibraryRecord, title: String? = nil, body: String? = nil) {
         guard record.kind == .note, record.deletedAt == nil else { return }
         if let title { record.title = title }
-        if let body { record.body = body }
+        if let body {
+            record.body = body
+            record.noteDocumentData = nil
+            record.byteCount = body.utf8.count
+        }
         record.touchedAt = .now
+        scheduleNoteSave()
+    }
+
+    @discardableResult
+    func updateNote(_ record: LibraryRecord, document: NoteDocument) -> Bool {
+        guard record.kind == .note, record.deletedAt == nil else { return false }
+        do {
+            let data = try document.encoded()
+            record.noteDocumentData = data
+            record.body = document.plainText
+            record.byteCount = record.body.utf8.count + document.images.reduce(0) { $0 + $1.byteCount }
+            record.touchedAt = .now
+            scheduleNoteSave()
+            return true
+        } catch {
+            notify(error.localizedDescription)
+            return false
+        }
+    }
+
+    private func scheduleNoteSave() {
         noteSaveTask?.cancel()
         let saveDelay = noteSaveDelay
         noteSaveTask = Task { [weak self] in
@@ -242,6 +268,41 @@ final class LibraryStore {
             noteSaveTask = nil
             _ = saveImmediately()
         }
+    }
+
+    func addNoteAttachment(to record: LibraryRecord, data: Data, originalName: String) throws -> NoteImageMetadata {
+        guard record.kind == .note, record.deletedAt == nil else { throw LibraryError.invalidFile }
+        guard data.count <= HistoryLimits.maximumItemBytes else { throw LibraryError.tooLarge }
+        try Self.validateImage(data)
+        let imageMetadata = try ImageContent.metadata(for: data)
+        let id = UUID()
+        let storedName = id.uuidString + "." + imageMetadata.fileExtension
+        let directory = noteAttachmentDirectory(for: record.id)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let url = directory.appendingPathComponent(storedName)
+        do {
+            try writeImage(data, url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return NoteImageMetadata(id: id, storedName: storedName, originalName: originalName,
+                                     typeIdentifier: imageMetadata.typeIdentifier, pixelWidth: imageMetadata.pixelWidth,
+                                     pixelHeight: imageMetadata.pixelHeight, byteCount: data.count, displayWidthRatio: 1)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
+    func noteAttachmentURL(for record: LibraryRecord, image: NoteImageMetadata) throws -> URL {
+        guard record.kind == .note else { throw LibraryError.invalidFile }
+        let prefix = image.id.uuidString + "."
+        let fileExtension = String(image.storedName.dropFirst(prefix.count))
+        guard image.storedName.hasPrefix(prefix), !fileExtension.isEmpty,
+              fileExtension.allSatisfy({ $0.isLetter || $0.isNumber }) else { throw LibraryError.missingImage }
+        return noteAttachmentDirectory(for: record.id).appendingPathComponent(image.storedName)
+    }
+
+    func noteAttachmentData(for record: LibraryRecord, image: NoteImageMetadata) throws -> Data {
+        try Data(contentsOf: noteAttachmentURL(for: record, image: image))
     }
 
     @discardableResult
@@ -348,8 +409,10 @@ final class LibraryStore {
 
     func permanentlyDelete(_ records: [LibraryRecord]) {
         let names = records.compactMap(\.imageName)
+        let noteIDs = records.filter { $0.kind == .note }.map(\.id)
         guard change({ for record in records { context.delete(record) } }) else { return }
         removeImageAttachments(named: names)
+        removeNoteAttachmentDirectories(for: noteIDs)
     }
 
     private func removeImageAttachments(named names: [String]) {
@@ -359,6 +422,44 @@ final class LibraryStore {
                 if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
             } catch { notify("图片清理未完成，将在下次启动重试。", level: .warning) }
         }
+    }
+
+    private func noteAttachmentDirectory(for noteID: UUID) -> URL {
+        directory.appendingPathComponent("NoteAttachments", isDirectory: true)
+            .appendingPathComponent(noteID.uuidString, isDirectory: true)
+    }
+
+    private func removeNoteAttachmentDirectories(for noteIDs: [UUID]) {
+        for id in noteIDs {
+            do {
+                let url = noteAttachmentDirectory(for: id)
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            } catch { notify("便签图片清理未完成，将在下次启动重试。", level: .warning) }
+        }
+    }
+
+    private func removeOrphanedNoteAttachments() {
+        let root = directory.appendingPathComponent("NoteAttachments", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: root.path) else { return }
+        let notes = Dictionary(uniqueKeysWithValues: records.filter { $0.kind == .note }.map { ($0.id, $0) })
+        do {
+            for directoryURL in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                guard let noteID = UUID(uuidString: directoryURL.lastPathComponent), let note = notes[noteID] else {
+                    try FileManager.default.removeItem(at: directoryURL)
+                    continue
+                }
+                let activeNames: Set<String>
+                if let data = note.noteDocumentData {
+                    guard let document = try? NoteDocument.decode(data) else { continue }
+                    activeNames = Set(document.images.map(\.storedName))
+                } else {
+                    activeNames = []
+                }
+                for fileURL in try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {
+                    if !activeNames.contains(fileURL.lastPathComponent) { try FileManager.default.removeItem(at: fileURL) }
+                }
+            }
+        } catch { notify("便签图片清理未完成：\(error.localizedDescription)", level: .warning) }
     }
 
     func cleanup(now: Date = .now) {
