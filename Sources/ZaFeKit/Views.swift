@@ -973,6 +973,16 @@ struct SettingsView: View {
                     }
                     if let error = controller.loginItems.error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
                 }
+                Section("屏幕捕获") {
+                    ForEach(HotKeyAction.captureActions) { action in
+                        LabeledContent(action.title) {
+                            HotKeyRecorder(label: controller.settings.shortcut(for: action).label, actionTitle: action.title) {
+                                controller.changeHotKey($0, for: action)
+                            }.frame(width: 160, height: 25)
+                        }
+                    }
+                    Button("在系统设置中管理智能选区授权…") { controller.captureTools.openAccessibilitySettings() }
+                }
                 Section("普通剪贴板历史") {
                     limitField("保留天数", value: $days, suffix: "天")
                     limitField("最多条目", value: $count, suffix: "条")
@@ -1019,11 +1029,12 @@ struct SettingsView: View {
 
 struct HotKeyRecorder: NSViewRepresentable {
     let label: String
+    var actionTitle = "快捷面板"
     let onChange: (HotKeyCombination) -> Bool
     func makeNSView(context: Context) -> RecorderButton {
         let button = RecorderButton()
         button.bezelStyle = .rounded
-        button.setAccessibilityLabel("设置快捷面板快捷键")
+        button.setAccessibilityLabel("设置\(actionTitle)快捷键")
         button.onChange = onChange
         button.label = label
         button.title = label

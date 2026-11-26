@@ -6,7 +6,9 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [.executable(name: "ZaFe", targets: ["ZaFe"])],
     targets: [
-        .target(name: "ZaFeKit"),
+        .target(name: "CWebP", exclude: ["AUTHORS", "COPYING", "PATENTS", "src/demux"],
+                cSettings: [.headerSearchPath(".")]),
+        .target(name: "ZaFeKit", dependencies: ["CWebP"]),
         .executableTarget(name: "ZaFe", dependencies: ["ZaFeKit"]),
         .testTarget(name: "ZaFeKitTests", dependencies: ["ZaFeKit"])
     ]

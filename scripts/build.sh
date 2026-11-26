@@ -16,6 +16,8 @@ bundle="$stage_dir/ZaFe.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$binary_dir/ZaFe" "$bundle/Contents/MacOS/ZaFe"
 cp "$project_dir/Resources/Info.plist" "$bundle/Contents/Info.plist"
+mkdir -p "$bundle/Contents/Resources/libwebp"
+cp "$project_dir"/Sources/CWebP/{AUTHORS,COPYING,PATENTS} "$bundle/Contents/Resources/libwebp/"
 
 swift "$project_dir/scripts/make-icon.swift" "$stage_dir/AppIcon.iconset"
 iconutil --convert icns "$stage_dir/AppIcon.iconset" --output "$bundle/Contents/Resources/AppIcon.icns"

@@ -24,6 +24,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     let settings: AppSettings
     let loginItems = LoginItemSettings()
     let hotKey = GlobalHotKey()
+    let captureTools: CaptureTools
     let temporaryContent: TemporaryContentStore
     var mainFilter: LibraryFilter? = .all
     private var mainPrimarySelection: UUID?
@@ -68,11 +69,18 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         self.settings = settings
         self.temporaryContent = temporaryContent
         clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard)
+        captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
         super.init()
         nextResponder = NSApp
-        hotKey.onPress = { [weak self] in self?.toggleQuickPanel() }
-        do { try hotKey.register(code: settings.hotKeyCode, modifiers: settings.hotKeyModifiers) }
-        catch { store.notify(error.localizedDescription) }
+        captureTools.prepareCapture = { [weak self] in
+            guard let self, self.panel?.isVisible == true else { return }
+            self.closeQuickPanel(returnFocus: false)
+        }
+        hotKey.onPress = { [weak self] in self?.performShortcut($0) }
+        for action in HotKeyAction.allCases {
+            do { try hotKey.register(action, shortcut: settings.shortcut(for: action)) }
+            catch { store.notify("\(action.title)：\(error.localizedDescription)") }
+        }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let consumed = MainActor.assumeIsolated {
                 guard let self else { return false }
@@ -88,6 +96,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                   processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
             MainActor.assumeIsolated {
                 self?.previousApplication = NSRunningApplication(processIdentifier: processIdentifier)
+                self?.captureTools.otherApplicationActivated(processIdentifier)
             }
         }
         clipboard.start()
@@ -105,6 +114,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func stop() {
         savePanelFrame()
         hotKey.stop()
+        captureTools.stop()
         clipboard.stop()
         cleanupTimer?.invalidate()
         copyFeedbackTask?.cancel()
@@ -666,15 +676,21 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         MainActor.assumeIsolated { panel.dataSource = nil; panel.delegate = nil; previewURLs = [] }
     }
 
-    func changeHotKey(_ combination: HotKeyCombination) -> Bool {
-        if settings.hotKeyCode == combination.code && settings.hotKeyModifiers == combination.modifiers { return true }
+    func changeHotKey(_ combination: HotKeyCombination, for action: HotKeyAction = .quickPanel) -> Bool {
         do {
-            try hotKey.register(code: combination.code, modifiers: combination.modifiers)
-            settings.hotKeyCode = combination.code
-            settings.hotKeyModifiers = combination.modifiers
-            settings.hotKeyLabel = combination.label
+            try hotKey.register(action, shortcut: combination)
+            settings.setShortcut(combination, for: action)
             return true
         } catch { store.notify(error.localizedDescription); return false }
+    }
+
+    func performShortcut(_ action: HotKeyAction) {
+        switch action {
+        case .quickPanel: toggleQuickPanel()
+        case .screenshot: captureTools.begin(returnTo: previousApplication)
+        case .pinClipboard: captureTools.pinClipboard()
+        case .restorePin: captureTools.restoreLastPin()
+        }
     }
 }
 
@@ -740,6 +756,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.button?.toolTip = "ZaFe · \(settings.hotKeyLabel)"
             statusItem = item
             controller.statusItem = item
+            controller.captureTools.restoreOpenPins()
             item.button?.window?.delegate = self
             item.button?.window?.registerForDraggedTypes([.fileURL])
             statusDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
@@ -869,6 +886,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("新建便签", #selector(newNote), key: "n")
         add("添加文件…", #selector(addFiles), key: "o")
         app.addItem(.separator())
+        for action in HotKeyAction.captureActions {
+            let item = app.addItem(withTitle: action.title, action: #selector(captureCommand(_:)), keyEquivalent: "")
+            item.tag = Int(action.rawValue)
+            item.target = self
+        }
+        add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough))
+        app.addItem(.separator())
         add("设置…", #selector(showSettings), key: ",")
         app.addItem(.separator())
         add("退出 ZaFe", #selector(quit), key: "q")
@@ -895,10 +919,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func showSettings() { controller?.showSettings() }
     @objc private func newNote() { controller?.newNote() }
     @objc private func addFiles() { controller?.chooseFiles() }
+    @objc private func captureCommand(_ sender: NSMenuItem) {
+        if let action = HotKeyAction(rawValue: UInt32(sender.tag)) { controller?.performShortcut(action) }
+    }
+    @objc private func disablePinPassThrough() { controller?.captureTools.disablePinPassThrough() }
     @objc private func quit() { NSApp.terminate(nil) }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard controller?.captureTools.confirmQuit() != false else { return .terminateCancel }
         NSApp.keyWindow?.makeFirstResponder(nil)
         guard controller?.store.flush() != false else {
             controller?.showManager()

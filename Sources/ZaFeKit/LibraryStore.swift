@@ -139,7 +139,7 @@ final class LibraryStore {
     }
 
     @discardableResult
-    func capture(_ payload: ClipboardPayload, now: Date = .now) throws -> LibraryRecord {
+    func capture(_ payload: ClipboardPayload, now: Date = .now, favorite: Bool = false) throws -> LibraryRecord {
         guard flush() else { throw CocoaError(.fileWriteUnknown) }
         switch payload {
         case .text(let text):
@@ -155,12 +155,15 @@ final class LibraryStore {
         if let existing = records.first(where: { $0.isClipboard && $0.deletedAt == nil && $0.fingerprint == fingerprint }) {
             let previousTouchedAt = existing.touchedAt
             let previousCopiedAt = existing.lastCopiedAt
+            let previousFavorite = existing.isFavorite
             existing.touchedAt = now
             existing.lastCopiedAt = now
+            existing.isFavorite = previousFavorite || favorite
             do { try context.save() }
             catch {
                 existing.touchedAt = previousTouchedAt
                 existing.lastCopiedAt = previousCopiedAt
+                existing.isFavorite = previousFavorite
                 throw error
             }
             cleanup(now: now)
@@ -185,6 +188,7 @@ final class LibraryStore {
                 record = try LibraryRecord(kind: .files, isClipboard: true, references: references, fingerprint: fingerprint,
                                            byteCount: try JSONEncoder().encode(references).count, now: now)
             }
+            record.isFavorite = favorite
             context.insert(record)
             try context.save()
             attachment = nil
@@ -323,7 +327,7 @@ final class LibraryStore {
     }
 
     @discardableResult
-    func addFiles(_ urls: [URL]) -> LibraryRecord? {
+    func addFiles(_ urls: [URL], favorite: Bool = false) -> LibraryRecord? {
         var last: LibraryRecord?
         var savedCount = 0
         var failures = [String]()
@@ -333,11 +337,15 @@ final class LibraryStore {
                 if let existing = records.first(where: {
                     !$0.isClipboard && $0.kind == .files && $0.deletedAt == nil && $0.references.first?.path == url.standardizedFileURL.resolvingSymlinksInPath().path
                 }) {
-                    if change({ existing.touchedAt = .now }) { last = existing; savedCount += 1 }
+                    if change({
+                        existing.touchedAt = .now
+                        if favorite { existing.isFavorite = true }
+                    }) { last = existing; savedCount += 1 }
                     continue
                 }
                 let reference = try FileReference(url: url.standardizedFileURL)
                 let record = try LibraryRecord(kind: .files, isClipboard: false, references: [reference])
+                record.isFavorite = favorite
                 if change({ context.insert(record) }) { last = record; savedCount += 1 }
                 else { failures.append(url.lastPathComponent) }
             } catch { failures.append("\(url.lastPathComponent)：\(error.localizedDescription)") }
@@ -515,15 +523,9 @@ final class LibraryStore {
 
     func readableFiles(for record: LibraryRecord) throws -> [URL] {
         let urls = try resolvedFiles(for: record)
-        // Opening without reading lets macOS request protected-folder access before sharing the URLs.
         for (index, url) in urls.enumerated() {
-            let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
-            guard descriptor >= 0 else {
-                let code: CocoaError.Code = errno == EACCES || errno == EPERM ? .fileReadNoPermission : .fileReadUnknown
-                let error = CocoaError(code, userInfo: [NSFilePathErrorKey: url.path])
-                throw FileReferenceError(referenceID: record.references[index].id, underlying: error)
-            }
-            close(descriptor)
+            do { try FileReference.checkReadable(url) }
+            catch { throw FileReferenceError(referenceID: record.references[index].id, underlying: error) }
         }
         return urls
     }
