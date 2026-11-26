@@ -28,7 +28,6 @@ final class CaptureTools {
 
     func begin(returnTo fallback: NSRunningApplication? = nil) {
         if !panels.isEmpty || captureTask != nil {
-            captureTask?.cancel()
             endSelection(restoreFocus: true)
             return
         }
@@ -41,39 +40,66 @@ final class CaptureTools {
         if current?.processIdentifier == ProcessInfo.processInfo.processIdentifier { returnApplication = fallback }
         else { returnApplication = current }
         prepareCapture?()
+        let windows = Self.visibleWindows()
+        let mouse = NSEvent.mouseLocation
+        var overlays: [(screen: NSScreen, panel: CapturePanel, selection: CaptureSelection)] = []
+        for screen in NSScreen.screens {
+            guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { continue }
+            let selection = CaptureSelection(displayID: id, frame: screen.frame, windowRects: windows)
+            overlays.append((screen, makePanel(frame: screen.frame, selection: selection), selection))
+        }
+        guard !overlays.isEmpty else {
+            returnApplication = nil
+            showError(CaptureFailure.displayUnavailable)
+            return
+        }
+        if let index = overlays.firstIndex(where: { $0.screen.frame.contains(mouse) }) { overlays.swapAt(0, index) }
+        panels = overlays.map(\.panel)
+        for panel in panels { panel.orderFrontRegardless() }
+        let first = overlays[0]
+        focus(first.panel, selection: first.selection)
+        first.selection.updateHover(at: first.selection.convert(first.panel.mouseLocationOutsideOfEventStream, from: nil))
+
         captureTask = Task { [weak self] in
             guard let self else { return }
             defer { captureTask = nil }
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                let windows = Self.visibleWindows()
-                let ownWindows = content.windows.filter { $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }
-                var result: [CapturePanel] = []
-                for screen in NSScreen.screens {
+                let pid = ProcessInfo.processInfo.processIdentifier
+                let ownApps = content.applications.filter { $0.processID == pid }
+                let ownWindows = content.windows.filter { $0.owningApplication?.processID == pid }
+                var captured = false
+                for (screen, panel, selection) in overlays {
                     try Task.checkCancellation()
-                    guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
-                          let display = content.displays.first(where: { $0.displayID == id }) else { continue }
+                    if selected != nil { break }
+                    guard let display = content.displays.first(where: { $0.displayID == selection.displayID }) else {
+                        panel.orderOut(nil)
+                        panels.removeAll { $0 === panel }
+                        continue
+                    }
                     let config = SCStreamConfiguration()
                     config.width = Int((screen.frame.width * screen.backingScaleFactor).rounded())
                     config.height = Int((screen.frame.height * screen.backingScaleFactor).rounded())
                     config.showsCursor = false
-                    let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+                    let filter = ownApps.isEmpty ? SCContentFilter(display: display, excludingWindows: ownWindows)
+                        : SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                    let selection = CaptureSelection(displayID: id, frame: screen.frame, snapshot: image, windowRects: windows)
-                    result.append(makePanel(frame: screen.frame, selection: selection))
+                    try Task.checkCancellation()
+                    captured = true
+                    panel.backgroundColor = .black
+                    panel.isOpaque = true
+                    selection.installSnapshot(image)
                 }
-                try Task.checkCancellation()
-                guard !result.isEmpty else { throw CaptureFailure.displayUnavailable }
-                panels = result
-                let mouse = NSEvent.mouseLocation
-                for panel in result { panel.orderFrontRegardless() }
-                if let panel = result.first(where: { $0.frame.contains(mouse) }) ?? result.first,
+                guard captured else { throw CaptureFailure.displayUnavailable }
+                if selected == nil, !panels.contains(where: \.isKeyWindow), let panel = panels.first,
                    let selection = panel.contentView as? CaptureSelection {
                     focus(panel, selection: selection)
-                    selection.updateHover(at: selection.convert(panel.mouseLocationOutsideOfEventStream, from: nil))
                 }
             } catch {
-                if !Task.isCancelled { showError(error) }
+                if !Task.isCancelled {
+                    endSelection(restoreFocus: true)
+                    showError(error)
+                }
             }
         }
     }
@@ -92,6 +118,9 @@ final class CaptureTools {
 
     private func makePanel(frame: CGRect, selection: CaptureSelection) -> CapturePanel {
         let panel = CapturePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = NSColor.black.withAlphaComponent(0.06)
+        panel.hasShadow = false
         panel.contentView = selection
         // Leave system menus and Force Quit above the frozen desktop image.
         panel.level = .floating
@@ -126,9 +155,14 @@ final class CaptureTools {
     private func focus(_ panel: CapturePanel, selection: CaptureSelection) {
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(selection.canvas ?? selection)
+        if !selection.isSelected {
+            panel.invalidateCursorRects(for: selection)
+            NSCursor.crosshair.set()
+        }
     }
 
     private func endSelection(restoreFocus: Bool) {
+        captureTask?.cancel()
         let closing = panels
         panels.removeAll()
         selected = nil
@@ -139,7 +173,10 @@ final class CaptureTools {
             if let sheet = panel.attachedSheet { panel.endSheet(sheet, returnCode: .cancel) }
             panel.orderOut(nil)
         }
-        if restoreFocus, let previous, !previous.isTerminated { previous.activate() }
+        if restoreFocus {
+            if captureTask != nil || !closing.isEmpty { NSCursor.arrow.set() }
+            if let previous, !previous.isTerminated { previous.activate() }
+        }
     }
 
     func otherApplicationActivated(_ processID: pid_t) {
@@ -280,7 +317,6 @@ final class CaptureTools {
     }
 
     func stop() {
-        captureTask?.cancel()
         ocrTask?.cancel()
         endSelection(restoreFocus: false)
         recorder?.stop()

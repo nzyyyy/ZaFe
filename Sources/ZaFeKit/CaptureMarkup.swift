@@ -33,17 +33,39 @@ enum MarkupTool: String, CaseIterable, Codable {
     }
 }
 
+enum HighlightShape: String, Codable, CaseIterable {
+    case line, rectangle
+
+    var title: String { self == .line ? "直线" : "矩形" }
+}
+
 struct CaptureMark: Codable, Equatable {
     var tool: MarkupTool
     var points: [CGPoint]
     var text = ""
     var color = 0
+    var relativeSize: CGFloat? = nil
+    var rotation: CGFloat? = nil
+    var highlightShape: HighlightShape? = nil
+
+    func configuredSize(in bounds: CGRect) -> CGFloat? {
+        relativeSize.map { $0 * min(bounds.width, bounds.height) }
+    }
 
     var box: CGRect {
         guard let first = points.first else { return .zero }
         let last = points.last ?? first
         return CGRect(x: min(first.x, last.x), y: min(first.y, last.y),
                       width: abs(first.x - last.x), height: abs(first.y - last.y))
+    }
+
+    func canEdit(with tool: MarkupTool, highlightShape: HighlightShape) -> Bool {
+        switch (self.tool, tool) {
+        case (.pencil, _): false
+        case (.highlight, .highlight): self.highlightShape == highlightShape
+        case (.rectangle, .ellipse), (.ellipse, .rectangle): true
+        default: self.tool == tool
+        }
     }
 }
 
@@ -126,64 +148,54 @@ final class MarkupDocument {
 
     func draw(in bounds: CGRect, marks: [CaptureMark]) {
         preview.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        let stroke = max(1, min(bounds.width, bounds.height) * 0.007)
-        func point(_ value: CGPoint) -> CGPoint {
-            CGPoint(x: bounds.minX + value.x * bounds.width, y: bounds.minY + value.y * bounds.height)
-        }
-        for mark in marks {
-            guard let first = mark.points.first, let last = mark.points.last else { continue }
-            let start = point(first), end = point(last)
-            let box = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(start.x - end.x), height: abs(start.y - end.y))
+        for mark in marks where !mark.points.isEmpty {
+            let layout = CaptureMarkLayout(mark, in: bounds)
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current?.cgContext.concatenate(layout.transform)
             let color = Self.colors[min(max(0, mark.color), Self.colors.count - 1)]
             color.setStroke()
             color.setFill()
-            let path = NSBezierPath()
-            path.lineWidth = stroke
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
+            let path: NSBezierPath
             switch mark.tool {
             case .rectangle:
-                path.appendRect(box)
+                path = NSBezierPath(rect: layout.frame)
             case .ellipse:
-                path.appendOval(in: box)
-            case .arrow:
-                path.move(to: start)
-                path.line(to: end)
-                let angle = atan2(end.y - start.y, end.x - start.x)
-                for delta in [-CGFloat.pi / 6, CGFloat.pi / 6] {
-                    path.move(to: end)
-                    path.line(to: CGPoint(x: end.x - cos(angle + delta) * stroke * 4,
-                                          y: end.y - sin(angle + delta) * stroke * 4))
+                path = NSBezierPath(ovalIn: layout.frame)
+            case .arrow, .pencil:
+                path = layout.linePath()
+            case .highlight:
+                if mark.highlightShape == .rectangle {
+                    color.withAlphaComponent(0.35).setFill()
+                    NSBezierPath(rect: layout.frame).fill()
+                    continue
                 }
-            case .pencil, .highlight:
-                if mark.tool == .highlight {
-                    color.withAlphaComponent(0.35).setStroke()
-                    path.lineWidth = stroke * 4
-                }
-                path.move(to: start)
-                for value in mark.points.dropFirst() { path.line(to: point(value)) }
+                color.withAlphaComponent(0.35).setStroke()
+                path = layout.linePath()
             case .text, .number:
-                Self.drawLabel(mark.text, at: start, stroke: stroke, color: color, isNumber: mark.tool == .number)
+                Self.drawLabel(layout, color: color)
                 continue
             case .mosaic:
-                drawMosaic(in: box, bounds: bounds)
+                drawMosaic(in: layout.frame, bounds: bounds)
                 continue
             }
+            path.lineWidth = layout.stroke
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
             path.stroke()
         }
     }
 
-    private static func drawLabel(_ text: String, at point: CGPoint, stroke: CGFloat, color: NSColor, isNumber: Bool) {
-        let font = NSFont.systemFont(ofSize: max(10, stroke * 4), weight: .semibold)
-        let label = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: isNumber ? NSColor.white : color])
+    private static func drawLabel(_ layout: CaptureMarkLayout, color: NSColor) {
+        guard let font = layout.font else { return }
+        let isNumber = layout.mark.tool == .number
+        let label = NSAttributedString(string: layout.mark.text, attributes: [.font: font, .foregroundColor: isNumber ? NSColor.white : color])
         if isNumber {
-            let diameter = max(label.size().width, label.size().height) + stroke * 3
-            color.setFill()
-            NSBezierPath(ovalIn: CGRect(x: point.x, y: point.y, width: diameter, height: diameter)).fill()
-            label.draw(at: CGPoint(x: point.x + (diameter - label.size().width) / 2,
-                                   y: point.y + (diameter - label.size().height) / 2))
+            NSBezierPath(ovalIn: layout.frame).fill()
+            label.draw(at: CGPoint(x: layout.frame.midX - layout.labelSize.width / 2,
+                                   y: layout.frame.midY - layout.labelSize.height / 2))
         } else {
-            label.draw(at: point)
+            label.draw(at: layout.frame.origin)
         }
     }
 
@@ -269,7 +281,26 @@ enum CaptureOCR {
 @MainActor
 final class CaptureCanvas: NSView {
     let document: MarkupDocument
-    var tool: MarkupTool?
+    private let directEditing: Bool
+    var tool: MarkupTool? {
+        didSet {
+            if directEditing, tool != oldValue {
+                selectedMark = nil
+                hoveredMark = nil
+            }
+            toolChanged?()
+        }
+    }
+    var highlightShape: HighlightShape = .line {
+        didSet {
+            if oldValue != highlightShape {
+                selectedMark = nil
+                hoveredMark = nil
+            }
+        }
+    }
+    var toolSize: CGFloat?
+    var toolChanged: (() -> Void)?
     var color = 0
     var changed: (() -> Void)?
     var copyText: ((String) -> Void)?
@@ -277,17 +308,31 @@ final class CaptureCanvas: NSView {
     private var start: CGPoint?
     private var pending: CaptureMark?
     private var moving: Int?
-    private var resizing = false
+    private var drag: CaptureMarkDrag = .move
+    private var draggedHandle: CGPoint?
+    private var tracking: NSTrackingArea?
+    private(set) var hoveredMark: Int? {
+        didSet { if hoveredMark != oldValue { needsDisplay = true } }
+    }
     private var textAnchor: Int?
     private var textRange: ClosedRange<Int>?
-    private(set) var selectedMark: Int?
+    private(set) var selectedMark: Int? {
+        didSet {
+            if selectedMark != oldValue { toolChanged?(); needsDisplay = true }
+        }
+    }
+    var selectedAnnotation: CaptureMark? {
+        guard let selectedMark, document.marks.indices.contains(selectedMark), words.isEmpty else { return nil }
+        return document.marks[selectedMark]
+    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    init(document: MarkupDocument) {
+    init(document: MarkupDocument, directEditing: Bool = false) {
         self.document = document
+        self.directEditing = directEditing
         super.init(frame: .zero)
         setAccessibilityRole(.image)
         setAccessibilityLabel("图像标注与文字选择")
@@ -295,10 +340,26 @@ final class CaptureCanvas: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard directEditing else { return }
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate,
+                                                        .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { updatePointer(with: event) }
+    override func mouseMoved(with event: NSEvent) { updatePointer(with: event) }
+    override func cursorUpdate(with event: NSEvent) { updatePointer(with: event) }
+    override func mouseExited(with event: NSEvent) { hoveredMark = nil }
+
     override func draw(_ dirtyRect: NSRect) {
         var marks = document.marks
         if let pending {
-            if let moving { marks[moving] = pending } else { marks.append(pending) }
+            if let moving, marks.indices.contains(moving) { marks[moving] = pending }
+            else if moving == nil { marks.append(pending) }
         }
         document.draw(in: bounds, marks: marks)
         for (index, word) in words.enumerated() {
@@ -306,14 +367,11 @@ final class CaptureCanvas: NSView {
             NSColor.controlAccentColor.withAlphaComponent(textRange?.contains(index) == true ? 0.40 : 0.11).setFill()
             NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill()
         }
+        if words.isEmpty, let hoveredMark, hoveredMark != selectedMark, marks.indices.contains(hoveredMark) {
+            drawHover(for: CaptureMarkLayout(marks[hoveredMark], in: bounds))
+        }
         if words.isEmpty, let selectedMark, marks.indices.contains(selectedMark) {
-            NSColor.controlAccentColor.setStroke()
-            let mark = marks[selectedMark]
-            NSBezierPath(rect: scaled(markBounds(mark)).insetBy(dx: -4, dy: -4)).stroke()
-            if let handle = resizeHandle(mark) {
-                NSColor.controlAccentColor.setFill()
-                NSBezierPath(ovalIn: CGRect(x: handle.x - 4, y: handle.y - 4, width: 8, height: 8)).fill()
-            }
+            drawHandles(for: CaptureMarkLayout(marks[selectedMark], in: bounds))
         }
     }
 
@@ -322,31 +380,59 @@ final class CaptureCanvas: NSView {
                width: box.width * bounds.width, height: box.height * bounds.height)
     }
 
-    private func markBounds(_ mark: CaptureMark) -> CGRect {
-        guard let first = mark.points.first else { return .zero }
-        if mark.tool == .number || mark.tool == .text {
-            let height = max(12, min(bounds.width, bounds.height) * 0.035)
-            let width = max(height, CGFloat(mark.text.count) * height * 0.55)
-            return CGRect(x: first.x, y: first.y, width: width / bounds.width, height: height / bounds.height)
+    private func drawHover(for layout: CaptureMarkLayout) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current?.cgContext.concatenate(layout.transform)
+        let accent = NSColor.controlAccentColor
+        if layout.isLine {
+            let path = layout.linePath()
+            path.lineWidth = layout.stroke + 4
+            path.lineCapStyle = .round
+            accent.withAlphaComponent(0.48).setStroke()
+            path.stroke()
+        } else {
+            let path = layout.mark.tool == .ellipse ? NSBezierPath(ovalIn: layout.frame) : NSBezierPath(rect: layout.frame)
+            accent.withAlphaComponent(0.10).setFill()
+            path.fill()
+            accent.setStroke()
+            path.lineWidth = 2
+            path.stroke()
         }
-        let xs = mark.points.map(\.x), ys = mark.points.map(\.y)
-        return CGRect(x: xs.min() ?? 0, y: ys.min() ?? 0, width: (xs.max() ?? 0) - (xs.min() ?? 0),
-                      height: (ys.max() ?? 0) - (ys.min() ?? 0))
+    }
+
+    private func drawHandles(for layout: CaptureMarkLayout) {
+        NSColor.controlAccentColor.setStroke()
+        if !layout.isLine {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.cgContext.concatenate(layout.transform)
+            NSBezierPath(rect: layout.frame).stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        for (handle, point) in layout.handles {
+            let rect = CGRect(x: point.x - 4.5, y: point.y - 4.5, width: 9, height: 9)
+            let path: NSBezierPath
+            switch handle {
+            case .bend, .rotate: path = NSBezierPath(ovalIn: rect)
+            default: path = NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1)
+            }
+            if case .rotate = handle {
+                let stem = NSBezierPath()
+                let y = point.applying(layout.transform.inverted()).y < layout.center.y ? layout.frame.minY : layout.frame.maxY
+                stem.move(to: CGPoint(x: layout.frame.midX, y: y).applying(layout.transform))
+                stem.line(to: point)
+                stem.stroke()
+            }
+            NSColor.white.setFill()
+            path.fill()
+            path.stroke()
+        }
     }
 
     private func point(_ event: NSEvent) -> CGPoint {
         let position = convert(event.locationInWindow, from: nil)
         return CGPoint(x: min(1, max(0, position.x / max(1, bounds.width))),
                        y: min(1, max(0, position.y / max(1, bounds.height))))
-    }
-
-    private func resizeHandle(_ mark: CaptureMark) -> CGPoint? {
-        switch mark.tool {
-        case .rectangle, .ellipse, .arrow, .mosaic:
-            return mark.points.last.map { CGPoint(x: $0.x * bounds.width, y: $0.y * bounds.height) }
-        default:
-            return nil
-        }
     }
 
     private func wordIndex(at point: CGPoint, nearest: Bool) -> Int? {
@@ -364,49 +450,139 @@ final class CaptureCanvas: NSView {
         if !words.isEmpty {
             textAnchor = wordIndex(at: point, nearest: false)
             textRange = textAnchor.map { $0...$0 }
-        } else if let tool {
-            selectedMark = nil
-            if tool == .text {
-                let mark = CaptureMark(tool: .text, points: [point], color: color)
-                editText(mark)
-            } else if tool == .number {
-                let lastNumber = document.marks.filter { $0.tool == .number }.compactMap { Int($0.text) }.max() ?? 0
-                commit(document.marks + [CaptureMark(tool: tool, points: [point], text: String(lastNumber + 1), color: color)])
-            } else {
-                start = point
-                pending = CaptureMark(tool: tool, points: [point, point], color: color)
-            }
+            needsDisplay = true
+            return
+        }
+        if (directEditing || tool == nil), beginEditing(with: event) { return }
+        selectedMark = nil
+        guard let tool else { return }
+        let relativeSize = toolSize.map { $0 / max(1, min(bounds.width, bounds.height)) }
+        if tool == .text {
+            let mark = CaptureMark(tool: .text, points: [point], color: color, relativeSize: relativeSize)
+            editText(mark)
+        } else if tool == .number {
+            let lastNumber = document.marks.filter { $0.tool == .number }.compactMap { Int($0.text) }.max() ?? 0
+            let mark = CaptureMark(tool: tool, points: [point], text: String(lastNumber + 1), color: color,
+                                   relativeSize: relativeSize)
+            commit(document.marks + [mark])
+            if directEditing { selectedMark = document.marks.count - 1 }
         } else {
-            let position = CGPoint(x: point.x * bounds.width, y: point.y * bounds.height)
-            if let selectedMark, document.marks.indices.contains(selectedMark),
-               let handle = resizeHandle(document.marks[selectedMark]), hypot(position.x - handle.x, position.y - handle.y) <= 9 {
-                resizing = true
-            } else {
-                selectedMark = document.marks.indices.reversed().first { index in
-                    scaled(markBounds(document.marks[index])).insetBy(dx: -7, dy: -7).contains(position)
-                }
-            }
-            if event.clickCount == 2, let selectedMark, document.marks[selectedMark].tool == .text {
-                editText(document.marks[selectedMark], replacing: selectedMark)
-            } else {
-                moving = selectedMark
-                start = point
-                if let selectedMark { pending = document.marks[selectedMark] }
-            }
+            pending = CaptureMark(tool: tool, points: [point, point], color: color, relativeSize: relativeSize,
+                                  highlightShape: tool == .highlight && directEditing ? highlightShape : nil)
         }
         needsDisplay = true
+    }
+
+    private func canEdit(_ mark: CaptureMark) -> Bool {
+        guard !mark.points.isEmpty else { return false }
+        guard directEditing else { return true }
+        return tool.map { mark.canEdit(with: $0, highlightShape: highlightShape) } ?? false
+    }
+
+    private func annotation(at position: CGPoint) -> Int? {
+        document.marks.indices.reversed().first { index in
+            let mark = document.marks[index]
+            return canEdit(mark) && CaptureMarkLayout(mark, in: bounds).contains(position)
+        }
+    }
+
+    private func selectedHandle(at position: CGPoint) -> (CaptureMarkDrag, CGPoint)? {
+        guard let mark = selectedAnnotation, canEdit(mark),
+              let nearest = CaptureMarkLayout(mark, in: bounds).handles.min(by: {
+                  hypot(position.x - $0.1.x, position.y - $0.1.y) < hypot(position.x - $1.1.x, position.y - $1.1.y)
+              }), hypot(position.x - nearest.1.x, position.y - nearest.1.y) <= 7 else { return nil }
+        return nearest
+    }
+
+    private func updatePointer(with event: NSEvent) {
+        guard directEditing else { return }
+        let position = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(position) else { hoveredMark = nil; return }
+        if let content = window?.contentView,
+           content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) !== self {
+            hoveredMark = nil
+            return
+        }
+
+        let cursor: NSCursor
+        if !words.isEmpty {
+            hoveredMark = nil
+            cursor = .iBeam
+        } else if let moving, let mark = selectedAnnotation {
+            hoveredMark = moving
+            cursor = editingCursor(for: drag, rotation: mark.rotation ?? 0, dragging: true)
+        } else if let (handle, _) = selectedHandle(at: position), let mark = selectedAnnotation {
+            hoveredMark = selectedMark
+            cursor = editingCursor(for: handle, rotation: mark.rotation ?? 0, dragging: false)
+        } else {
+            hoveredMark = pending == nil ? annotation(at: position) : nil
+            cursor = hoveredMark == nil ? .crosshair : .openHand
+        }
+        if window != nil { cursor.set() }
+    }
+
+    private static let rotationCursor: NSCursor = {
+        let config = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+            .applying(.init(paletteColors: [.black, .white]))
+        guard let image = NSImage(systemSymbolName: "arrow.clockwise.circle.fill", accessibilityDescription: "旋转")?
+            .withSymbolConfiguration(config) else { return .crosshair }
+        return NSCursor(image: image, hotSpot: CGPoint(x: image.size.width / 2, y: image.size.height / 2))
+    }()
+
+    private func editingCursor(for handle: CaptureMarkDrag, rotation: CGFloat, dragging: Bool) -> NSCursor {
+        switch handle {
+        case .move: return dragging ? .closedHand : .openHand
+        case .rotate: return Self.rotationCursor
+        case .endpoint, .bend: return .crosshair
+        case .resize(let x, let y):
+            let angle = atan2(CGFloat(y - 1), CGFloat(x - 1)) + rotation
+            let step = Int((angle / (.pi / 4)).rounded())
+            let positions: [NSCursor.FrameResizePosition] = [.right, .bottomRight, .bottom, .bottomLeft,
+                                                             .left, .topLeft, .top, .topRight]
+            return .frameResize(position: positions[(step % 8 + 8) % 8], directions: .all)
+        }
+    }
+
+    private func beginEditing(with event: NSEvent) -> Bool {
+        let position = convert(event.locationInWindow, from: nil)
+        if let selectedMark, let selectedAnnotation, let (handle, location) = selectedHandle(at: position) {
+            drag = handle
+            if case .rotate = handle { draggedHandle = nil } else { draggedHandle = location }
+            moving = selectedMark
+            start = position
+            pending = selectedAnnotation
+            updatePointer(with: event)
+            return true
+        }
+        guard let index = annotation(at: position) else { return false }
+        let mark = document.marks[index]
+        selectedMark = index
+        if event.clickCount == 2, mark.tool == .text {
+            editText(mark, replacing: index)
+        } else {
+            drag = .move
+            moving = index
+            start = position
+            pending = mark
+        }
+        updatePointer(with: event)
+        return true
     }
 
     override func mouseDragged(with event: NSEvent) {
         let point = point(event)
         if let textAnchor, let to = wordIndex(at: point, nearest: true) {
             textRange = min(textAnchor, to)...max(textAnchor, to)
-        } else if let start, let moving {
-            var mark = document.marks[moving]
-            if resizing, !mark.points.isEmpty { mark.points[mark.points.count - 1] = point }
-            else { mark.points = mark.points.map { CGPoint(x: $0.x + point.x - start.x, y: $0.y + point.y - start.y) } }
-            pending = mark
-        } else if pending?.tool == .pencil || pending?.tool == .highlight {
+        } else if let start, let moving, document.marks.indices.contains(moving) {
+            var position = convert(event.locationInWindow, from: nil)
+            if let draggedHandle {
+                position = CGPoint(x: position.x + draggedHandle.x - start.x, y: position.y + draggedHandle.y - start.y)
+            }
+            let mark = document.marks[moving]
+            pending = CaptureMarkLayout(mark, in: bounds).changed(
+                by: drag, from: start, to: position, constrained: event.modifierFlags.contains(.shift))
+            if directEditing, window != nil { editingCursor(for: drag, rotation: mark.rotation ?? 0, dragging: true).set() }
+        } else if pending?.tool == .pencil || (pending?.tool == .highlight && pending?.highlightShape == nil) {
             if pending?.points.last != point { pending?.points.append(point) }
         } else if pending != nil {
             pending?.points[1] = point
@@ -415,27 +591,77 @@ final class CaptureCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if directEditing, moving != nil, window != nil { NSCursor.arrow.set() }
         if let pending {
             var marks = document.marks
-            if let moving { marks[moving] = pending }
-            else if let first = pending.points.first, pending.points.dropFirst().contains(where: { $0 != first }) { marks.append(pending) }
-            commit(marks)
+            if let moving, marks.indices.contains(moving) {
+                marks[moving] = pending
+                commit(marks)
+            } else if moving == nil, let first = pending.points.first, pending.points.dropFirst().contains(where: { $0 != first }) {
+                marks.append(pending)
+                commit(marks)
+                if directEditing, pending.tool != .pencil { selectedMark = marks.count - 1 }
+            }
         }
+        finishDrag()
+        updatePointer(with: event)
+    }
+
+    private func finishDrag() {
         pending = nil
         moving = nil
-        resizing = false
+        drag = .move
+        draggedHandle = nil
         start = nil
         textAnchor = nil
+        hoveredMark = nil
         needsDisplay = true
     }
 
     func commit(_ marks: [CaptureMark]) {
+        guard document.marks != marks else { return }
         document.replaceMarks(marks)
         changed?()
+        if selectedMark != nil { toolChanged?() }
         needsDisplay = true
     }
 
+    @discardableResult
+    func updateSelectedAnnotation(_ update: (inout CaptureMark) -> Void) -> Bool {
+        guard let selectedMark, selectedAnnotation != nil else { return false }
+        var marks = document.marks
+        update(&marks[selectedMark])
+        commit(marks)
+        return true
+    }
+
+    func deselectAnnotation() -> Bool {
+        guard selectedMark != nil else { return false }
+        finishDrag()
+        selectedMark = nil
+        return true
+    }
+
+    func nudgeAnnotation(dx: CGFloat, dy: CGFloat) -> Bool {
+        updateSelectedAnnotation { mark in
+            mark = CaptureMarkLayout(mark, in: bounds).changed(by: .move, from: .zero,
+                                                               to: CGPoint(x: dx, y: dy), constrained: false)
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let position = convert(event.locationInWindow, from: nil)
+        if directEditing, let mark = selectedAnnotation, mark.tool == .arrow, mark.points.count > 2,
+           CaptureMarkLayout(mark, in: bounds).handles.contains(where: { handle, point in
+               if case .bend = handle { return hypot(point.x - position.x, point.y - position.y) <= 7 }
+               return false
+           }) {
+            updateSelectedAnnotation { $0.points.remove(at: 2) }
+        } else { super.rightMouseDown(with: event) }
+    }
+
     func editHistory(redo: Bool) {
+        finishDrag()
         if redo { document.redo() } else { document.undo() }
         selectedMark = nil
         changed?()
@@ -463,7 +689,7 @@ final class CaptureCanvas: NSView {
         if event.keyCode == 51, let selectedMark, document.marks.indices.contains(selectedMark), words.isEmpty {
             var marks = document.marks
             marks.remove(at: selectedMark)
-            self.selectedMark = nil
+            _ = deselectAnnotation()
             commit(marks)
         } else {
             super.keyDown(with: event)
@@ -492,6 +718,7 @@ final class CaptureCanvas: NSView {
                     marks[index] = updated
                 } else { marks.append(updated) }
                 self.commit(marks)
+                if self.directEditing { self.selectedMark = index ?? marks.count - 1 }
             }
         }
     }

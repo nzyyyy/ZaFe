@@ -92,11 +92,11 @@ enum AccessibilityHitTest {
 @MainActor
 final class CaptureSelection: NSView {
     let displayID: CGDirectDisplayID
-    let snapshot: CGImage
-    private lazy var preview = NSImage(cgImage: snapshot, size: geometry.size)
+    private var snapshot: CGImage?
+    private var preview: NSImage?
     private let globalFrame: CGRect
     private let windowRects: [CaptureWindow]
-    private let geometry: CaptureGeometry
+    private var geometry: CaptureGeometry?
     private var hover: CGRect?
     private var elementRects: [CGRect] = []
     private var elementIndex = 0
@@ -105,10 +105,10 @@ final class CaptureSelection: NSView {
     private var dragStart: CGPoint?
     private var dragRect: CGRect?
     private var selection: CGRect?
+    private var pendingSelection: CGRect?
+    private var copyAfterSnapshot = false
     private var tracking: NSTrackingArea?
-    private var toolbar: NSStackView?
-    private var barBackground: NSVisualEffectView?
-    private var info: NSTextField?
+    private var toolbar: CaptureToolbar?
     private(set) var canvas: CaptureCanvas?
     var onSelection: (() -> Void)?
     var onCancel: (() -> Void)?
@@ -116,22 +116,39 @@ final class CaptureSelection: NSView {
     var onHover: (() -> Void)?
     var isSelected: Bool { selection != nil }
     var sourceRect: CGRect? { selection }
-    var pixelSize: CGSize? { selection.map { geometry.pixels(for: $0).size } }
+    var pixelSize: CGSize? { selection.flatMap { geometry?.pixels(for: $0).size } }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    init(displayID: CGDirectDisplayID, frame: CGRect, snapshot: CGImage, windowRects: [CaptureWindow]) {
+    init(displayID: CGDirectDisplayID, frame: CGRect, snapshot: CGImage? = nil, windowRects: [CaptureWindow]) {
         self.displayID = displayID
-        self.snapshot = snapshot
         self.windowRects = windowRects
         globalFrame = CGDisplayBounds(displayID)
-        geometry = CaptureGeometry(size: frame.size, pixelWidth: snapshot.width, pixelHeight: snapshot.height)
         super.init(frame: CGRect(origin: .zero, size: frame.size))
         setAccessibilityElement(true)
         setAccessibilityLabel("屏幕截图选区")
+        if let snapshot { installSnapshot(snapshot) }
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func installSnapshot(_ image: CGImage) {
+        snapshot = image
+        preview = NSImage(cgImage: image, size: bounds.size)
+        geometry = CaptureGeometry(size: bounds.size, pixelWidth: image.width, pixelHeight: image.height)
+        if let pendingSelection {
+            self.pendingSelection = nil
+            select(pendingSelection)
+            if copyAfterSnapshot, isSelected { onCommand?(.copy) }
+            copyAfterSnapshot = false
+        }
+        needsDisplay = true
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if selection == nil { addCursorRect(bounds, cursor: .crosshair) }
+    }
 
     override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
@@ -142,13 +159,15 @@ final class CaptureSelection: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        preview.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-        let active = selection ?? dragRect ?? hover
-        let mask = NSBezierPath(rect: bounds)
-        if let active { mask.appendRect(active) }
-        mask.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(0.37).setFill()
-        mask.fill()
+        let active = selection ?? pendingSelection ?? dragRect ?? hover
+        if let preview {
+            preview.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+            let mask = NSBezierPath(rect: bounds)
+            if let active { mask.appendRect(active) }
+            mask.windingRule = .evenOdd
+            NSColor.black.withAlphaComponent(0.37).setFill()
+            mask.fill()
+        }
         if let active {
             NSColor.controlAccentColor.setStroke()
             let outline = NSBezierPath(rect: active.insetBy(dx: -0.5, dy: -0.5))
@@ -163,7 +182,8 @@ final class CaptureSelection: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard selection == nil, dragStart == nil else { return }
+        guard selection == nil, pendingSelection == nil, dragStart == nil else { return }
+        if window != nil { NSCursor.crosshair.set() }
         onHover?()
         updateHover(at: location(event))
     }
@@ -211,7 +231,7 @@ final class CaptureSelection: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard selection == nil else { return }
+        guard selection == nil, pendingSelection == nil else { return }
         onHover?()
         window?.makeFirstResponder(self)
         hitTestTask?.cancel()
@@ -241,13 +261,14 @@ final class CaptureSelection: NSView {
         let point = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
         switch event.keyCode {
         case 53 where event.modifierFlags.intersection([.command, .option, .control]).isEmpty:
-            onCancel?()
+            if canvas?.deselectAnnotation() != true { onCancel?() }
         case 48 where selection == nil:
             useElements.toggle()
             if let point { updateHover(at: point) }
         case 36, 76:
-            if selection == nil, let hover { select(hover) }
+            if selection == nil, pendingSelection == nil, let hover { select(hover) }
             if selection != nil { onCommand?(.copy) }
+            else if pendingSelection != nil { copyAfterSnapshot = true }
         default:
             switch (command, event.charactersIgnoringModifiers?.lowercased()) {
             case (true, "a"):
@@ -260,7 +281,7 @@ final class CaptureSelection: NSView {
             case (false, "c") where shift && selection != nil: onCommand?(.ocr)
             case (false, "g") where selection != nil: onCommand?(.record)
             default:
-                guard let selection else { return false }
+                guard let selection, let geometry else { return false }
                 let direction: (CGFloat, CGFloat)
                 switch event.keyCode {
                 case 123: direction = (-1, 0)
@@ -269,94 +290,56 @@ final class CaptureSelection: NSView {
                 case 126: direction = (0, -1)
                 default: return false
                 }
-                select(geometry.nudged(selection, dx: direction.0, dy: direction.1, resize: shift))
+                if canvas?.nudgeAnnotation(dx: direction.0 * geometry.pixel.width, dy: direction.1 * geometry.pixel.height) != true {
+                    select(geometry.nudged(selection, dx: direction.0, dy: direction.1, resize: shift))
+                }
             }
         }
         return true
     }
 
     func select(_ rect: CGRect) {
+        guard let snapshot, let geometry else {
+            pendingSelection = rect
+            needsDisplay = true
+            return
+        }
         let pixels = geometry.pixels(for: rect)
         guard pixels.width >= 1, pixels.height >= 1, let image = snapshot.cropping(to: pixels) else { return }
         let first = selection == nil
         let marks = canvas?.document.marks ?? []
         let oldTool = canvas?.tool
         let oldColor = canvas?.color ?? 0
+        let oldHighlightShape = canvas?.highlightShape ?? .line
         canvas?.removeFromSuperview()
-        let view = CaptureCanvas(document: MarkupDocument(image: image, marks: marks))
+        let view = CaptureCanvas(document: MarkupDocument(image: image, marks: marks), directEditing: true)
         view.frame = rect
         view.tool = oldTool
         view.color = oldColor
-        addSubview(view, positioned: .below, relativeTo: barBackground)
+        view.highlightShape = oldHighlightShape
+        if toolbar == nil {
+            let toolbar = CaptureToolbar(frame: bounds)
+            toolbar.onCommand = { [weak self] in self?.onCommand?($0) }
+            toolbar.onCancel = { [weak self] in self?.onCancel?() }
+            addSubview(toolbar)
+            self.toolbar = toolbar
+        }
+        addSubview(view, positioned: .below, relativeTo: toolbar)
         canvas = view
         selection = rect
-        if toolbar == nil { installToolbar() }
-        info?.stringValue = "\(Int(pixels.width)) × \(Int(pixels.height))"
-        layoutToolbar(for: rect)
+        window?.invalidateCursorRects(for: self)
+        view.toolChanged = { [weak toolbar] in toolbar?.refreshTool() }
+        toolbar?.canvas = view
+        toolbar?.position(over: rect, pixels: pixels.size)
         window?.makeFirstResponder(view)
         needsDisplay = true
         if first { onSelection?() }
     }
 
-    private func installToolbar() {
-        let stack = NSStackView()
-        stack.spacing = 3
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 7, bottom: 4, right: 7)
-        stack.addArrangedSubview(captureButton("选择标注", symbol: "cursorarrow") { [weak self] in
-            self?.canvas?.tool = nil
-            self?.canvas?.words = []
-        })
-        for tool in MarkupTool.allCases {
-            stack.addArrangedSubview(captureButton(tool.title, symbol: tool.icon) { [weak self] in
-                self?.canvas?.tool = tool
-                self?.canvas?.words = []
-            })
-        }
-        let colors = NSPopUpButton(frame: .zero, pullsDown: false)
-        colors.addItems(withTitles: ["红", "黄", "绿", "蓝", "白", "黑"])
-        colors.setAccessibilityLabel("标注颜色")
-        colors.target = self
-        colors.action = #selector(changeColor(_:))
-        stack.addArrangedSubview(colors)
-        stack.addArrangedSubview(captureButton("撤销", symbol: "arrow.uturn.backward") { [weak self] in self?.canvas?.editHistory(redo: false) })
-        stack.addArrangedSubview(captureButton("重做", symbol: "arrow.uturn.forward") { [weak self] in self?.canvas?.editHistory(redo: true) })
-        for (title, icon, action) in [
-            ("复制", "document.on.document", CaptureCommand.copy), ("保存", "square.and.arrow.down", .save),
-            ("贴图", "pin", .pin), ("识别文字", "text.viewfinder", .ocr), ("收藏", "star", .favorite),
-            ("录屏", "record.circle", .record), ("全屏", "arrow.up.left.and.arrow.down.right", .fullScreen)
-        ] {
-            stack.addArrangedSubview(captureButton(title, symbol: icon) { [weak self] in self?.onCommand?(action) })
-        }
-        stack.addArrangedSubview(captureButton("退出截图", symbol: "xmark") { [weak self] in self?.onCancel?() })
-        let label = NSTextField(labelWithString: "")
-        label.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        stack.addArrangedSubview(label)
-        info = label
-        let background = NSVisualEffectView()
-        background.material = .hudWindow
-        background.blendingMode = .withinWindow
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 8
-        background.addSubview(stack)
-        addSubview(background)
-        toolbar = stack
-        barBackground = background
-    }
-
-    @objc private func changeColor(_ sender: NSPopUpButton) { canvas?.color = max(0, sender.indexOfSelectedItem) }
-
-    private func layoutToolbar(for rect: CGRect) {
-        guard let toolbar, let barBackground else { return }
-        let size = toolbar.fittingSize
-        let x = max(6, min(rect.maxX - size.width, bounds.maxX - size.width - 6))
-        let y = rect.maxY + size.height + 8 < bounds.maxY ? rect.maxY + 5 : max(6, rect.minY - size.height - 5)
-        barBackground.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
-        toolbar.frame = barBackground.bounds
-    }
-
     func cancelPendingWork() {
         hitTestTask?.cancel()
+        pendingSelection = nil
+        copyAfterSnapshot = false
         onCommand = nil
         onSelection = nil
         onCancel = nil

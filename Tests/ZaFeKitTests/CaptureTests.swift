@@ -38,6 +38,248 @@ struct CaptureTests {
                 CGRect(x: 140, y: 22, width: 15, height: 9))
     }
 
+    @Test @MainActor func screenshotAcceptsAnEarlyDragBeforeTheSnapshotArrives() throws {
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let image = try Self.image(width: 400, height: 200)
+        let from = CGPoint(x: 20, y: 15), to = CGPoint(x: 70, y: 40)
+        func drag(_ selection: CaptureSelection) throws {
+            func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: selection.convert(point, to: nil), modifierFlags: [],
+                                               timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                               clickCount: 1, pressure: 1))
+            }
+            selection.mouseDown(with: try mouse(.leftMouseDown, from))
+            selection.mouseDragged(with: try mouse(.leftMouseDragged, to))
+            selection.mouseUp(with: try mouse(.leftMouseUp, to))
+        }
+
+        let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame, windowRects: [])
+        var copies = 0
+        selection.onCommand = { if case .copy = $0 { copies += 1 } }
+        try drag(selection)
+        let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                  windowNumber: 0, context: nil, characters: "\r",
+                                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        #expect(selection.key(enter))
+        #expect(!selection.isSelected && copies == 0)
+        selection.installSnapshot(image)
+        #expect(selection.sourceRect == CGRect(x: 20, y: 15, width: 50, height: 25))
+        #expect(selection.pixelSize == CGSize(width: 100, height: 50))
+        #expect(copies == 1)
+
+        let cancelled = CaptureSelection(displayID: CGMainDisplayID(), frame: frame, windowRects: [])
+        try drag(cancelled)
+        cancelled.cancelPendingWork()
+        cancelled.installSnapshot(image)
+        #expect(!cancelled.isSelected)
+    }
+
+    @Test @MainActor func screenshotToolbarSplitsToolsAndMovesSettingsAtTheScreenEdge() throws {
+        let frame = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let initial = CGRect(x: 100, y: 100, width: 720, height: 200)
+        let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame,
+                                         snapshot: try Self.image(width: 1000, height: 700), windowRects: [])
+        selection.select(initial)
+        let toolbar = try #require(selection.subviews.compactMap { $0 as? CaptureToolbar }.first)
+        toolbar.layoutSubtreeIfNeeded()
+
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func button(_ title: String) throws -> NSButton {
+            try #require(descendants(toolbar).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == title })
+        }
+        func rect(_ button: NSButton) -> CGRect { toolbar.convert(button.bounds, from: button) }
+
+        #expect(!descendants(toolbar).contains { $0.accessibilityLabel() == "选择标注" })
+        let brush = try button("画笔")
+        let brushOptions = try button("画笔选项")
+        let arrow = try button("箭头")
+        let text = try button("文字")
+        #expect(rect(brush).width == 38)
+        #expect(rect(brushOptions).width == 18)
+        #expect(rect(brushOptions).minX == rect(brush).maxX)
+        #expect(rect(arrow).minX - rect(brushOptions).maxX == 3)
+        #expect(rect(text).minX - rect(arrow).maxX == 3)
+        let save = try button("保存到本地 (⌘S)")
+        let cancel = try button("退出截图 (Esc)")
+        let copy = try button("复制 (⌘C)")
+        #expect(rect(save).midX < rect(cancel).midX && rect(cancel).midX < rect(copy).midX)
+        func paintedBounds(_ button: NSButton) throws -> CGRect {
+            let bitmap = try #require(CGContext(data: nil, width: Int(button.bounds.width), height: Int(button.bounds.height),
+                                                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                    CGBitmapInfo.byteOrder32Big.rawValue))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: button.isFlipped)
+            button.draw(button.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            let pixels = try #require(bitmap.data).assumingMemoryBound(to: UInt8.self)
+            var painted = CGRect.null
+            for y in 0..<bitmap.height {
+                for x in 0..<bitmap.width where pixels[y * bitmap.bytesPerRow + x * 4 + 3] > 0 {
+                    painted = painted.union(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+            return painted
+        }
+        let square = CGRect(x: 4, y: 4, width: 30, height: 30)
+        let copyPaint = try paintedBounds(copy)
+        #expect(copyPaint == square, "Copy bounds: \(copy.bounds)")
+        let enter = try #require(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
+                                                        timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                                        trackingNumber: 0, userData: nil))
+        for control in [brush, arrow, text, save, cancel] {
+            control.mouseEntered(with: enter)
+            let paint = try paintedBounds(control)
+            #expect(paint == square, "\(control.toolTip ?? "") bounds: \(control.bounds)")
+            #expect(rect(control).midY == rect(copy).midY)
+            control.mouseExited(with: enter)
+        }
+
+        let field = try #require(descendants(toolbar).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        let settings = try #require(toolbar.subviews.first { descendants($0).contains(where: { $0 === field }) })
+        #expect(settings.isHidden)
+        brush.performClick(nil)
+        #expect(selection.canvas?.tool == .pencil)
+        #expect(selection.canvas?.toolSize == 5)
+        #expect(settings.frame.minY > rect(arrow).maxY)
+        field.stringValue = "9"
+        #expect(field.sendAction(field.action, to: field.target))
+        #expect(selection.canvas?.toolSize == 9)
+
+        selection.select(initial.offsetBy(dx: 0, dy: 335))
+        #expect(selection.canvas?.toolSize == 9)
+        #expect(settings.frame.maxY < rect(arrow).minY)
+        selection.canvas?.tool = nil
+        #expect(settings.isHidden)
+
+        let canvas = try #require(selection.canvas)
+        let shape = CaptureMark(tool: .rectangle, points: [CGPoint(x: 0.2, y: 0.2), CGPoint(x: 0.5, y: 0.5)])
+        canvas.commit([shape])
+        try button("矩形").performClick(nil)
+        let point = canvas.convert(CGPoint(x: 240, y: 70), to: nil)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                           windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        canvas.mouseDown(with: try event(.leftMouseDown))
+        canvas.mouseUp(with: try event(.leftMouseUp))
+        #expect(canvas.selectedAnnotation == shape)
+        try button("蓝").performClick(nil)
+        field.stringValue = "11"
+        #expect(field.sendAction(field.action, to: field.target))
+        #expect(canvas.selectedAnnotation?.color == 3)
+        #expect(canvas.selectedAnnotation?.configuredSize(in: canvas.bounds) == 11)
+        #expect(canvas.toolSize == 3 && canvas.color == 0)
+    }
+
+    @Test @MainActor func matchingToolsSelectAndTransformAnnotationsInPlace() throws {
+        let image = try Self.image(width: 400, height: 300)
+        let document = MarkupDocument(image: image)
+        let canvas = CaptureCanvas(document: document, directEditing: true)
+        canvas.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+
+        func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil), modifierFlags: [],
+                                           timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                           clickCount: 1, pressure: 1))
+        }
+        func click(_ point: CGPoint) throws {
+            canvas.mouseDown(with: try mouse(.leftMouseDown, point))
+            canvas.mouseUp(with: try mouse(.leftMouseUp, point))
+        }
+        func drag(_ from: CGPoint, _ to: CGPoint) throws {
+            canvas.mouseDown(with: try mouse(.leftMouseDown, from))
+            canvas.mouseDragged(with: try mouse(.leftMouseDragged, to))
+            canvas.mouseUp(with: try mouse(.leftMouseUp, to))
+        }
+
+        canvas.tool = .rectangle
+        try drag(CGPoint(x: 50, y: 60), CGPoint(x: 170, y: 120))
+        #expect(canvas.selectedAnnotation?.tool == .rectangle)
+        canvas.tool = .ellipse
+        #expect(canvas.selectedAnnotation == nil)
+        let inside = CGPoint(x: 110, y: 90)
+        canvas.mouseMoved(with: try mouse(.mouseMoved, inside))
+        #expect(canvas.hoveredMark == 0)
+        #expect(canvas.selectedAnnotation == nil)
+        canvas.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: 20, y: 20)))
+        #expect(canvas.hoveredMark == nil)
+        try drag(CGPoint(x: 110, y: 90), CGPoint(x: 130, y: 105))
+        #expect(document.marks.count == 1)
+        let moved = try #require(canvas.selectedAnnotation)
+        let layout = CaptureMarkLayout(moved, in: canvas.bounds)
+        #expect(layout.frame == CGRect(x: 70, y: 75, width: 120, height: 60))
+        let gripPoints = layout.handles.compactMap { handle, point in
+            if case .resize = handle { return point }
+            return nil
+        }
+        #expect(gripPoints.count == 8)
+        #expect(gripPoints.contains(CGPoint(x: 130, y: 75)))
+        #expect(gripPoints.contains(CGPoint(x: 190, y: 105)))
+        let (_, knob) = try #require(layout.handles.first { if case .rotate = $0.0 { return true }; return false })
+        try drag(knob, CGPoint(x: layout.center.x + layout.center.y - knob.y, y: layout.center.y))
+        let rotated = try #require(canvas.selectedAnnotation)
+        #expect(abs((rotated.rotation ?? 0) - .pi / 2) < 0.001)
+        #expect(CaptureMarkLayout(rotated, in: canvas.bounds).contains(CGPoint(x: 130, y: 155)))
+        #expect(!CaptureMarkLayout(rotated, in: canvas.bounds).contains(CGPoint(x: 182, y: 105)))
+        #expect(try JSONDecoder().decode(CaptureMark.self, from: JSONEncoder().encode(rotated)) == rotated)
+        canvas.editHistory(redo: false)
+        #expect(document.marks == [moved])
+        canvas.editHistory(redo: true)
+        #expect(document.marks == [rotated])
+
+        canvas.tool = .arrow
+        try drag(CGPoint(x: 210, y: 70), CGPoint(x: 350, y: 70))
+        try drag(CGPoint(x: 280, y: 70), CGPoint(x: 280, y: 30))
+        let curved = try #require(canvas.selectedAnnotation)
+        #expect(curved.points.count == 3)
+        #expect(CaptureMarkLayout(curved, in: canvas.bounds).contains(CGPoint(x: 280, y: 30)))
+        canvas.rightMouseDown(with: try mouse(.rightMouseDown, CGPoint(x: 280, y: 30)))
+        #expect(canvas.selectedAnnotation?.points.count == 2)
+
+        canvas.tool = .highlight
+        try drag(CGPoint(x: 205, y: 155), CGPoint(x: 350, y: 155))
+        #expect(canvas.selectedAnnotation?.highlightShape == .line)
+        canvas.highlightShape = .rectangle
+        try drag(CGPoint(x: 210, y: 195), CGPoint(x: 350, y: 240))
+        #expect(canvas.selectedAnnotation?.highlightShape == .rectangle)
+        try click(CGPoint(x: 275, y: 155))
+        #expect(canvas.selectedAnnotation == nil)
+        canvas.highlightShape = .line
+        try click(CGPoint(x: 275, y: 155))
+        #expect(canvas.selectedAnnotation?.highlightShape == .line)
+
+        canvas.tool = .pencil
+        try drag(CGPoint(x: 35, y: 170), CGPoint(x: 120, y: 190))
+        canvas.mouseMoved(with: try mouse(.mouseMoved, inside))
+        #expect(canvas.hoveredMark == nil)
+        try click(CGPoint(x: 70, y: 178))
+        #expect(document.marks.last?.tool == .pencil)
+        #expect(canvas.selectedAnnotation == nil)
+    }
+
+    @Test @MainActor func textResizeKeepsTheRotatedAnchorAndPNGUsesTheRotation() throws {
+        let image = try Self.image(width: 400, height: 300)
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let mark = CaptureMark(tool: .text, points: [CGPoint(x: 0.3, y: 0.3)], text: "ZaFe",
+                               color: 3, relativeSize: 18.0 / 300, rotation: .pi / 4)
+        let original = CaptureMarkLayout(mark, in: bounds)
+        let anchor = original.frame.origin.applying(original.transform)
+        let end = CGPoint(x: original.frame.maxX, y: original.frame.maxY).applying(original.transform)
+        let doubled = CGPoint(x: 2 * end.x - anchor.x, y: 2 * end.y - anchor.y)
+        let resized = original.changed(by: .resize(x: 2, y: 2), from: end, to: doubled, constrained: false)
+        let layout = CaptureMarkLayout(resized, in: bounds)
+        let resizedAnchor = layout.frame.origin.applying(layout.transform)
+        #expect(abs((resized.configuredSize(in: bounds) ?? 0) - 36) < 0.01)
+        #expect(hypot(anchor.x - resizedAnchor.x, anchor.y - resizedAnchor.y) < 0.01)
+        let document = MarkupDocument(image: image, marks: [resized])
+        let rotated = try document.png()
+        var upright = resized
+        upright.rotation = nil
+        document.replaceMarks([upright])
+        #expect(try document.png() != rotated)
+    }
+
     @Test @MainActor func annotationRendersInTheSelectedImageAndCanUndoRedo() throws {
         let image = try Self.image(width: 100, height: 60)
         let document = MarkupDocument(image: image)
@@ -57,6 +299,26 @@ struct CaptureTests {
         document.redo()
         #expect(document.marks == [mark])
         #expect(try document.png() == withMarkup)
+    }
+
+    @Test @MainActor func configuredMarkSizeScalesInPNGAndDecodesLegacyMarks() throws {
+        let document = MarkupDocument(image: try Self.image(width: 100, height: 60))
+        let legacy = try JSONDecoder().decode(CaptureMark.self, from: Data(
+            #"{"tool":"rectangle","points":[[0.1,0.1],[0.3,0.35]],"text":"","color":3}"#.utf8))
+        #expect(legacy.relativeSize == nil)
+        var thick = legacy
+        thick.relativeSize = 8.0 / 60
+        let stored = try JSONEncoder().encode(thick)
+        #expect(try JSONDecoder().decode(CaptureMark.self, from: stored) == thick)
+        #expect(thick.configuredSize(in: CGRect(x: 0, y: 0, width: 50, height: 30)) == 4)
+
+        let sample = CGRect(x: 13, y: 12, width: 1, height: 1)
+        document.replaceMarks([legacy])
+        let thinPixels = try Self.averageRGB(try #require(try MarkupDocument.decode(document.png()).cropping(to: sample)))
+        document.replaceMarks([thick])
+        let thickPixels = try Self.averageRGB(try #require(try MarkupDocument.decode(document.png()).cropping(to: sample)))
+        #expect(thinPixels[0] == thinPixels[2])
+        #expect(thickPixels[2] > thickPixels[0])
     }
 
     @Test func ocrSelectionKeepsPunctuationAndLineBreaks() {
