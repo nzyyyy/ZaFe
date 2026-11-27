@@ -377,9 +377,10 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             window.center()
             settingsWindow = window
         }
-        NSApp.activate()
-        if !NSApp.isActive { settingsWindow?.orderFrontRegardless() }
         settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        // App activation can be pending while the existing window is still behind other apps.
+        settingsWindow?.orderFrontRegardless()
     }
 
     func newNote(origin: OperationOrigin = .quickPanel) {
@@ -767,7 +768,7 @@ final class QuickPanel: NSPanel {
 }
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSDraggingDestination {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSDraggingDestination, NSMenuItemValidation {
     private var controller: AppController?
     private var statusItem: NSStatusItem?
     private var statusDropPanel: StatusDropPanel?
@@ -927,6 +928,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.tag = Int(action.rawValue)
             item.target = self
         }
+        add("桌面悬浮球", #selector(toggleDesktopFloatingBall))
         add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough))
         app.addItem(.separator())
         add("设置…", #selector(showSettings), key: ",")
@@ -943,6 +945,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         editRoot.submenu = edit
         menu.addItem(editRoot)
         NSApp.mainMenu = menu
+    }
+
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleDesktopFloatingBall) {
+            guard let controller else { return false }
+            menuItem.state = controller.settings.desktopFloatingBallEnabled ? .on : .off
+        }
+        return true
     }
 
     @objc private func statusClicked() {
@@ -962,6 +972,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func addFiles() { controller?.chooseFiles() }
     @objc private func captureCommand(_ sender: NSMenuItem) {
         if let action = HotKeyAction(rawValue: UInt32(sender.tag)) { controller?.performShortcut(action) }
+    }
+    @objc private func toggleDesktopFloatingBall() {
+        guard let controller else { return }
+        controller.setDesktopFloatingBallEnabled(!controller.settings.desktopFloatingBallEnabled)
     }
     @objc private func disablePinPassThrough() { controller?.captureTools.disablePinPassThrough() }
     @objc private func quit() { NSApp.terminate(nil) }

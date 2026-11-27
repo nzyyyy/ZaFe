@@ -45,11 +45,13 @@ final class CaptureTools {
         else { returnApplication = current }
         prepareCapture?()
         let windows = Self.visibleWindows()
+        let smartSelectionEnabled = store.settings.smartSelectionEnabled
         let mouse = NSEvent.mouseLocation
         var overlays: [(screen: NSScreen, panel: CapturePanel, selection: CaptureSelection)] = []
         for screen in NSScreen.screens {
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { continue }
-            let selection = CaptureSelection(displayID: id, frame: screen.frame, windowRects: windows)
+            let selection = CaptureSelection(displayID: id, frame: screen.frame, windowRects: windows,
+                                             smartSelectionEnabled: smartSelectionEnabled)
             overlays.append((screen, makePanel(frame: screen.frame, selection: selection), selection))
         }
         guard !overlays.isEmpty else {

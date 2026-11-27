@@ -60,6 +60,14 @@ struct LibraryTests {
         #expect(reloaded.shortcut(for: .screenshot) == replacement)
     }
 
+    @Test func smartSelectionDefaultsOnAndPersistsWhenTurnedOff() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.smartSelectionEnabled)
+        settings.smartSelectionEnabled = false
+        #expect(!AppSettings(defaults: defaults).smartSelectionEnabled)
+    }
+
     @Test func quickPanelTransparencyDefaultsPersistsAndValidatesStoredValues() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)

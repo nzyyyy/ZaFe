@@ -965,6 +965,7 @@ struct SettingsView: View {
     @State private var megabytes = 1000
 
     var body: some View {
+        @Bindable var settings = controller.settings
         VStack(spacing: 0) {
             Form {
                 Section("通用") {
@@ -980,6 +981,7 @@ struct SettingsView: View {
                 Section("屏幕捕获") {
                     Toggle("桌面悬浮球", isOn: Binding(get: { controller.settings.desktopFloatingBallEnabled },
                                                     set: { controller.setDesktopFloatingBallEnabled($0) }))
+                    Toggle("智能选区", isOn: $settings.smartSelectionEnabled)
                     ForEach(HotKeyAction.captureActions) { action in
                         LabeledContent(action.title) {
                             HotKeyRecorder(label: controller.settings.shortcut(for: action).label, actionTitle: action.title) {

@@ -101,7 +101,9 @@ final class CaptureSelection: NSView {
     private var hover: CGRect?
     private var elementRects: [CGRect] = []
     private var elementIndex = 0
-    private var useElements = true
+    private let smartSelectionEnabled: Bool
+    private var windowOnly = false
+    private var useElements: Bool { smartSelectionEnabled && !windowOnly }
     private var hitTestTask: Task<Void, Never>?
     private var dragStart: CGPoint?
     private var dragRect: CGRect?
@@ -152,9 +154,11 @@ final class CaptureSelection: NSView {
         return NSCursor(image: image, hotSpot: center)
     }()
 
-    init(displayID: CGDirectDisplayID, frame: CGRect, snapshot: CGImage? = nil, windowRects: [CaptureWindow]) {
+    init(displayID: CGDirectDisplayID, frame: CGRect, snapshot: CGImage? = nil, windowRects: [CaptureWindow],
+         smartSelectionEnabled: Bool = true) {
         self.displayID = displayID
         self.windowRects = windowRects
+        self.smartSelectionEnabled = smartSelectionEnabled
         globalFrame = CGDisplayBounds(displayID)
         super.init(frame: CGRect(origin: .zero, size: frame.size))
         setAccessibilityElement(true)
@@ -322,8 +326,8 @@ final class CaptureSelection: NSView {
         switch event.keyCode {
         case 53 where event.modifierFlags.intersection([.command, .option, .control]).isEmpty:
             if toolbar?.closeOptions() != true && canvas?.deselectAnnotation() != true { onCancel?() }
-        case 48 where selection == nil:
-            useElements.toggle()
+        case 48 where selection == nil && smartSelectionEnabled:
+            windowOnly.toggle()
             if let point { updateHover(at: point) }
         case 49 where selection != nil && !command:
             toolbar?.closeOptions()

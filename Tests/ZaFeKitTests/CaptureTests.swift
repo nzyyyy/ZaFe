@@ -144,7 +144,7 @@ struct CaptureTests {
         }
     }
 
-    @Test @MainActor func screenshotPreselectsWindowsMenuBarAndDesktop() throws {
+    @Test @MainActor func screenshotPreselectsWindowsMenuBarAndDesktopWithSmartSelectionOff() throws {
         let displayID = CGMainDisplayID()
         let origin = CGDisplayBounds(displayID).origin
         let display = CGRect(x: 0, y: 0, width: 1000, height: 700)
@@ -155,9 +155,14 @@ struct CaptureTests {
             CaptureWindow(processID: 2, frame: window.offsetBy(dx: origin.x, dy: origin.y)),
         ]
         let image = try Self.image(width: 1000, height: 700)
+        let tab = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: 0, windowNumber: 0, context: nil, characters: "\t",
+                                                charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
         for (point, expected) in [(CGPoint(x: 40, y: 670), display), (CGPoint(x: 20, y: 15), menu),
                                   (CGPoint(x: 300, y: 220), window)] {
-            let selection = CaptureSelection(displayID: displayID, frame: display, snapshot: image, windowRects: targets)
+            let selection = CaptureSelection(displayID: displayID, frame: display, snapshot: image, windowRects: targets,
+                                             smartSelectionEnabled: false)
+            #expect(!selection.key(tab))
             selection.updateHover(at: point)
             let location = selection.convert(point, to: nil)
             let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
@@ -169,6 +174,8 @@ struct CaptureTests {
             selection.mouseDown(with: down)
             selection.mouseUp(with: up)
             #expect(selection.sourceRect == expected)
+            let quickRegion = try #require(selection.canvas?.quickRegion)
+            #expect(quickRegion(.zero) == nil)
         }
     }
 
