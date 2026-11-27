@@ -1,0 +1,395 @@
+import AppKit
+import UniformTypeIdentifiers
+
+@MainActor
+final class DesktopFloatingBall: NSPanel {
+    private static let diameter: CGFloat = 42
+    private static let toolbarWidth: CGFloat = 186
+    private static let positionKey = "desktopFloatingBallPosition"
+
+    var onAction: ((HotKeyAction) -> Void)?
+    var canDelayCapture: (() -> Bool)?
+    var onDrop: ((NSPasteboard) -> Bool)?
+
+    private let defaults: UserDefaults
+    private let surface = Surface()
+    private let handle = BallButton(frame: .zero)
+    private let countdown = Button()
+    private let dropLabel = NSTextField(labelWithString: "松手贴到桌面")
+    private var tools: [Button] = []
+    private var center: CGPoint?
+    private var expanded = false
+    private var dropTargeted = false
+    private var idle = false
+    private var idleTask: Task<Void, Never>?
+    private var countdownTask: Task<Void, Never>?
+    private var secondsRemaining = 0
+    private var press: (pointer: CGPoint, center: CGPoint)?
+    private var moved = false
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        if let value = defaults.string(forKey: Self.positionKey) {
+            let point = NSPointFromString(value)
+            if point.x.isFinite, point.y.isFinite { center = point }
+        }
+        super.init(contentRect: CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
+        isFloatingPanel = true
+        hidesOnDeactivate = false
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+
+        let glass = NSGlassEffectView(frame: contentView?.bounds ?? .zero)
+        glass.cornerRadius = Self.diameter / 2
+        surface.frame = glass.bounds
+        surface.autoresizingMask = [.width, .height]
+        glass.contentView = surface
+        contentView = glass
+        configure(handle, symbol: "square.stack.3d.up", label: "展开桌面工具", action: #selector(toggleTools))
+        handle.toolTip = "ZaFe · 单击展开，双击截图"
+        configure(countdown, symbol: "xmark", label: "取消延时截图", action: #selector(toggleCountdown))
+        countdown.imagePosition = .imageLeading
+        let actions: [(String, String, Selector)] = [
+            ("viewfinder", "开始截图", #selector(screenshot)),
+            ("pin", "贴剪贴板", #selector(pinClipboard)),
+            ("timer", "延时截图", #selector(toggleCountdown)),
+            ("list.bullet.rectangle", "快捷面板", #selector(quickPanel))
+        ]
+        for (symbol, label, action) in actions {
+            let button = Button()
+            configure(button, symbol: symbol, label: label, action: action)
+            tools.append(button)
+        }
+        dropLabel.alignment = .center
+        dropLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        dropLabel.textColor = .controlAccentColor
+        surface.addSubview(dropLabel)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    private func configure(_ button: Button, symbol: String, label: String, action: Selector) {
+        button.title = ""
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: button === handle ? 18 : 15, weight: .medium))
+        button.imagePosition = .imageOnly
+        button.imageScaling = .scaleNone
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = button !== handle
+        button.target = self
+        button.action = action
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        surface.addSubview(button)
+    }
+
+    func show() {
+        guard !isVisible, let screen = anchorScreen else { return }
+        let visible = screen.visibleFrame
+        if center.map({ !screen.frame.contains($0) }) ?? true {
+            center = CGPoint(x: visible.maxX - Self.diameter / 2, y: visible.midY)
+        }
+        updateLayout(on: screen)
+        orderFrontRegardless()
+        scheduleIdle()
+    }
+
+    func hide() {
+        orderOut(nil)
+        idleTask?.cancel()
+        cancelCountdown()
+        idle = false
+        alphaValue = 1
+        expanded = false
+        dropTargeted = false
+        press = nil
+        moved = false
+        handle.highlight(false)
+        handle.isHovered = false
+    }
+
+    private var anchorScreen: NSScreen? {
+        let anchor = center ?? NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main
+    }
+
+    @objc private func screensChanged() {
+        guard isVisible, let screen = anchorScreen else { return }
+        wake(on: screen)
+        scheduleIdle()
+    }
+
+    static func fittedCenter(_ point: CGPoint, in visible: CGRect, snapping: Bool = false) -> CGPoint {
+        let bounds = visible.insetBy(dx: diameter / 2, dy: diameter / 2)
+        func fit(_ value: CGFloat, between low: CGFloat, and high: CGFloat) -> CGFloat {
+            if snapping {
+                if value - low <= 14 { return low }
+                if high - value <= 14 { return high }
+            }
+            return min(max(value, low), high)
+        }
+        return CGPoint(x: fit(point.x, between: bounds.minX, and: bounds.maxX),
+                       y: fit(point.y, between: bounds.minY, and: bounds.maxY))
+    }
+
+    static func idleFrame(_ ball: CGRect, on display: CGRect, avoiding neighbors: [CGRect]) -> CGRect {
+        let edges = [(ball.minX == display.minX, -14.0, 0.0), (ball.maxX == display.maxX, 14.0, 0.0),
+                     (ball.minY == display.minY, 0.0, -14.0), (ball.maxY == display.maxY, 0.0, 14.0)]
+        for (touchesEdge, dx, dy) in edges where touchesEdge {
+            let shifted = ball.offsetBy(dx: dx, dy: dy)
+            if !neighbors.contains(where: { $0.intersects(shifted) }) { return shifted }
+        }
+        return ball
+    }
+
+    private func updateLayout(on screen: NSScreen) {
+        guard let center else { return }
+        let visible = screen.visibleFrame
+        let anchor = Self.fittedCenter(center, in: visible)
+        self.center = anchor
+        let diameter = Self.diameter
+        let showingTools = expanded && secondsRemaining == 0 && !dropTargeted
+        let wide = expanded || secondsRemaining > 0 || dropTargeted
+        let width = wide ? Self.toolbarWidth : diameter
+        let opensLeft = anchor.x > visible.midX
+        let handleOrigin = opensLeft ? width - diameter : 0
+        var frame = CGRect(x: anchor.x - diameter / 2 - handleOrigin, y: anchor.y - diameter / 2,
+                           width: width, height: diameter)
+        if idle && !wide {
+            let neighbors = NSScreen.screens.map(\.frame).filter { $0 != screen.frame }
+            frame = Self.idleFrame(frame, on: screen.frame, avoiding: neighbors)
+        }
+        if self.frame != frame { setFrame(frame, display: true) }
+        handle.frame = CGRect(x: handleOrigin, y: 0, width: diameter, height: diameter)
+        handle.setAccessibilityLabel(expanded ? "收起桌面工具" : "展开桌面工具")
+        let toolOrigin = opensLeft ? 4.0 : diameter + 4
+        for (index, button) in tools.enumerated() {
+            button.frame = CGRect(x: toolOrigin + CGFloat(index) * 34, y: 4, width: 34, height: 34)
+            button.isHidden = !showingTools
+        }
+        countdown.frame = CGRect(x: toolOrigin, y: 4, width: 136, height: 34)
+        countdown.title = "\(secondsRemaining) 秒 · 取消"
+        countdown.setAccessibilityLabel("\(secondsRemaining) 秒，取消延时截图")
+        countdown.isHidden = secondsRemaining == 0
+        dropLabel.frame = CGRect(x: toolOrigin, y: 12, width: 136, height: 18)
+        dropLabel.isHidden = !dropTargeted
+    }
+
+    private func wake(on screen: NSScreen) {
+        idleTask?.cancel()
+        let wasIdle = idle
+        idle = false
+        updateLayout(on: screen)
+        if wasIdle { fade(to: 1) }
+    }
+
+    private func scheduleIdle() {
+        idleTask?.cancel()
+        guard isVisible, press == nil, !dropTargeted, secondsRemaining == 0 else { return }
+        idleTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) }
+            catch { return }
+            guard let self, isVisible, !frame.contains(NSEvent.mouseLocation), let screen = anchorScreen else { return }
+            expanded = false
+            idle = true
+            updateLayout(on: screen)
+            fade(to: 0.55)
+        }
+    }
+
+    private func fade(to opacity: CGFloat) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            animator().alphaValue = opacity
+        }
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown where handle.frame.contains(surface.convert(event.locationInWindow, from: nil)):
+            guard let center, let screen = anchorScreen else { break }
+            press = (NSEvent.mouseLocation, center)
+            moved = false
+            wake(on: screen)
+            handle.highlight(true)
+            return
+        case .leftMouseDragged:
+            guard let press else { break }
+            let pointer = NSEvent.mouseLocation
+            let dx = pointer.x - press.pointer.x, dy = pointer.y - press.pointer.y
+            if moved || max(abs(dx), abs(dy)) >= 4 {
+                if !moved {
+                    cancelCountdown()
+                    expanded = false
+                    moved = true
+                    handle.highlight(false)
+                }
+                if let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? anchorScreen {
+                    center = CGPoint(x: press.center.x + dx, y: press.center.y + dy)
+                    updateLayout(on: screen)
+                }
+            }
+            return
+        case .leftMouseUp where press != nil:
+            press = nil
+            handle.highlight(false)
+            if moved, let center, let screen = anchorScreen {
+                let position = Self.fittedCenter(center, in: screen.visibleFrame, snapping: true)
+                self.center = position
+                defaults.set(NSStringFromPoint(position), forKey: Self.positionKey)
+                updateLayout(on: screen)
+            } else if event.clickCount == 2, secondsRemaining == 0 {
+                screenshot()
+            } else {
+                toggleTools()
+            }
+            scheduleIdle()
+            return
+        default: break
+        }
+        super.sendEvent(event)
+    }
+
+    @objc private func toggleTools() {
+        if secondsRemaining > 0 { cancelCountdown() }
+        else { expanded.toggle() }
+        if let screen = anchorScreen { wake(on: screen) }
+        scheduleIdle()
+    }
+
+    @objc private func toggleCountdown() {
+        if secondsRemaining > 0 {
+            cancelCountdown()
+            if let screen = anchorScreen { wake(on: screen) }
+            scheduleIdle()
+            return
+        }
+        guard canDelayCapture?() == true else { return }
+        expanded = false
+        secondsRemaining = 3
+        if let screen = anchorScreen { wake(on: screen) }
+        countdownTask = Task { [weak self] in
+            for seconds in (0..<3).reversed() {
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+                guard let self else { return }
+                secondsRemaining = seconds
+                if let screen = anchorScreen { updateLayout(on: screen) }
+            }
+            guard let self else { return }
+            countdownTask = nil
+            if canDelayCapture?() == true { screenshot() }
+            else { scheduleIdle() }
+        }
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        secondsRemaining = 0
+    }
+
+    @objc private func screenshot() { perform(.screenshot) }
+    @objc private func quickPanel() { perform(.quickPanel) }
+    @objc private func pinClipboard() { perform(.pinClipboard) }
+
+    private func perform(_ action: HotKeyAction) {
+        expanded = false
+        if let screen = anchorScreen { wake(on: screen) }
+        scheduleIdle()
+        onAction?(action)
+    }
+
+    private func setDropTargeted(_ targeted: Bool) {
+        guard dropTargeted != targeted else { return }
+        dropTargeted = targeted
+        if targeted { cancelCountdown() }
+        if let screen = anchorScreen, isVisible { wake(on: screen) }
+        if !targeted { scheduleIdle() }
+    }
+
+    private class Button: NSButton {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    private final class BallButton: Button {
+        var isHovered = false { didSet { needsDisplay = true } }
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            isBordered = false
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+                                           owner: self, userInfo: nil))
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func mouseEntered(with event: NSEvent) { isHovered = true }
+        override func mouseExited(with event: NSEvent) { isHovered = false }
+
+        override func draw(_ dirtyRect: NSRect) {
+            if isHovered || isHighlighted {
+                NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.21 : 0.13).setFill()
+                NSBezierPath(ovalIn: bounds).fill()
+            }
+            super.draw(dirtyRect)
+        }
+    }
+
+    private final class Surface: NSView {
+        private static let dropTypes: [NSPasteboard.PasteboardType] = [.fileURL, .string, .URL, .png, .tiff]
+            + [UTType.jpeg, .heic, .gif, .webP, .bmp].map { .init($0.identifier) }
+        private var tracking: NSTrackingArea?
+        private var ball: DesktopFloatingBall? { window as? DesktopFloatingBall }
+
+        init() {
+            super.init(frame: .zero)
+            registerForDraggedTypes(Self.dropTypes)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            if let ball, let screen = ball.anchorScreen { ball.wake(on: screen) }
+        }
+
+        override func mouseExited(with event: NSEvent) { ball?.scheduleIdle() }
+
+        override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            guard sender.draggingSourceOperationMask.contains(.copy),
+                  sender.draggingPasteboard.availableType(from: Self.dropTypes) != nil else { return [] }
+            ball?.setDropTargeted(true)
+            return .copy
+        }
+
+        override func draggingExited(_ sender: (any NSDraggingInfo)?) { ball?.setDropTargeted(false) }
+
+        override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { ball?.dropTargeted == true }
+
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            ball?.expanded = false
+            ball?.setDropTargeted(false)
+            return ball?.onDrop?(sender.draggingPasteboard) == true
+        }
+
+        override func draggingEnded(_ sender: any NSDraggingInfo) { ball?.setDropTargeted(false) }
+    }
+}

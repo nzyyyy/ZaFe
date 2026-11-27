@@ -17,6 +17,9 @@ final class CaptureTools {
     private var playbacks: [URL: RecordingPlayback] = [:]
     private var annotationSettingsWindow: NSWindow?
     var prepareCapture: (() -> Void)?
+    var onCaptureActivityChanged: (() -> Void)?
+    var canStartCapture: Bool { panels.isEmpty && captureTask == nil && recorder == nil }
+    var isCapturing: Bool { !panels.isEmpty || (recorder.map { $0.phase != .ready } ?? false) }
 
     init(store: LibraryStore, clipboard: ClipboardMonitor, pasteboard: NSPasteboard) {
         self.store = store
@@ -56,6 +59,7 @@ final class CaptureTools {
         }
         if let index = overlays.firstIndex(where: { $0.screen.frame.contains(mouse) }) { overlays.swapAt(0, index) }
         panels = overlays.map(\.panel)
+        onCaptureActivityChanged?()
         for panel in panels { panel.orderFrontRegardless() }
         let first = overlays[0]
         focus(first.panel, selection: first.selection)
@@ -186,6 +190,7 @@ final class CaptureTools {
             if captureTask != nil || !closing.isEmpty { NSCursor.arrow.set() }
             if let previous, !previous.isTerminated { previous.activate() }
         }
+        onCaptureActivityChanged?()
     }
 
     func otherApplicationActivated(_ processID: pid_t) {
@@ -199,6 +204,36 @@ final class CaptureTools {
             guard let payload = try ClipboardMonitor.read(from: pasteboard) else { throw CaptureFailure.emptyClipboard }
             try pins.open(payload)
         } catch { showError(error) }
+    }
+
+    func pinDrop(_ pasteboard: NSPasteboard) -> Bool {
+        guard !isCapturing else { return false }
+        do {
+            guard let payload = try ClipboardMonitor.read(from: pasteboard) else { return false }
+            if case .files(let urls) = payload, urls.count == 1,
+               let url = urls.first, let image = try Self.droppedImage(at: url) {
+                return try pins.open(.image(image))
+            }
+            return try pins.open(payload)
+        } catch {
+            Task { [weak self] in self?.showError(error) }
+            return false
+        }
+    }
+
+    static func droppedImage(at url: URL) throws -> Data? {
+        guard url.isFileURL else { return nil }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let file = url.resolvingSymlinksInPath()
+        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey])
+        guard values.isRegularFile == true, values.contentType?.conforms(to: .image) == true else { return nil }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: HistoryLimits.maximumItemBytes + 1) ?? Data()
+        guard data.count <= HistoryLimits.maximumItemBytes else { throw LibraryError.tooLarge }
+        try LibraryStore.validateImage(data)
+        return data
     }
 
     func restoreOpenPins() { pins.restoreOpen() }
@@ -313,8 +348,12 @@ final class CaptureTools {
         let frame = host.convertToScreen(selection.convert(rect, to: nil))
         let recorder = CaptureRecording(displayID: selection.displayID, rect: rect, pixelSize: pixels,
                                         directory: store.directory.appendingPathComponent("Recording Work", isDirectory: true))
-        recorder.canceled = { [weak self] in self?.recorder = nil }
+        recorder.canceled = { [weak self] in
+            self?.recorder = nil
+            self?.onCaptureActivityChanged?()
+        }
         recorder.completed = { [weak self] in self?.showPlayback($0) }
+        recorder.onCaptureActivityChanged = { [weak self] in self?.onCaptureActivityChanged?() }
         self.recorder = recorder
         endSelection(restoreFocus: true)
         recorder.show(near: frame)
@@ -322,6 +361,7 @@ final class CaptureTools {
 
     private func showPlayback(_ source: URL) {
         recorder = nil
+        onCaptureActivityChanged?()
         let playback = RecordingPlayback(source: source)
         playback.onClose = { [weak self] in self?.playbacks.removeValue(forKey: source) }
         playback.onFavorite = { [weak self] file in

@@ -55,6 +55,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     var pendingDeletion: DeleteRequest?
     @ObservationIgnored private var copyFeedbackTask: Task<Void, Never>?
     @ObservationIgnored private var panel: QuickPanel?
+    @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored private var mainWindow: NSWindow?
     @ObservationIgnored private var settingsWindow: NSWindow?
     @ObservationIgnored private var notePreviewWindow: NSWindow?
@@ -80,6 +81,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             guard let self, self.panel?.isVisible == true else { return }
             self.closeQuickPanel(returnFocus: false)
         }
+        captureTools.onCaptureActivityChanged = { [weak self] in self?.updateDesktopFloatingBall() }
         hotKey.onPress = { [weak self] in self?.performShortcut($0) }
         for action in HotKeyAction.allCases {
             do { try hotKey.register(action, shortcut: settings.shortcut(for: action)) }
@@ -118,6 +120,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func stop() {
         savePanelFrame()
         hotKey.stop()
+        captureTools.onCaptureActivityChanged = nil
+        floatingBall?.hide()
+        floatingBall = nil
         captureTools.stop()
         clipboard.stop()
         cleanupTimer?.invalidate()
@@ -697,6 +702,31 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         case .restorePin: captureTools.restoreLastPin()
         }
     }
+
+    func setDesktopFloatingBallEnabled(_ enabled: Bool) {
+        settings.desktopFloatingBallEnabled = enabled
+        updateDesktopFloatingBall()
+    }
+
+    func updateDesktopFloatingBall() {
+        guard settings.desktopFloatingBallEnabled else {
+            floatingBall?.hide()
+            floatingBall = nil
+            return
+        }
+        if captureTools.isCapturing {
+            floatingBall?.hide()
+        } else {
+            if floatingBall == nil {
+                let ball = DesktopFloatingBall(defaults: settings.defaults)
+                ball.onAction = { [weak self] in self?.performShortcut($0) }
+                ball.canDelayCapture = { [weak self] in self?.captureTools.canStartCapture == true }
+                ball.onDrop = { [weak self] in self?.captureTools.pinDrop($0) == true }
+                floatingBall = ball
+            }
+            floatingBall?.show()
+        }
+    }
 }
 
 private final class NoteImagePreviewWindow: NSWindow {
@@ -762,6 +792,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             statusItem = item
             controller.statusItem = item
             controller.captureTools.restoreOpenPins()
+            controller.updateDesktopFloatingBall()
             item.button?.window?.delegate = self
             item.button?.window?.registerForDraggedTypes([.fileURL])
             statusDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in

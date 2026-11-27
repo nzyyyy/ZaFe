@@ -978,6 +978,8 @@ struct SettingsView: View {
                     if let error = controller.loginItems.error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
                 }
                 Section("屏幕捕获") {
+                    Toggle("桌面悬浮球", isOn: Binding(get: { controller.settings.desktopFloatingBallEnabled },
+                                                    set: { controller.setDesktopFloatingBallEnabled($0) }))
                     ForEach(HotKeyAction.captureActions) { action in
                         LabeledContent(action.title) {
                             HotKeyRecorder(label: controller.settings.shortcut(for: action).label, actionTitle: action.title) {

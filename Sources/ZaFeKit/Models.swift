@@ -254,12 +254,14 @@ final class AppSettings {
     var hotKeyModifiers: UInt32 { didSet { defaults.set(Int(hotKeyModifiers), forKey: "hotKeyModifiers") } }
     var hotKeyLabel: String { didSet { defaults.set(hotKeyLabel, forKey: "hotKeyLabel") } }
     var quickPanelTransparency: Double { didSet { defaults.set(quickPanelTransparency, forKey: "quickPanelTransparency") } }
+    var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
     private(set) var captureShortcuts: [UInt32: HotKeyCombination] {
         didSet { defaults.set(try? JSONEncoder().encode(captureShortcuts), forKey: "captureShortcuts") }
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")
         historyDays = defaults.object(forKey: "historyDays").map { _ in min(3650, max(1, defaults.integer(forKey: "historyDays"))) } ?? 30
         historyCount = defaults.object(forKey: "historyCount").map { _ in min(100_000, max(1, defaults.integer(forKey: "historyCount"))) } ?? 1000
         historyMegabytes = defaults.object(forKey: "historyMegabytes").map { _ in min(100_000, max(1, defaults.integer(forKey: "historyMegabytes"))) } ?? 1000

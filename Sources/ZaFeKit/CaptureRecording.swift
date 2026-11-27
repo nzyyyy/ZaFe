@@ -205,13 +205,18 @@ final class CaptureRecording {
     private let sourceRect: CGRect
     private let pixelSize: CGSize
     private let destination: URL
-    private(set) var phase: Phase = .ready
+    private(set) var phase: Phase = .ready {
+        didSet {
+            if (oldValue == .ready) != (phase == .ready) { onCaptureActivityChanged?() }
+        }
+    }
     var hasUnsavedWork: Bool { phase == .recording || phase == .paused || phase == .finishing }
     var systemAudio = true
     var microphone = false
     var message: String?
     var completed: ((URL) -> Void)?
     var canceled: (() -> Void)?
+    var onCaptureActivityChanged: (() -> Void)?
     @ObservationIgnored private var stream: SCStream?
     @ObservationIgnored private var writer: ScreenRecordingWriter?
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -285,8 +290,11 @@ final class CaptureRecording {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 try Task.checkCancellation()
                 guard let display = content.displays.first(where: { $0.displayID == displayID }) else { throw CaptureFailure.displayUnavailable }
-                let ownWindows = content.windows.filter { $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }
-                let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+                let pid = ProcessInfo.processInfo.processIdentifier
+                let ownApps = content.applications.filter { $0.processID == pid }
+                let filter = ownApps.isEmpty
+                    ? SCContentFilter(display: display, excludingWindows: content.windows.filter { $0.owningApplication?.processID == pid })
+                    : SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
                 let configuration = SCStreamConfiguration()
                 configuration.sourceRect = sourceRect
                 configuration.width = max(2, Int(pixelSize.width) / 2 * 2)

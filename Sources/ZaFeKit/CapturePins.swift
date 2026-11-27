@@ -93,7 +93,9 @@ final class PinShelf: NSObject, NSWindowDelegate {
                 png: MarkupDocument.png(image))
     }
 
-    func open(_ payload: ClipboardPayload) throws {
+    @discardableResult
+    func open(_ payload: ClipboardPayload) throws -> Bool {
+        guard load() else { return false }
         switch payload {
         case .image(let bytes):
             try openImage(MarkupDocument.decode(bytes), marks: [], near: nil)
@@ -106,6 +108,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
                 try add(PinRecord(id: UUID(), content: .file(reference), frame: frame))
             }
         }
+        return true
     }
 
     private func add(_ record: PinRecord, png: Data? = nil) throws {

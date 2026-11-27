@@ -7,6 +7,44 @@ import Testing
 
 @Suite
 struct CaptureTests {
+    @Test @MainActor func desktopFloatingBallStaysReachableAndOnlyTucksAtAnExposedEdge() {
+        let display = CGRect(x: -1200, y: -100, width: 1200, height: 800)
+        let visible = CGRect(x: -1200, y: -60, width: 1200, height: 740)
+        let point = CGPoint(x: -1168, y: 200)
+        #expect(DesktopFloatingBall.fittedCenter(point, in: visible) == point)
+        #expect(DesktopFloatingBall.fittedCenter(point, in: visible, snapping: true) == CGPoint(x: -1179, y: 200))
+        #expect(DesktopFloatingBall.fittedCenter(CGPoint(x: 20, y: 900), in: visible) == CGPoint(x: -21, y: 659))
+        let ball = CGRect(x: -1200, y: 179, width: 42, height: 42)
+        let tucked = DesktopFloatingBall.idleFrame(ball, on: display, avoiding: [])
+        #expect(tucked.intersection(display).width == 28)
+        let neighbor = CGRect(x: -2120, y: -100, width: 920, height: 800)
+        #expect(DesktopFloatingBall.idleFrame(ball, on: display, avoiding: [neighbor]) == ball)
+        let aboveDock = CGRect(x: -400, y: visible.minY, width: 42, height: 42)
+        #expect(DesktopFloatingBall.idleFrame(aboveDock, on: display, avoiding: []) == aboveDock)
+    }
+
+    @Test @MainActor func desktopFloatingBallValidatesDroppedImageFiles() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let image = directory.appendingPathComponent("image.png")
+        let data = try MarkupDocument.png(Self.image(width: 8, height: 6))
+        try data.write(to: image)
+        #expect(try CaptureTools.droppedImage(at: image) == data)
+        let file = directory.appendingPathComponent("note.txt")
+        try Data("文字".utf8).write(to: file)
+        #expect(try CaptureTools.droppedImage(at: file) == nil)
+        let folder = directory.appendingPathComponent("folder.png", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        #expect(try CaptureTools.droppedImage(at: folder) == nil)
+        try Data("invalid".utf8).write(to: image)
+        #expect(throws: LibraryError.invalidImage) { try CaptureTools.droppedImage(at: image) }
+        let handle = try FileHandle(forWritingTo: image)
+        try handle.truncate(atOffset: UInt64(HistoryLimits.maximumItemBytes + 1))
+        try handle.close()
+        #expect(throws: LibraryError.tooLarge) { try CaptureTools.droppedImage(at: image) }
+    }
+
     @Test @MainActor func screenshotReservesPlainEscapeAndPassesSystemEscapeShortcutThrough() throws {
         let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: CGRect(x: 0, y: 0, width: 100, height: 60),
                                          snapshot: try Self.image(width: 100, height: 60), windowRects: [])
