@@ -373,6 +373,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             settingsWindow = window
         }
         NSApp.activate()
+        if !NSApp.isActive { settingsWindow?.orderFrontRegardless() }
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
@@ -920,7 +921,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         } else { controller?.toggleQuickPanel() }
     }
     @objc private func showManager() { controller?.showManager() }
-    @objc private func showSettings() { controller?.showSettings() }
+    @objc private func showSettings() {
+        // Wait for the status menu's event tracking to finish before activating ZaFe.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.controller?.showSettings() }
+        }
+    }
     @objc private func newNote() { controller?.newNote() }
     @objc private func addFiles() { controller?.chooseFiles() }
     @objc private func captureCommand(_ sender: NSMenuItem) {
