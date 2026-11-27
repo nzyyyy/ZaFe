@@ -50,10 +50,14 @@ struct CaptureTests {
             }
             selection.mouseDown(with: try mouse(.leftMouseDown, from))
             selection.mouseDragged(with: try mouse(.leftMouseDragged, to))
+            #expect(!selection.showsEntryHint)
             selection.mouseUp(with: try mouse(.leftMouseUp, to))
         }
 
         let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame, windowRects: [])
+        #expect(!selection.showsEntryHint)
+        selection.isCurrentDisplay = true
+        #expect(selection.showsEntryHint)
         var copies = 0
         selection.onCommand = { if case .copy = $0 { copies += 1 } }
         try drag(selection)
@@ -62,16 +66,19 @@ struct CaptureTests {
                                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
         #expect(selection.key(enter))
         #expect(!selection.isSelected && copies == 0)
+        #expect(!selection.showsEntryHint)
         selection.installSnapshot(image)
+        #expect(!selection.showsEntryHint)
         #expect(selection.sourceRect == CGRect(x: 20, y: 15, width: 50, height: 25))
         #expect(selection.pixelSize == CGSize(width: 100, height: 50))
         #expect(copies == 1)
 
         let cancelled = CaptureSelection(displayID: CGMainDisplayID(), frame: frame, windowRects: [])
+        cancelled.isCurrentDisplay = true
         try drag(cancelled)
         cancelled.cancelPendingWork()
         cancelled.installSnapshot(image)
-        #expect(!cancelled.isSelected)
+        #expect(!cancelled.isSelected && !cancelled.showsEntryHint)
     }
 
     @Test @MainActor func screenshotToolbarSplitsToolsAndMovesSettingsAtTheScreenEdge() throws {

@@ -109,6 +109,10 @@ final class CaptureSelection: NSView {
     private var copyAfterSnapshot = false
     private var tracking: NSTrackingArea?
     private var toolbar: CaptureToolbar?
+    var isCurrentDisplay = false { didSet { needsDisplay = true } }
+    var showsEntryHint: Bool {
+        isCurrentDisplay && selection == nil && pendingSelection == nil && dragRect == nil
+    }
     private(set) var canvas: CaptureCanvas?
     var onSelection: (() -> Void)?
     var onCancel: (() -> Void)?
@@ -120,6 +124,32 @@ final class CaptureSelection: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    private static let entryHint = NSAttributedString(string: "拖动框选  ·  点击选择高亮窗口  ·  Esc 退出", attributes: [
+        .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+        .foregroundColor: NSColor.white,
+    ])
+
+    private static let selectionCursor: NSCursor = {
+        let size = CGSize(width: 25, height: 25)
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let image = NSImage(size: size, flipped: false) { _ in
+            let cross = NSBezierPath()
+            cross.move(to: CGPoint(x: 3, y: center.y))
+            cross.line(to: CGPoint(x: 22, y: center.y))
+            cross.move(to: CGPoint(x: center.x, y: 3))
+            cross.line(to: CGPoint(x: center.x, y: 22))
+            cross.lineCapStyle = .round
+            NSColor.black.setStroke()
+            cross.lineWidth = 4
+            cross.stroke()
+            NSColor.white.setStroke()
+            cross.lineWidth = 2
+            cross.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: center)
+    }()
+
     init(displayID: CGDirectDisplayID, frame: CGRect, snapshot: CGImage? = nil, windowRects: [CaptureWindow]) {
         self.displayID = displayID
         self.windowRects = windowRects
@@ -127,6 +157,7 @@ final class CaptureSelection: NSView {
         super.init(frame: CGRect(origin: .zero, size: frame.size))
         setAccessibilityElement(true)
         setAccessibilityLabel("屏幕截图选区")
+        setAccessibilityHelp(Self.entryHint.string)
         if let snapshot { installSnapshot(snapshot) }
     }
 
@@ -147,7 +178,13 @@ final class CaptureSelection: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        if selection == nil { addCursorRect(bounds, cursor: .crosshair) }
+        if selection == nil { addCursorRect(bounds, cursor: Self.selectionCursor) }
+    }
+
+    func updateSelectionCursor() {
+        guard selection == nil, isCurrentDisplay, let window, window.isVisible,
+              bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) else { return }
+        Self.selectionCursor.set()
     }
 
     override func updateTrackingAreas() {
@@ -160,20 +197,36 @@ final class CaptureSelection: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let active = selection ?? pendingSelection ?? dragRect ?? hover
-        if let preview {
-            preview.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-            let mask = NSBezierPath(rect: bounds)
-            if let active { mask.appendRect(active) }
-            mask.windingRule = .evenOdd
-            NSColor.black.withAlphaComponent(0.37).setFill()
-            mask.fill()
+        preview?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+        let isPreviewing = selection == nil && pendingSelection == nil && dragRect == nil
+        if isPreviewing, let active {
+            NSColor.black.withAlphaComponent(0.14).setFill()
+            active.fill()
         }
+        let mask = NSBezierPath(rect: bounds)
+        if let active { mask.appendRect(active) }
+        mask.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.37).setFill()
+        mask.fill()
         if let active {
             NSColor.controlAccentColor.setStroke()
             let outline = NSBezierPath(rect: active.insetBy(dx: -0.5, dy: -0.5))
-            outline.lineWidth = 1.5
+            outline.lineWidth = 3
             outline.stroke()
         }
+        if showsEntryHint { drawEntryHint() }
+    }
+
+    private func drawEntryHint() {
+        let size = Self.entryHint.size()
+        let topInset = window?.screen.map { $0.frame.maxY - $0.visibleFrame.maxY } ?? 0
+        let width = min(ceil(size.width) + 28, bounds.width - 32)
+        guard width > 28 else { return }
+        let label = CGRect(x: (bounds.width - width) / 2, y: topInset + 16,
+                           width: width, height: ceil(size.height) + 16)
+        NSColor.black.withAlphaComponent(0.86).setFill()
+        NSBezierPath(roundedRect: label, xRadius: 10, yRadius: 10).fill()
+        Self.entryHint.draw(in: label.insetBy(dx: 14, dy: 8))
     }
 
     private func location(_ event: NSEvent) -> CGPoint {
@@ -183,8 +236,8 @@ final class CaptureSelection: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         guard selection == nil, pendingSelection == nil, dragStart == nil else { return }
-        if window != nil { NSCursor.crosshair.set() }
         onHover?()
+        updateSelectionCursor()
         updateHover(at: location(event))
     }
 
@@ -337,6 +390,7 @@ final class CaptureSelection: NSView {
     }
 
     func cancelPendingWork() {
+        isCurrentDisplay = false
         hitTestTask?.cancel()
         pendingSelection = nil
         copyAfterSnapshot = false

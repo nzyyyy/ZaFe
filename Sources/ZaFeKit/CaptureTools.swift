@@ -73,6 +73,7 @@ final class CaptureTools {
                     try Task.checkCancellation()
                     if selected != nil { break }
                     guard let display = content.displays.first(where: { $0.displayID == selection.displayID }) else {
+                        selection.cancelPendingWork()
                         panel.orderOut(nil)
                         panels.removeAll { $0 === panel }
                         continue
@@ -153,11 +154,16 @@ final class CaptureTools {
     }
 
     private func focus(_ panel: CapturePanel, selection: CaptureSelection) {
+        for overlay in panels {
+            (overlay.contentView as? CaptureSelection)?.isCurrentDisplay = overlay === panel
+        }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(selection.canvas ?? selection)
         if !selection.isSelected {
             panel.invalidateCursorRects(for: selection)
-            NSCursor.crosshair.set()
+            selection.updateSelectionCursor()
+            // AppKit can reset the cursor as the new panel becomes key.
+            DispatchQueue.main.async { [weak selection] in selection?.updateSelectionCursor() }
         }
     }
 
