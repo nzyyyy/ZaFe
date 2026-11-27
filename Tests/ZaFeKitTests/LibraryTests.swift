@@ -1427,9 +1427,14 @@ struct LibraryTests {
         controller.reconcileMainSelection()
         #expect(controller.mainSelectedIDs.count == 1)
         #expect(controller.quickSelection == text.id)
+        controller.mainSelectedIDs = [text.id]
+        #expect(controller.mainSelection == text.id)
+        controller.mainSelectedIDs = [note.id]
+        #expect(controller.mainSelection == note.id)
         controller.mainSelectedIDs = [text.id, note.id]
         controller.reconcileMainSelection()
         #expect(controller.mainSelectedIDs == [text.id, note.id])
+        #expect(controller.mainSelection == note.id)
         controller.mainQuery = "no matches"
         controller.reconcileMainSelection()
         #expect(controller.mainSelectedIDs.isEmpty)

@@ -31,7 +31,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     var mainSelectedIDs = Set<UUID>() {
         didSet {
             if let mainPrimarySelection, mainSelectedIDs.contains(mainPrimarySelection) { return }
-            mainPrimarySelection = mainRecords.first { mainSelectedIDs.contains($0.id) }?.id ?? mainSelectedIDs.first
+            if mainSelectedIDs.count < 2 {
+                mainPrimarySelection = mainSelectedIDs.first
+            } else {
+                mainPrimarySelection = mainRecords.first { mainSelectedIDs.contains($0.id) }?.id ?? mainSelectedIDs.first
+            }
         }
     }
     var mainSelection: UUID? {

@@ -113,6 +113,7 @@ final class LibraryStore {
 
     @discardableResult
     private func saveImmediately() -> Bool {
+        guard context.hasChanges else { return true }
         do { try context.save(); return true }
         catch { notify("保存失败：\(error.localizedDescription)", action: .retrySave); return false }
     }
