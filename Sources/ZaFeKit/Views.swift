@@ -224,8 +224,13 @@ struct RecordRow: View {
 private struct RecordDrag: NSGestureRecognizerRepresentable {
     let record: LibraryRecord
     let controller: AppController
+    var delaysPrimaryMouseButtonEvents = true
 
-    func makeNSGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
+    func makeNSGestureRecognizer(context: Context) -> Recognizer {
+        let recognizer = Recognizer()
+        recognizer.delaysPrimaryMouseButtonEvents = delaysPrimaryMouseButtonEvents
+        return recognizer
+    }
 
     func handleNSGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
         guard recognizer.state == .began, let event = recognizer.mouseDownEvent,
@@ -611,11 +616,9 @@ struct ManagerView: View {
     @State private var checkedTrashIDs = Set<UUID>()
     @State private var pendingTrashDeletion = Set<UUID>()
 
-    private var visibleCheckedTrashIDs: Set<UUID> {
-        checkedTrashIDs.intersection(controller.mainRecords.map(\.id))
-    }
-
     var body: some View {
+        let records = controller.mainRecords
+        let visibleIDs = records.map(\.id)
         NavigationSplitView {
             VStack(spacing: 12) {
                 HStack(spacing: 10) {
@@ -639,7 +642,6 @@ struct ManagerView: View {
                 }.buttonStyle(.borderless).padding(16)
             }.navigationSplitViewColumnWidth(min: 166, ideal: 184, max: 220)
         } content: {
-            let records = controller.mainRecords
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -680,7 +682,7 @@ struct ManagerView: View {
                     .frame(maxHeight: .infinity)
                 } else if controller.mainFilter == .trash {
                     List(records, selection: $trashDetailSelection) { record in
-                        trashRow(record).tag(record.id)
+                        trashRow(record, visibleIDs: visibleIDs).tag(record.id)
                     }
                     .listStyle(.inset).scrollContentBackground(.hidden)
                 } else {
@@ -695,17 +697,17 @@ struct ManagerView: View {
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 430)
         } detail: {
             let inTrash = controller.mainFilter == .trash
-            let selected = inTrash ? visibleCheckedTrashIDs : controller.mainSelectedIDs.intersection(controller.mainRecords.map(\.id))
+            let selected = (inTrash ? checkedTrashIDs : controller.mainSelectedIDs).intersection(visibleIDs)
             if selected.count > 1 || (inTrash && !selected.isEmpty) {
                 ContentUnavailableView {
                     Label("\(inTrash ? "已勾选" : "已选择") \(selected.count) 条记录", systemImage: inTrash ? "trash" : "checkmark.circle")
                 } actions: {
                     if inTrash { trashActions(selected).buttonStyle(.bordered) }
-                    else { batchActions(selected).buttonStyle(.bordered) }
+                    else { batchActions(records.filter { selected.contains($0.id) }).buttonStyle(.bordered) }
                 }
-            } else if let record = controller.mainRecords.first(where: { $0.id == (inTrash ? trashDetailSelection : controller.mainSelection) }) {
+            } else if let record = records.first(where: { $0.id == (inTrash ? trashDetailSelection : controller.mainSelection) }) {
                 RecordDetailView(record: record, controller: controller, origin: .manager).id(record.id)
-            } else if !controller.mainRecords.isEmpty {
+            } else if !records.isEmpty {
                 ContentUnavailableView("选择一条记录", systemImage: "sidebar.right", description: Text("在列表中选择记录以查看详情；可使用 Shift 或 Command 多选。"))
             } else {
                 ContentUnavailableView {
@@ -718,7 +720,7 @@ struct ManagerView: View {
         }
         .navigationTitle("ZaFe")
         .onAppear { controller.reconcileMainSelection() }
-        .onChange(of: controller.mainRecords.map(\.id)) { _, visibleIDs in
+        .onChange(of: visibleIDs) { _, visibleIDs in
             checkedTrashIDs.formIntersection(visibleIDs)
             if let trashDetailSelection, !visibleIDs.contains(trashDetailSelection) { self.trashDetailSelection = nil }
             controller.reconcileMainSelection()
@@ -753,26 +755,28 @@ struct ManagerView: View {
     @ViewBuilder private func managerRecordRow(_ record: LibraryRecord) -> some View {
         let row = RecordRow(record: record, store: controller.store).tag(record.id)
             .contextMenu { RecordMenu(record: record, controller: controller, origin: .manager) }
-            .onTapGesture(count: 2) {
-                controller.mainSelection = record.id
-                if record.deletedAt == nil, record.kind == .files { controller.openFile(record) }
-            }
+        let drag = RecordDrag(record: record, controller: controller, delaysPrimaryMouseButtonEvents: false)
         if record.kind == .note { row }
-        else { row.gesture(RecordDrag(record: record, controller: controller)) }
+        else if record.kind == .files {
+            row.gesture(drag)
+                .simultaneousGesture(TapGesture(count: 2).onEnded {
+                    controller.mainSelection = record.id
+                    if record.deletedAt == nil { controller.openFile(record) }
+                })
+        } else { row.gesture(drag) }
     }
 
-    @ViewBuilder private func batchActions(_ ids: Set<UUID>) -> some View {
-        let selected = controller.mainRecords.filter { ids.contains($0.id) }
+    @ViewBuilder private func batchActions(_ selected: [LibraryRecord]) -> some View {
         let allFavorite = !selected.isEmpty && selected.allSatisfy(\.isFavorite)
         Button(allFavorite ? "取消收藏所选" : "收藏所选", systemImage: allFavorite ? "star.slash" : "star") {
-            controller.store.setFavorite(ids, !allFavorite)
+            controller.store.setFavorite(Set(selected.map(\.id)), !allFavorite)
         }
         Button("删除所选…", systemImage: "trash", role: .destructive) {
             controller.requestDeletion(of: selected, origin: .manager)
         }
     }
 
-    private func trashRow(_ record: LibraryRecord) -> some View {
+    private func trashRow(_ record: LibraryRecord, visibleIDs: [UUID]) -> some View {
         let id = record.id
         return HStack(spacing: 10) {
             Toggle("勾选 \(record.displayTitle)", isOn: trashCheck(for: id))
@@ -782,7 +786,7 @@ struct ManagerView: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
-            let checked = visibleCheckedTrashIDs
+            let checked = checkedTrashIDs.intersection(visibleIDs)
             trashActions(checked.contains(id) ? checked : [id])
         }
     }
@@ -961,6 +965,7 @@ struct SettingsView: View {
     @State private var megabytes = 1000
 
     var body: some View {
+        @Bindable var settings = controller.settings
         VStack(spacing: 0) {
             Form {
                 Section("通用") {
@@ -972,6 +977,20 @@ struct SettingsView: View {
                         Button("在系统设置中允许启动…") { controller.loginItems.openSystemSettings() }
                     }
                     if let error = controller.loginItems.error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+                }
+                Section("屏幕捕获") {
+                    Toggle("桌面悬浮球", isOn: Binding(get: { controller.settings.desktopFloatingBallEnabled },
+                                                    set: { controller.setDesktopFloatingBallEnabled($0) }))
+                    Toggle("智能选区", isOn: $settings.smartSelectionEnabled)
+                    ForEach(HotKeyAction.captureActions) { action in
+                        LabeledContent(action.title) {
+                            HotKeyRecorder(label: controller.settings.shortcut(for: action).label, actionTitle: action.title) {
+                                controller.changeHotKey($0, for: action)
+                            }.frame(width: 160, height: 25)
+                        }
+                    }
+                    Button("截图标注设置…") { controller.captureTools.openAnnotationSettings() }
+                    Button("在系统设置中管理智能选区授权…") { controller.captureTools.openAccessibilitySettings() }
                 }
                 Section("普通剪贴板历史") {
                     limitField("保留天数", value: $days, suffix: "天")
@@ -1019,11 +1038,12 @@ struct SettingsView: View {
 
 struct HotKeyRecorder: NSViewRepresentable {
     let label: String
+    var actionTitle = "快捷面板"
     let onChange: (HotKeyCombination) -> Bool
     func makeNSView(context: Context) -> RecorderButton {
         let button = RecorderButton()
         button.bezelStyle = .rounded
-        button.setAccessibilityLabel("设置快捷面板快捷键")
+        button.setAccessibilityLabel("设置\(actionTitle)快捷键")
         button.onChange = onChange
         button.label = label
         button.title = label

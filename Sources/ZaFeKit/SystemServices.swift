@@ -3,38 +3,74 @@ import Carbon.HIToolbox
 import Observation
 import ServiceManagement
 
+enum HotKeyAction: UInt32, CaseIterable, Identifiable {
+    case quickPanel = 1, screenshot, pinClipboard, restorePin
+
+    var id: UInt32 { rawValue }
+    static let captureActions: [Self] = [.screenshot, .pinClipboard, .restorePin]
+    var title: String {
+        switch self {
+        case .quickPanel: "快捷面板"
+        case .screenshot: "开始截图"
+        case .pinClipboard: "贴剪贴板"
+        case .restorePin: "恢复最近贴图"
+        }
+    }
+
+    var defaultShortcut: HotKeyCombination {
+        switch self {
+        case .quickPanel: HotKeyCombination(code: 49, modifiers: UInt32(controlKey | optionKey), label: "⌃⌥Space")
+        case .screenshot: HotKeyCombination(code: 18, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧1")
+        case .pinClipboard: HotKeyCombination(code: 19, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧2")
+        case .restorePin: HotKeyCombination(code: 20, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧3")
+        }
+    }
+}
+
 @MainActor
 final class GlobalHotKey {
-    private var reference: EventHotKeyRef?
+    private var references: [HotKeyAction: (reference: EventHotKeyRef, shortcut: HotKeyCombination, id: UInt32)] = [:]
+    private var nextID: UInt32 = 0
     private var handler: EventHandlerRef?
-    var onPress: (() -> Void)?
+    var onPress: ((HotKeyAction) -> Void)?
 
     init() {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
-            guard let userData else { return OSStatus(eventNotHandledErr) }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+            var id = EventHotKeyID()
+            guard let event, let userData,
+                  GetEventParameter(event, OSType(kEventParamDirectObject), OSType(typeEventHotKeyID), nil,
+                                    MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
+                  id.signature == 0x5A614665 else {
+                return OSStatus(eventNotHandledErr)
+            }
             MainActor.assumeIsolated {
-                Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue().onPress?()
+                let owner = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
+                if let action = owner.references.first(where: { $0.value.id == id.id })?.key {
+                    owner.onPress?(action)
+                }
             }
             return noErr
         }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
 
-    func register(code: UInt32, modifiers: UInt32) throws {
+    func register(_ action: HotKeyAction, shortcut: HotKeyCombination) throws {
+        if references[action]?.shortcut.matches(shortcut) == true { return }
+        nextID &+= 1
         var candidate: EventHotKeyRef?
-        let status = RegisterEventHotKey(code, modifiers, EventHotKeyID(signature: 0x5A614665, id: 1),
+        let status = RegisterEventHotKey(shortcut.code, shortcut.modifiers, EventHotKeyID(signature: 0x5A614665, id: nextID),
                                          GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &candidate)
-        guard status == noErr else {
+        guard status == noErr, let candidate else {
             throw NSError(domain: "ZaFe.HotKey", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "快捷键已被占用或不受系统支持，请换一个组合。"])
         }
-        if let reference { UnregisterEventHotKey(reference) }
-        reference = candidate
+        if let old = references[action] { UnregisterEventHotKey(old.reference) }
+        references[action] = (candidate, shortcut, nextID)
     }
 
     func stop() {
-        if let reference { UnregisterEventHotKey(reference) }
+        for binding in references.values { UnregisterEventHotKey(binding.reference) }
         if let handler { RemoveEventHandler(handler) }
-        reference = nil
+        references.removeAll()
         handler = nil
     }
 }
@@ -62,10 +98,18 @@ final class LoginItemSettings {
     func openSystemSettings() { SMAppService.openSystemSettingsLoginItems() }
 }
 
-struct HotKeyCombination: Equatable {
+struct HotKeyCombination: Codable, Equatable {
     let code: UInt32
     let modifiers: UInt32
     let label: String
+
+    init(code: UInt32, modifiers: UInt32, label: String) {
+        self.code = code
+        self.modifiers = modifiers
+        self.label = label
+    }
+
+    func matches(_ other: Self) -> Bool { code == other.code && modifiers == other.modifiers }
 
     init?(event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

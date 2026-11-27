@@ -10,6 +10,7 @@ private final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     private var values: [String: Any] = [:]
     override func object(forKey key: String) -> Any? { values[key] }
     override func string(forKey key: String) -> String? { values[key] as? String }
+    override func data(forKey key: String) -> Data? { values[key] as? Data }
     override func integer(forKey key: String) -> Int { values[key] as? Int ?? 0 }
     override func set(_ value: Any?, forKey key: String) { values[key] = value }
 }
@@ -36,6 +37,36 @@ private struct TestLibrary {
 @Suite(.serialized) @MainActor
 struct LibraryTests {
     let now = Date(timeIntervalSince1970: 2_000_000_000)
+
+    @Test func captureFavoriteReusesAnExistingClipboardRecordAndSurvivesCleanup() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let first = try store.capture(.text("选中的 OCR 文字"), now: now)
+        let favorite = try store.capture(.text("选中的 OCR 文字"), now: now.addingTimeInterval(1), favorite: true)
+        #expect(first.id == favorite.id)
+        #expect(favorite.isFavorite)
+        store.cleanup(now: now.addingTimeInterval(60 * 60 * 24 * 365))
+        #expect(store.records.map(\.id) == [favorite.id])
+    }
+
+    @Test func captureShortcutPersistsIndependentlyFromQuickPanel() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        let replacement = HotKeyCombination(code: 22, modifiers: 4608, label: "⌃⇧6")
+        settings.setShortcut(replacement, for: .screenshot)
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.shortcut(for: .quickPanel) == HotKeyAction.quickPanel.defaultShortcut)
+        #expect(reloaded.shortcut(for: .pinClipboard) == HotKeyAction.pinClipboard.defaultShortcut)
+        #expect(reloaded.shortcut(for: .screenshot) == replacement)
+    }
+
+    @Test func smartSelectionDefaultsOnAndPersistsWhenTurnedOff() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.smartSelectionEnabled)
+        settings.smartSelectionEnabled = false
+        #expect(!AppSettings(defaults: defaults).smartSelectionEnabled)
+    }
 
     @Test func quickPanelTransparencyDefaultsPersistsAndValidatesStoredValues() {
         let defaults = MemoryDefaults()
@@ -794,17 +825,34 @@ struct LibraryTests {
         #expect(store.records.first?.body == "not yet")
     }
 
+    @Test func capturedClipboardOutputUsesExistingHistoryPermission() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let pasteboard = NSPasteboard(name: .init("ZaFeCaptureTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        var policy: ClipboardMonitor.AccessPolicy = .denied
+        let monitor = ClipboardMonitor(store: store, pasteboard: pasteboard, accessPolicy: { policy })
+        try monitor.copyCapture(.text("OCR result"))
+        #expect(pasteboard.string(forType: .string) == "OCR result")
+        monitor.poll()
+        #expect(store.records.isEmpty)
+        policy = .allowed
+        monitor.poll()
+        #expect(store.records.first?.body == "OCR result")
+    }
+
     @Test func hotKeyConflictPreservesPreviousRegistration() throws {
-        let first = GlobalHotKey()
-        let second = GlobalHotKey()
+        let bindings = GlobalHotKey()
         let probe = GlobalHotKey()
-        defer { first.stop(); second.stop(); probe.stop() }
-        try first.register(code: 79, modifiers: 6912)
-        try second.register(code: 80, modifiers: 6912)
-        #expect(throws: (any Error).self) { try second.register(code: 79, modifiers: 6912) }
-        #expect(throws: (any Error).self) { try probe.register(code: 80, modifiers: 6912) }
-        second.stop()
-        try probe.register(code: 80, modifiers: 6912)
+        defer { bindings.stop(); probe.stop() }
+        let first = HotKeyCombination(code: 79, modifiers: 6912, label: "F18")
+        let second = HotKeyCombination(code: 80, modifiers: 6912, label: "F19")
+        try bindings.register(.quickPanel, shortcut: first)
+        try bindings.register(.screenshot, shortcut: second)
+        #expect(throws: (any Error).self) { try bindings.register(.screenshot, shortcut: first) }
+        #expect(throws: (any Error).self) { try probe.register(.pinClipboard, shortcut: second) }
+        bindings.stop()
+        try probe.register(.pinClipboard, shortcut: second)
     }
 
     @Test func hotKeyRecorderUsesStandardButtonActionAndDoesNotPostKeyboardEvents() throws {
@@ -1387,9 +1435,14 @@ struct LibraryTests {
         controller.reconcileMainSelection()
         #expect(controller.mainSelectedIDs.count == 1)
         #expect(controller.quickSelection == text.id)
+        controller.mainSelectedIDs = [text.id]
+        #expect(controller.mainSelection == text.id)
+        controller.mainSelectedIDs = [note.id]
+        #expect(controller.mainSelection == note.id)
         controller.mainSelectedIDs = [text.id, note.id]
         controller.reconcileMainSelection()
         #expect(controller.mainSelectedIDs == [text.id, note.id])
+        #expect(controller.mainSelection == note.id)
         controller.mainQuery = "no matches"
         controller.reconcileMainSelection()
         #expect(controller.mainSelectedIDs.isEmpty)

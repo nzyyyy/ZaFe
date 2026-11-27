@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import Observation
+import UniformTypeIdentifiers
 
 struct ClipboardChangeTracker {
     private var lastCount: Int
@@ -85,13 +86,16 @@ final class ClipboardMonitor {
     }
 
     static func read(from pasteboard: NSPasteboard) throws -> ClipboardPayload? {
-        let types = Set(pasteboard.types ?? [])
+        let offered = pasteboard.types ?? []
+        let types = Set(offered)
         if types.contains(.fileURL) {
             guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty else { return nil }
             return .files(urls)
         }
-        if let type = [NSPasteboard.PasteboardType.png, .tiff].first(where: { types.contains($0) }) {
-            guard let data = pasteboard.data(forType: type) else { return nil }
+        let imageTypes = [NSPasteboard.PasteboardType.png, .tiff] + offered.filter {
+            UTType($0.rawValue)?.conforms(to: .image) == true
+        }
+        if let data = imageTypes.lazy.filter({ types.contains($0) }).compactMap({ pasteboard.data(forType: $0) }).first {
             guard data.count <= HistoryLimits.maximumItemBytes else { throw LibraryError.tooLarge }
             try LibraryStore.validateImage(data)
             return .image(data)
@@ -102,6 +106,31 @@ final class ClipboardMonitor {
             return .text(string)
         }
         return nil
+    }
+
+    func copyCapture(_ payload: ClipboardPayload) throws {
+        let objects: [NSPasteboardWriting]
+        switch payload {
+        case .text(let text):
+            objects = [text as NSString]
+        case .image(let png):
+            let item = NSPasteboardItem()
+            guard item.setData(png, forType: .png) else { throw LibraryError.invalidImage }
+            objects = [item]
+        case .files(let urls):
+            guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { throw LibraryError.invalidFile }
+            for url in urls { try FileReference.checkReadable(url) }
+            objects = urls.map { $0 as NSURL }
+        }
+        try write(objects)
+    }
+
+    private func write(_ objects: [NSPasteboardWriting]) throws {
+        // Validate and load everything before replacing the user's current clipboard.
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects(objects), pasteboard.pasteboardItems?.count == objects.count else {
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     @discardableResult
@@ -127,11 +156,7 @@ final class ClipboardMonitor {
                     objects = [item]
                 }
             }
-            // Validate and load everything before replacing the user's current clipboard.
-            pasteboard.clearContents()
-            guard pasteboard.writeObjects(objects), pasteboard.pasteboardItems?.count == objects.count else {
-                throw CocoaError(.fileWriteUnknown)
-            }
+            try write(objects)
             tracker.didWrite(changeCount: pasteboard.changeCount)
             _ = store.recordCopied(record)
             return true

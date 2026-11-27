@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Darwin
 import Observation
 import SwiftData
 
@@ -56,6 +57,16 @@ struct FileReference: Codable, Identifiable, Equatable {
     var path: String
     var name: String
     var isDirectory: Bool
+
+    static func checkReadable(_ url: URL) throws {
+        // Opening without reading lets macOS request protected-folder access before sharing the URL.
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            let code: CocoaError.Code = errno == EACCES || errno == EPERM ? .fileReadNoPermission : .fileReadUnknown
+            throw CocoaError(code, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        close(descriptor)
+    }
 
     init(url: URL) throws {
         guard url.isFileURL else { throw LibraryError.invalidFile }
@@ -243,17 +254,41 @@ final class AppSettings {
     var hotKeyModifiers: UInt32 { didSet { defaults.set(Int(hotKeyModifiers), forKey: "hotKeyModifiers") } }
     var hotKeyLabel: String { didSet { defaults.set(hotKeyLabel, forKey: "hotKeyLabel") } }
     var quickPanelTransparency: Double { didSet { defaults.set(quickPanelTransparency, forKey: "quickPanelTransparency") } }
+    var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
+    var smartSelectionEnabled: Bool { didSet { defaults.set(smartSelectionEnabled, forKey: "smartSelectionEnabled") } }
+    private(set) var captureShortcuts: [UInt32: HotKeyCombination] {
+        didSet { defaults.set(try? JSONEncoder().encode(captureShortcuts), forKey: "captureShortcuts") }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")
+        smartSelectionEnabled = defaults.object(forKey: "smartSelectionEnabled") as? Bool ?? true
         historyDays = defaults.object(forKey: "historyDays").map { _ in min(3650, max(1, defaults.integer(forKey: "historyDays"))) } ?? 30
         historyCount = defaults.object(forKey: "historyCount").map { _ in min(100_000, max(1, defaults.integer(forKey: "historyCount"))) } ?? 1000
         historyMegabytes = defaults.object(forKey: "historyMegabytes").map { _ in min(100_000, max(1, defaults.integer(forKey: "historyMegabytes"))) } ?? 1000
         hotKeyCode = UInt32(clamping: defaults.object(forKey: "hotKeyCode") == nil ? 49 : defaults.integer(forKey: "hotKeyCode"))
         hotKeyModifiers = UInt32(clamping: defaults.object(forKey: "hotKeyModifiers") == nil ? 6144 : defaults.integer(forKey: "hotKeyModifiers"))
         hotKeyLabel = defaults.string(forKey: "hotKeyLabel") ?? "⌃⌥Space"
+        captureShortcuts = defaults.data(forKey: "captureShortcuts")
+            .flatMap { try? JSONDecoder().decode([UInt32: HotKeyCombination].self, from: $0) } ?? [:]
         let transparency = defaults.object(forKey: "quickPanelTransparency") as? Double ?? 0.65
         quickPanelTransparency = transparency.isFinite ? min(1, max(0, transparency)) : 0.65
     }
     var limits: HistoryLimits { HistoryLimits(days: historyDays, count: historyCount, bytes: historyMegabytes * 1_000_000) }
+
+    func shortcut(for action: HotKeyAction) -> HotKeyCombination {
+        if action == .quickPanel { return HotKeyCombination(code: hotKeyCode, modifiers: hotKeyModifiers, label: hotKeyLabel) }
+        return captureShortcuts[action.rawValue] ?? action.defaultShortcut
+    }
+
+    func setShortcut(_ shortcut: HotKeyCombination, for action: HotKeyAction) {
+        if action == .quickPanel {
+            hotKeyCode = shortcut.code
+            hotKeyModifiers = shortcut.modifiers
+            hotKeyLabel = shortcut.label
+        } else {
+            captureShortcuts[action.rawValue] = shortcut
+        }
+    }
 }
