@@ -110,6 +110,7 @@ final class CaptureSelection: NSView {
     private var copyAfterSnapshot = false
     private var tracking: NSTrackingArea?
     private var toolbar: CaptureToolbar?
+    private let captureDate = Date()
     var isCurrentDisplay = false { didSet { needsDisplay = true } }
     var showsEntryHint: Bool {
         isCurrentDisplay && selection == nil && pendingSelection == nil && dragRect == nil
@@ -317,12 +318,16 @@ final class CaptureSelection: NSView {
         let command = event.modifierFlags.contains(.command)
         let shift = event.modifierFlags.contains(.shift)
         let point = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
+        if canvas?.annotationKey(event) == true { return true }
         switch event.keyCode {
         case 53 where event.modifierFlags.intersection([.command, .option, .control]).isEmpty:
-            if canvas?.deselectAnnotation() != true { onCancel?() }
+            if toolbar?.closeOptions() != true && canvas?.deselectAnnotation() != true { onCancel?() }
         case 48 where selection == nil:
             useElements.toggle()
             if let point { updateHover(at: point) }
+        case 49 where selection != nil && !command:
+            toolbar?.closeOptions()
+            toolbar?.isHidden.toggle()
         case 36, 76:
             if selection == nil, pendingSelection == nil, let hover { select(hover) }
             if selection != nil { onCommand?(.copy) }
@@ -364,38 +369,61 @@ final class CaptureSelection: NSView {
         }
         let pixels = geometry.pixels(for: rect)
         guard pixels.width >= 1, pixels.height >= 1, let image = snapshot.cropping(to: pixels) else { return }
-        let first = selection == nil
-        canvas?.finishTextEditing()
-        let marks = canvas?.document.marks ?? []
-        let oldTool = canvas?.tool
-        let oldColor = canvas?.color ?? 0
-        let oldHighlightShape = canvas?.highlightShape ?? .line
-        canvas?.removeFromSuperview()
-        let view = CaptureCanvas(document: MarkupDocument(image: image, marks: marks), directEditing: true)
-        view.frame = rect
-        view.tool = oldTool
-        view.color = oldColor
-        view.highlightShape = oldHighlightShape
-        if toolbar == nil {
-            let toolbar = CaptureToolbar(frame: bounds)
-            toolbar.onCommand = { [weak self] in self?.onCommand?($0) }
-            toolbar.onCancel = { [weak self] in self?.onCancel?() }
-            addSubview(toolbar)
-            self.toolbar = toolbar
+        if let canvas, let selection {
+            guard selection != rect else { return }
+            canvas.updateCrop(image, from: selection, to: rect)
+            self.selection = rect
+            toolbar?.position(over: rect, pixels: pixels.size)
+            window?.makeFirstResponder(canvas)
+            needsDisplay = true
+            return
         }
-        addSubview(view, positioned: .below, relativeTo: toolbar)
+        let effect = CaptureAnnotationPreferences.current.imageEffect ?? CaptureImageEffect()
+        let view = CaptureCanvas(document: MarkupDocument(image: image, imageEffect: effect), directEditing: true)
+        view.frame = rect
+        view.captureDate = captureDate
+        let toolbar = CaptureToolbar(frame: bounds)
+        toolbar.onCommand = { [weak self] in self?.onCommand?($0) }
+        toolbar.onCancel = { [weak self] in self?.onCancel?() }
+        addSubview(view)
+        addSubview(toolbar)
+        self.toolbar = toolbar
         canvas = view
         selection = rect
         window?.invalidateCursorRects(for: self)
         view.toolChanged = { [weak toolbar] in toolbar?.refreshTool() }
-        toolbar?.canvas = view
-        toolbar?.position(over: rect, pixels: pixels.size)
+        view.defaultSizeChanged = { [weak toolbar] in toolbar?.setDefaultSize($0, for: $1) }
+        view.quickRegion = { [weak self, weak view] point in
+            guard let self, let view, useElements else { return nil }
+            let local = convert(point, from: view)
+            let global = CGPoint(x: local.x + globalFrame.minX, y: local.y + globalFrame.minY)
+            guard let window = windowRects.first(where: { $0.frame.contains(global) }) else { return nil }
+            let hit = AccessibilityHitTest.ancestors(at: global, in: window).first ?? window.frame
+            return view.convert(localRect(hit), from: self)
+        }
+        toolbar.canvas = view
+        toolbar.position(over: rect, pixels: pixels.size)
+        if CaptureAnnotationPreferences.current.automaticWatermark {
+            view.updateWatermark(CaptureAnnotationPreferences.current.watermark, date: captureDate)
+        }
+        if CaptureAnnotationPreferences.current.rememberScreenshotTool {
+            view.tool = CaptureAnnotationPreferences.current.lastTool
+        }
         window?.makeFirstResponder(view)
         needsDisplay = true
-        if first { onSelection?() }
+        onSelection?()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self, CaptureAnnotationPreferences.current.allowOutside, let canvas,
+              let tool = canvas.tool, tool != .autoMosaic else { return hit }
+        return canvas
     }
 
     func cancelPendingWork() {
+        canvas?.cancelPrivacyRecognition()
+        toolbar?.closeOptions()
         isCurrentDisplay = false
         hitTestTask?.cancel()
         pendingSelection = nil

@@ -981,6 +981,7 @@ struct SettingsView: View {
                             }.frame(width: 160, height: 25)
                         }
                     }
+                    Button("截图标注设置…") { controller.captureTools.openAnnotationSettings() }
                     Button("在系统设置中管理智能选区授权…") { controller.captureTools.openAccessibilitySettings() }
                 }
                 Section("普通剪贴板历史") {

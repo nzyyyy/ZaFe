@@ -15,6 +15,7 @@ struct PinRecord: Codable, Identifiable {
     var passesMouse = false
     var marks: [CaptureMark] = []
     var closedAt: Date?
+    var imageEffect: CaptureImageEffect? = nil
 }
 
 struct PinArchive {
@@ -83,12 +84,12 @@ final class PinShelf: NSObject, NSWindowDelegate {
         } catch { report?(error) }
     }
 
-    func openImage(_ image: CGImage, marks: [CaptureMark], near frame: CGRect?) throws {
+    func openImage(_ image: CGImage, marks: [CaptureMark], near frame: CGRect?, effect: CaptureImageEffect? = nil) throws {
         let id = UUID()
         let size = CGSize(width: image.width, height: image.height)
         let scale = min(1, 620 / max(size.width, size.height))
         let suggested = frame ?? Self.defaultFrame(size: CGSize(width: max(120, size.width * scale), height: max(85, size.height * scale)))
-        try add(PinRecord(id: id, content: .image, frame: suggested, marks: marks),
+        try add(PinRecord(id: id, content: .image, frame: suggested, marks: marks, imageEffect: effect),
                 png: MarkupDocument.png(image))
     }
 
@@ -147,7 +148,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
         switch record.content {
         case .image:
             let image = try MarkupDocument.decode(Data(contentsOf: archive.imageURL(record.id)))
-            panel.showImage(MarkupDocument(image: image, marks: record.marks))
+            panel.showImage(MarkupDocument(image: image, marks: record.marks, imageEffect: record.imageEffect ?? .init()))
         case .text(let text):
             panel.showText(text)
         case .file(let reference):
@@ -169,6 +170,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
         guard loaded else { return }
         for panel in windows.values {
             panel.canvas?.finishTextEditing()
+            panel.closeMarkupOptions()
             panel.orderOut(nil)
         }
         persistTask?.cancel()
@@ -187,6 +189,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
         guard let panel = notification.object as? PinPanel,
               let index = records.firstIndex(where: { $0.id == panel.pinID }) else { return }
         panel.canvas?.finishTextEditing()
+        panel.closeMarkupOptions()
         records[index].closedAt = .now
         windows.removeValue(forKey: panel.pinID)
         let removed = PinArchive.prune(&records)
@@ -201,7 +204,10 @@ final class PinShelf: NSObject, NSWindowDelegate {
         records[index].opacity = panel.alphaValue
         records[index].locked = panel.locked
         records[index].passesMouse = panel.ignoresMouseEvents
-        if let marks = panel.canvas?.document.marks { records[index].marks = marks }
+        if let document = panel.canvas?.document {
+            records[index].marks = document.marks
+            records[index].imageEffect = document.imageEffect.kind == .none ? nil : document.imageEffect
+        }
         persistTask?.cancel()
         persistTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
@@ -249,7 +255,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     var onChange: (() -> Void)?
     var onReport: ((Error) -> Void)?
     var onCaptureCommand: ((CaptureCommand, CaptureCanvas) -> Void)?
-    private var annotationTools: NSStackView?
+    private var annotationTools: CaptureToolbar?
     private var textView: NSTextView?
     private var file: FileReference?
 
@@ -284,12 +290,13 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     required init?(coder: NSCoder) { nil }
 
     func showImage(_ document: MarkupDocument) {
-        let canvas = CaptureCanvas(document: document)
+        let canvas = CaptureCanvas(document: document, directEditing: true)
         canvas.changed = { [weak self] in self?.onChange?() }
         canvas.copyText = { [weak self, weak canvas] _ in
             guard let canvas else { return }
             self?.onCaptureCommand?(.copy, canvas)
         }
+        acceptsMouseMovedEvents = true
         canvas.menu = bodyView.menu
         bodyView.addSubview(canvas)
         bodyView.imageSize = CGSize(width: document.image.width, height: document.image.height)
@@ -346,6 +353,20 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, firstResponder is NSTextView {
+            super.sendEvent(event)
+            return
+        }
+        if let canvas, event.type == .keyDown {
+            if event.keyCode == 49, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty {
+                toggleMarkup()
+                return
+            }
+            if annotationTools != nil, canvas.annotationKey(event) { return }
+            if event.keyCode == 53, annotationTools?.closeOptions() == true || canvas.deselectAnnotation() { return }
+        }
+        if event.type == .scrollWheel, annotationTools != nil, let canvas,
+           canvas.bounds.contains(canvas.convert(event.locationInWindow, from: nil)), canvas.adjustWithScroll(event) { return }
         if event.type == .scrollWheel, event.modifierFlags.contains(.command) {
             alphaValue = min(1, max(0.2, alphaValue + (event.scrollingDeltaY > 0 ? 0.05 : -0.05)))
             onChange?()
@@ -394,50 +415,64 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         if locked { styleMask.remove(.resizable) } else { styleMask.insert(.resizable) }
     }
 
+    func closeMarkupOptions() {
+        annotationTools?.closeOptions()
+        canvas?.cancelPrivacyRecognition()
+    }
+
     @objc private func toggleMarkup() {
         guard let canvas else { return }
         if let tools = annotationTools {
+            tools.closeOptions()
             tools.removeFromSuperview()
             annotationTools = nil
             bodyView.tools = nil
             canvas.tool = nil
+            canvas.toolChanged = nil
+            canvas.defaultSizeChanged = nil
         } else {
-            let tools = NSStackView()
-            tools.spacing = 2
-            tools.addArrangedSubview(captureButton("选择标注", symbol: "cursorarrow") { [weak canvas] in canvas?.tool = nil })
-            for tool in MarkupTool.allCases {
-                tools.addArrangedSubview(captureButton(tool.title, symbol: tool.icon) { [weak canvas] in
-                    canvas?.words = []
-                    canvas?.tool = tool
-                })
+            let tools = CaptureToolbar(frame: .zero, embedded: true)
+            tools.canvas = canvas
+            tools.onCommand = { [weak self, weak canvas] command in
+                guard let self, let canvas else { return }
+                onCaptureCommand?(command, canvas)
             }
-            tools.addArrangedSubview(captureButton("撤销", symbol: "arrow.uturn.backward") { [weak canvas] in canvas?.editHistory(redo: false) })
-            tools.addArrangedSubview(captureButton("重做", symbol: "arrow.uturn.forward") { [weak canvas] in canvas?.editHistory(redo: true) })
+            tools.onHeightChange = { [weak self] in self?.bodyView.needsLayout = true }
+            canvas.toolChanged = { [weak tools] in tools?.refreshTool() }
+            canvas.defaultSizeChanged = { [weak tools] in tools?.setDefaultSize($0, for: $1) }
             bodyView.addSubview(tools)
             bodyView.tools = tools
             annotationTools = tools
-            if frame.width < tools.fittingSize.width + 16 {
-                setFrame(PinShelf.visibleFrame(CGRect(x: frame.minX, y: frame.minY, width: tools.fittingSize.width + 16, height: max(125, frame.height))),
-                         display: true)
+            if CaptureAnnotationPreferences.current.rememberPinTool {
+                canvas.tool = CaptureAnnotationPreferences.current.lastTool
             }
+            let width = max(frame.width, tools.preferredWidth)
+            let height = max(frame.height, 104 + tools.preferredHeight)
+            if width != frame.width || height != frame.height {
+                setFrame(PinShelf.visibleFrame(CGRect(x: frame.minX, y: frame.maxY - height, width: width, height: height)), display: true)
+            }
+            makeFirstResponder(canvas)
         }
         bodyView.needsLayout = true
     }
+
 }
 
 @MainActor
 private final class PinBody: NSView {
     weak var body: NSView? { didSet { needsLayout = true } }
-    weak var tools: NSStackView?
+    weak var tools: CaptureToolbar?
     var imageSize: CGSize?
 
     override func layout() {
         super.layout()
-        let toolbarHeight = tools.map { max(30, $0.fittingSize.height + 6) } ?? 0
+        let toolbarHeight = tools?.preferredHeight ?? 0
         let content = bounds.insetBy(dx: 0, dy: 0)
         let available = CGRect(x: 0, y: toolbarHeight, width: content.width, height: max(1, content.height - toolbarHeight))
         if let imageSize {
-            let scale = min(available.width / imageSize.width, available.height / imageSize.height)
+            let pixels = CGRect(origin: .zero, size: imageSize)
+            let inset = (body as? CaptureCanvas)?.document.imageEffect.outset(in: pixels) ?? 0
+            let scale = min(available.width / (imageSize.width + inset * 2), available.height / (imageSize.height + inset * 2))
             let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
             body?.frame = CGRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2, width: size.width, height: size.height)
         } else { body?.frame = available.insetBy(dx: 0, dy: 7) }

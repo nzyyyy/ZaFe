@@ -15,6 +15,7 @@ final class CaptureTools {
     private var returnApplication: NSRunningApplication?
     private var recorder: CaptureRecording?
     private var playbacks: [URL: RecordingPlayback] = [:]
+    private var annotationSettingsWindow: NSWindow?
     var prepareCapture: (() -> Void)?
 
     init(store: LibraryStore, clipboard: ClipboardMonitor, pasteboard: NSPasteboard) {
@@ -204,6 +205,26 @@ final class CaptureTools {
     func restoreLastPin() { pins.restoreLast() }
     func disablePinPassThrough() { pins.disablePassThrough() }
 
+    func openAnnotationSettings() {
+        if annotationSettingsWindow == nil {
+            let settings = CaptureAnnotationSettings()
+            let controller = CaptureOptions(build: settings.build)
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 335, height: 460),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = "截图标注设置"
+            window.contentViewController = controller
+            window.setContentSize(CGSize(width: 335, height: 460))
+            window.center()
+            annotationSettingsWindow = window
+        }
+        if let controller = annotationSettingsWindow?.contentViewController as? CaptureOptions, controller.isViewLoaded {
+            controller.rebuild()
+        }
+        NSApp.activate()
+        annotationSettingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
     func openAccessibilitySettings() {
         openPrivacySettings("Privacy_Accessibility")
     }
@@ -215,7 +236,12 @@ final class CaptureTools {
     }
 
     private func perform(_ command: CaptureCommand, canvas: CaptureCanvas, host: NSWindow) {
+        if canvas.recognizingPrivacy, [.copy, .save, .pin, .favorite].contains(command) {
+            store.notify("隐私识别仍在进行，完成后再输出", level: .warning)
+            return
+        }
         canvas.finishTextEditing()
+        _ = canvas.finishLine()
         let isSelection = panels.contains { $0 === host }
         let text = canvas.words.isEmpty ? nil : canvas.recognizedText()
         do {
@@ -227,7 +253,8 @@ final class CaptureTools {
                 savePNG(canvas.document, host: host, isSelection: isSelection)
             case .pin:
                 let frame = canvas.convert(canvas.bounds, to: nil)
-                try pins.openImage(canvas.document.image, marks: canvas.document.marks, near: host.convertToScreen(frame))
+                try pins.openImage(canvas.document.image, marks: canvas.document.marks, near: host.convertToScreen(frame),
+                                   effect: canvas.document.imageEffect)
                 if isSelection { endSelection(restoreFocus: true) }
             case .ocr:
                 recognize(canvas, host: host)

@@ -141,7 +141,11 @@ struct CaptureTests {
         let panel = CapturePanel(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         panel.contentView = canvas
         canvas.tool = .text
-        canvas.toolSize = 24
+        let toolbar = CaptureToolbar(frame: frame)
+        toolbar.canvas = canvas
+        canvas.toolChanged = { [weak toolbar] in toolbar?.refreshTool() }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let sizeSlider = try #require(descendants(toolbar).compactMap { $0 as? NSSlider }.first { $0.accessibilityLabel() == "字号滑条" })
         func edit(at point: CGPoint, clicks: Int) throws -> NSTextView {
             let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: canvas.convert(point, to: nil),
                                                          modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
@@ -169,23 +173,39 @@ struct CaptureTests {
         #expect(!canvas.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
         editor.insertText("原位标注", replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(document.marks.isEmpty)
-        #expect(canvas.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(!canvas.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        editor.insertNewline(nil)
+        editor.insertText("第二行", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(canvas.textView(editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
         #expect(panel.firstResponder === canvas)
-        #expect(document.marks.map(\.text) == ["原位标注"])
+        #expect(document.marks.map(\.text) == ["原位标注\n第二行"])
 
         #expect(canvas.updateSelectedAnnotation { $0.rotation = .pi / 6 })
         let original = try #require(document.marks.first)
         let layout = CaptureMarkLayout(original, in: canvas.bounds)
-        let cancelled = try edit(at: layout.center, clicks: 2)
-        expectTextOrigin(cancelled, at: layout.frame.origin.applying(layout.transform))
-        cancelled.string = "放弃修改"
-        #expect(canvas.textView(cancelled, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
-        #expect(document.marks == [original])
-
         let updated = try edit(at: layout.center, clicks: 2)
+        expectTextOrigin(updated, at: layout.frame.origin.applying(layout.transform))
         updated.string = "更改文字"
+        sizeSlider.doubleValue = 36
+        #expect(sizeSlider.sendAction(sizeSlider.action, to: sizeSlider.target))
+        #expect(updated.font?.pointSize == 36)
+        canvas.updateAppearance { $0.textStyle.bold = true; $0.textStyle.background = CaptureColor(.black) }
+        #expect(panel.firstResponder === updated)
+        #expect(document.marks == [original])
         #expect(panel.makeFirstResponder(canvas))
         #expect(document.marks.map(\.text) == ["更改文字"])
+        #expect(document.marks.first?.appearance.textStyle.bold == true)
+        let resized = try #require(document.marks.first)
+        #expect(resized.configuredSize(in: canvas.bounds) == 36)
+        document.beginChange()
+        for size in [42, 48, 54] {
+            sizeSlider.integerValue = size
+            #expect(sizeSlider.sendAction(sizeSlider.action, to: sizeSlider.target))
+        }
+        document.endChange()
+        #expect(document.marks.first?.configuredSize(in: canvas.bounds) == 54)
+        document.undo()
+        #expect(document.marks == [resized])
         document.undo()
         #expect(document.marks == [original])
     }
@@ -214,7 +234,8 @@ struct CaptureTests {
         #expect(rect(brushOptions).width == 18)
         #expect(rect(brushOptions).minX == rect(brush).maxX)
         #expect(rect(arrow).minX - rect(brushOptions).maxX == 3)
-        #expect(rect(text).minX - rect(arrow).maxX == 3)
+        let arrowOptions = try button("箭头选项")
+        #expect(rect(text).minX - rect(arrowOptions).maxX == 3)
         let save = try button("保存到本地 (⌘S)")
         let cancel = try button("退出截图 (Esc)")
         let copy = try button("复制 (⌘C)")
@@ -288,6 +309,66 @@ struct CaptureTests {
         #expect(canvas.toolSize == 3 && canvas.color == 0)
     }
 
+    @Test @MainActor func stylePickerShowsDistinctSamplesAndTracksTheCurrentStyle() throws {
+        let frame = CGRect(x: 0, y: 0, width: 850, height: 620)
+        let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame,
+            snapshot: try Self.image(width: 850, height: 620), windowRects: [])
+        selection.select(CGRect(x: 24, y: 70, width: 760, height: 420))
+        let canvas = try #require(selection.canvas)
+        let toolbar = try #require(selection.subviews.compactMap { $0 as? CaptureToolbar }.first)
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func preview(_ label: String) -> NSButton? {
+            descendants(toolbar).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
+        }
+        canvas.tool = .rectangle
+        let line = try #require(preview("线型，实线"))
+        let fill = try #require(preview("填充"))
+        #expect(fill.title == "填充")
+        let outlineIcon = try #require(fill.image)
+        fill.performClick(nil)
+        #expect(canvas.toolStyle.fill == true)
+        #expect(fill.accessibilityValue() as? String == "已启用")
+        #expect(fill.image != nil && fill.image !== outlineIcon)
+        #expect(line.isHidden)
+        fill.performClick(nil)
+        #expect(canvas.toolStyle.fill == false)
+        #expect(fill.accessibilityValue() as? String == "未启用")
+        #expect(!line.isHidden)
+        canvas.updateAppearance { $0.line = .dot }
+        #expect(preview("线型，点线") === line)
+
+        let shape = CaptureMark(tool: .rectangle, points: [CGPoint(x: 0.15, y: 0.15), CGPoint(x: 0.65, y: 0.55)],
+                                style: CaptureStyle(line: .dashDot))
+        canvas.commit([shape])
+        let target = canvas.convert(CGPoint(x: 250, y: 145), to: nil)
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: target, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { canvas.mouseDown(with: event) } else { canvas.mouseUp(with: event) }
+        }
+        #expect(preview("线型，点划线") === line)
+        #expect(canvas.deselectAnnotation())
+        #expect(preview("线型，点线") === line)
+        canvas.tool = .arrow
+        #expect(preview("箭头外形，直箭头") === line)
+        canvas.updateAppearance { $0.arrow = .solidDouble }
+        #expect(preview("箭头外形，实心双向箭头") === line)
+
+        let thumbnails = try CaptureLineStyle.allCases.map {
+            try #require(CaptureStylePreview.choice($0).preview?.tiffRepresentation)
+        }
+        #expect(Set(thumbnails).count == CaptureLineStyle.allCases.count)
+        var chosen: Int?
+        let options = CaptureOptions(inspector: true) {
+            $0.gallery("线型", choices: CaptureLineStyle.allCases.map(CaptureStylePreview.choice), selected: 2) { chosen = $0 }
+        }
+        let rows = descendants(options.view).compactMap { $0 as? CaptureStyleMenuRow }
+        #expect(rows.count == CaptureLineStyle.allCases.count)
+        #expect(rows[2].accessibilityValue() as? String == "已选择")
+        rows[3].performClick(nil)
+        #expect(chosen == 3)
+    }
+
     @Test @MainActor func matchingToolsSelectAndTransformAnnotationsInPlace() throws {
         let image = try Self.image(width: 400, height: 300)
         let document = MarkupDocument(image: image)
@@ -313,7 +394,8 @@ struct CaptureTests {
         try drag(CGPoint(x: 50, y: 60), CGPoint(x: 170, y: 120))
         #expect(canvas.selectedAnnotation?.tool == .rectangle)
         canvas.tool = .ellipse
-        #expect(canvas.selectedAnnotation == nil)
+        #expect(canvas.selectedAnnotation?.tool == .ellipse)
+        #expect(canvas.deselectAnnotation())
         let inside = CGPoint(x: 110, y: 90)
         canvas.mouseMoved(with: try mouse(.mouseMoved, inside))
         #expect(canvas.hoveredMark == 0)
@@ -435,6 +517,150 @@ struct CaptureTests {
         let thickPixels = try Self.averageRGB(try #require(try MarkupDocument.decode(document.png()).cropping(to: sample)))
         #expect(thinPixels[0] == thinPixels[2])
         #expect(thickPixels[2] > thickPixels[0])
+    }
+
+    @Test @MainActor func annotationStylesRenderAndSurvivePinArchive() throws {
+        let image = try Self.image(width: 260, height: 160)
+        let document = MarkupDocument(image: image)
+        var arrow = CaptureMark(tool: .arrow, points: [CGPoint(x: 0.20, y: 0.60), CGPoint(x: 0.80, y: 0.52),
+                                                      CGPoint(x: 0.45, y: 0.30)], relativeSize: 0.04)
+        let arrows = try CaptureArrowStyle.allCases.map { style in
+            arrow.appearance.arrow = style
+            document.replaceMarks([arrow])
+            return try document.png()
+        }
+        #expect(Set(arrows).count == CaptureArrowStyle.allCases.count)
+
+        var rectangle = CaptureMark(tool: .rectangle, points: [CGPoint(x: 0.2, y: 0.2), CGPoint(x: 0.8, y: 0.8)],
+                                    relativeSize: 0.025)
+        let lines = try CaptureLineStyle.allCases.map { style in
+            rectangle.appearance.line = style
+            document.replaceMarks([rectangle])
+            return try document.png()
+        }
+        #expect(Set(lines).count == CaptureLineStyle.allCases.count)
+        rectangle.appearance.fill = true
+        rectangle.appearance.radius = 18
+        rectangle.appearance.color = CaptureColor(NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        document.replaceMarks([rectangle])
+        let solid = try MarkupDocument.decode(document.png())
+        let corner = try Self.averageRGB(try #require(solid.cropping(to: CGRect(x: 53, y: 33, width: 1, height: 1))))
+        let center = try Self.averageRGB(try #require(solid.cropping(to: CGRect(x: 130, y: 80, width: 1, height: 1))))
+        #expect(center[1] > center[0])
+        #expect(corner[1] == corner[0])
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let effect = CaptureImageEffect(kind: .shadow, strength: 25)
+        let archive = PinArchive(directory: directory)
+        let record = PinRecord(id: UUID(), content: .image, frame: CGRect(x: 0, y: 0, width: 260, height: 160),
+                               marks: [rectangle, arrow], imageEffect: effect)
+        try archive.write([record])
+        let restored = try #require(try archive.load().first)
+        #expect(restored.marks == record.marks)
+        #expect(restored.imageEffect == effect)
+        let shadow = try MarkupDocument.decode(MarkupDocument(image: image, marks: restored.marks, imageEffect: effect).png())
+        #expect(shadow.width > image.width && shadow.height > image.height)
+        let border = CaptureImageEffect(kind: .border, strength: 20, color: CaptureColor(.red))
+        let framed = try MarkupDocument.decode(MarkupDocument(image: image, marks: [], imageEffect: border).png())
+        #expect(framed.width == image.width && framed.height == image.height)
+        let edge = try Self.averageRGB(try #require(framed.cropping(to: CGRect(x: 130, y: 1, width: 1, height: 1))))
+        #expect(edge[0] > edge[1])
+    }
+
+    @Test @MainActor func polylineStyleStepsUndoOnceAndKeepScreenCoordinatesOnRecrop() throws {
+        let document = MarkupDocument(image: try Self.image(width: 300, height: 200))
+        let canvas = CaptureCanvas(document: document, directEditing: true)
+        canvas.frame = CGRect(x: 20, y: 30, width: 300, height: 200)
+        canvas.tool = .line
+        canvas.updateAppearance { $0.lineMode = .curve; $0.lastEndpoint = .diamond }
+        func mouse(_ type: NSEvent.EventType, _ point: CGPoint, clicks: Int = 1) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+        for point in [CGPoint(x: 20, y: 30), CGPoint(x: 150, y: 90), CGPoint(x: 205, y: 120)] {
+            canvas.mouseDown(with: try mouse(.leftMouseDown, point))
+            canvas.mouseUp(with: try mouse(.leftMouseUp, point))
+        }
+        #expect(document.marks.isEmpty)
+        canvas.rightMouseDown(with: try mouse(.rightMouseDown, CGPoint(x: 205, y: 120)))
+        let line = try #require(canvas.selectedAnnotation)
+        #expect(line.points.count == 3)
+        #expect(line.appearance.lineMode == .curve && line.appearance.lastEndpoint == .diamond)
+        document.beginChange()
+        canvas.updateAppearance { $0.alpha = 0.8 }
+        canvas.updateAppearance { $0.alpha = 0.3 }
+        document.endChange()
+        #expect(document.marks.first?.appearance.alpha == 0.3)
+        canvas.editHistory(redo: false)
+        #expect(document.marks == [line])
+        canvas.editHistory(redo: true)
+        let old = canvas.frame
+        canvas.updateCrop(try Self.image(width: 250, height: 170), from: old,
+                          to: CGRect(x: 10, y: 20, width: 250, height: 170))
+        let updated = try #require(document.marks.first)
+        let position = CaptureMarkLayout(updated, in: canvas.bounds).points[0]
+        #expect(abs(position.x - 30) < 0.01 && abs(position.y - 40) < 0.01)
+        canvas.editHistory(redo: false)
+        #expect(document.marks.first?.appearance.alpha == nil)
+    }
+
+    @Test @MainActor func redactionMasksRemainAppliedToMagnifiedPixelsAndEraserRestoresTheBase() throws {
+        let context = try #require(MarkupDocument.bitmap(width: 160, height: 100))
+        context.setFillColor(gray: 0.8, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 160, height: 100))
+        context.setFillColor(gray: 0.1, alpha: 1)
+        for x in stride(from: 12, to: 44, by: 4) {
+            context.fill(CGRect(x: x, y: 57, width: 2, height: 26))
+        }
+        let image = try #require(context.makeImage())
+        var magnifier = CaptureMark(tool: .magnifier, points: [CGPoint(x: 0.07, y: 0.16), CGPoint(x: 0.29, y: 0.46),
+                                                             CGPoint(x: 0.70, y: 0.50)])
+        magnifier.appearance.link = CaptureMagnifierLink.none
+        let solid = CaptureMark(tool: .rectangle, points: [CGPoint(x: 0.60, y: 0.16), CGPoint(x: 0.82, y: 0.40)],
+                                color: 3, style: CaptureStyle(fill: true))
+        let erase = CaptureMark(tool: .eraser, points: [CGPoint(x: 0.61, y: 0.18), CGPoint(x: 0.80, y: 0.38)])
+        let document = MarkupDocument(image: image, marks: [solid, erase])
+        let restored = try MarkupDocument.decode(document.png())
+        let sample = CGRect(x: 108, y: 24, width: 12, height: 8)
+        #expect(try Self.averageRGB(#require(restored.cropping(to: sample))) == Self.averageRGB(#require(image.cropping(to: sample))))
+        document.replaceMarks([magnifier])
+        let before = try MarkupDocument.decode(document.png())
+        let mask = CaptureMark(tool: .autoMosaic, points: [CGPoint(x: 0.07, y: 0.16), CGPoint(x: 0.29, y: 0.46)],
+                               style: CaptureStyle(redaction: .blur, blurStrength: 18))
+        document.replaceMarks([magnifier, mask])
+        let after = try MarkupDocument.decode(document.png())
+        let exposed = CGRect(x: 99, y: 32, width: 1, height: 1)
+        let unmasked = try Self.averageRGB(#require(before.cropping(to: exposed)))
+        let protected = try Self.averageRGB(#require(after.cropping(to: exposed)))
+        #expect(unmasked != protected)
+
+        var repair = mask
+        repair.tool = .mosaic
+        repair.appearance.redaction = .repair
+        document.replaceMarks([repair])
+        let patched = try MarkupDocument.decode(document.png())
+        let patchPixel = try Self.averageRGB(#require(patched.cropping(to: CGRect(x: 20, y: 30, width: 1, height: 1))))
+        #expect(patchPixel[0] > 155)
+    }
+
+    @Test @MainActor func privacyRecognitionIdentifiesRepeatedPrivateTextWithoutSelectingOrdinaryLabels() async throws {
+        let context = try #require(MarkupDocument.bitmap(width: 700, height: 230))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 700, height: 230))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        let properties: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 33, weight: .medium), .foregroundColor: NSColor.black]
+        ("contact@example.com" as NSString).draw(at: CGPoint(x: 28, y: 167), withAttributes: properties)
+        ("contact@example.com" as NSString).draw(at: CGPoint(x: 28, y: 105), withAttributes: properties)
+        ("Ordinary label" as NSString).draw(at: CGPoint(x: 28, y: 43), withAttributes: properties)
+        NSGraphicsContext.restoreGraphicsState()
+        let targets = try await CapturePrivacy.recognize(#require(context.makeImage()))
+        let privateTargets = targets.filter { $0.group == "text:contact@example.com" }
+        #expect(privateTargets.count == 2)
+        #expect(privateTargets.allSatisfy { $0.automatic })
+        #expect(targets.contains { $0.group == "text:ordinary" && !$0.automatic })
+        #expect(!targets.contains { $0.group == "text:ordinary" && $0.automatic })
     }
 
     @Test func ocrSelectionKeepsPunctuationAndLineBreaks() {

@@ -1,10 +1,30 @@
 import AppKit
 
 @MainActor
-final class CaptureToolbar: NSView {
+final class CaptureToolbar: NSView, NSPopoverDelegate {
     weak var canvas: CaptureCanvas? { didSet { refreshTool() } }
     var onCommand: ((CaptureCommand) -> Void)?
     var onCancel: (() -> Void)?
+    var onHeightChange: (() -> Void)?
+    private let embedded: Bool
+    private var popover: NSPopover?
+    private weak var optionsAnchor: NSView?
+    private var lastOptionsTool: MarkupTool?
+    private lazy var preferences = CaptureAnnotationSettings { [weak self] layoutChanged in
+        guard let self else { return }
+        if layoutChanged { buildMainRow() }
+        refreshTool()
+        canvas?.needsDisplay = true
+        onHeightChange?()
+    }
+
+    static let defaultGroups: [[MarkupTool]] = [
+        [.rectangle, .ellipse], [.pencil, .highlight], [.arrow, .line, .magnifier], [.text, .number, .watermark],
+        [.mosaic, .autoMosaic], [.eraser, .spotlight],
+    ]
+
+    var preferredHeight: CGFloat { settings.isHidden ? 49 : 93 }
+    var preferredWidth: CGFloat { max(300, mainRow.fittingSize.width + 14) }
 
     private let bar = NSVisualEffectView()
     private let settings = NSVisualEffectView()
@@ -15,18 +35,54 @@ final class CaptureToolbar: NSView {
     private let sizeLabel = NSTextField(labelWithString: "粗细")
     private let sizeField = NSTextField(string: "5")
     private let sizeGroup = NSStackView()
+    private let sizeSlider = CaptureSettingsSlider(value: 5, minValue: 1, maxValue: 120, target: nil, action: nil)
     private lazy var highlightShapes = NSSegmentedControl(labels: HighlightShape.allCases.map(\.title), trackingMode: .selectOne,
                                                          target: self, action: #selector(changeHighlightShape))
-    private var sizes: [MarkupTool: Int] = [
-        .rectangle: 3, .ellipse: 3, .pencil: 5, .highlight: 16, .arrow: 5, .text: 24, .number: 24,
+    private var sizes = CaptureAnnotationPreferences.current.sizes
+    private let defaultSizes: [MarkupTool: Int] = [
+        .rectangle: 3, .ellipse: 3, .pencil: 5, .highlight: 16, .arrow: 5, .line: 5, .text: 24, .number: 24,
+        .mosaic: 24, .eraser: 24, .spotlight: 5, .magnifier: 3, .watermark: 18,
     ]
+    private lazy var styleButton = CaptureToolbarButton("标注样式", symbol: "slider.horizontal.3", width: 32, height: 29) {
+        [weak self] in self?.showStyles(from: $0)
+    }
+    private enum StyleControl {
+        case stroke, arrow, path, start, end, area, redaction, number, badge, link, watermark
+    }
+
+    private lazy var stylePickers = (0..<4).map { index in
+        CaptureToolbarButton("标注选项", width: 73, height: 29) { [weak self] in self?.showStylePicker(at: index, from: $0) }
+    }
+    private var visibleStyleControls: [StyleControl] = []
+    private var paletteCount = 0
+    private lazy var fillButton = CaptureToolbarButton("填充", symbol: "square", iconSize: 13, width: 63, height: 29,
+                                                        showsTitle: true) { [weak self] _ in
+        self?.canvas?.updateAppearance { $0.fill = $0.fill != true }
+    }
+    private lazy var radiusButton = CaptureToolbarButton("圆角", symbol: "rectangle.roundedtop", width: 34, height: 29) { [weak self] button in
+        self?.showRadius(from: button)
+    }
+    private lazy var boldButton = CaptureToolbarButton("粗体", symbol: "bold", width: 28, height: 29) { [weak self] _ in
+        self?.canvas?.updateAppearance { $0.textStyle.bold = $0.textStyle.bold != true }
+    }
+    private lazy var italicButton = CaptureToolbarButton("斜体", symbol: "italic", width: 28, height: 29) { [weak self] _ in
+        self?.canvas?.updateAppearance { $0.textStyle.italic = $0.textStyle.italic != true }
+    }
+    private lazy var outputButton = CaptureToolbarButton("截图阴影与边框", symbol: "square.dashed", width: 25, height: 26) {
+        [weak self] in self?.showImageEffect(from: $0)
+    }
     private var selection = CGRect.zero
     private var toolButtons: [(button: CaptureToolbarButton, tool: MarkupTool)] = []
     private var swatches: [CaptureToolbarButton] = []
 
     override var isFlipped: Bool { true }
 
-    override init(frame: CGRect) {
+    override convenience init(frame: CGRect) {
+        self.init(frame: frame, embedded: false)
+    }
+
+    init(frame: CGRect, embedded: Bool) {
+        self.embedded = embedded
         super.init(frame: frame)
         appearance = NSAppearance(named: .darkAqua)
         configure(bar, with: mainRow, radius: 12)
@@ -34,6 +90,8 @@ final class CaptureToolbar: NSView {
         configure(sizeBadge, with: pixelLabel, radius: 6)
         pixelLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         pixelLabel.setAccessibilityLabel("选区像素尺寸")
+        sizeBadge.isHidden = embedded
+        if !embedded { addSubview(outputButton) }
         buildMainRow()
         buildSettings()
         refreshTool()
@@ -54,24 +112,83 @@ final class CaptureToolbar: NSView {
 
     func refreshTool() {
         let tool = canvas?.tool
+        var groups = CaptureAnnotationPreferences.current.groups ?? Self.defaultGroups
+        if let tool, let index = groups.firstIndex(where: { $0.contains(tool) }), toolButtons.indices.contains(index),
+           toolButtons[index].tool != tool {
+            toolButtons[index].tool = tool
+            toolButtons[index].button.setIcon(tool.icon, title: tool.title)
+            if CaptureAnnotationPreferences.current.rememberGroupTool, window?.isVisible == true {
+                groups[index].removeAll { $0 == tool }
+                groups[index].insert(tool, at: 0)
+                CaptureAnnotationPreferences.current.groups = groups
+            }
+        }
         for entry in toolButtons { entry.button.isChosen = tool == entry.tool }
-        let size = tool.flatMap { sizes[$0] }
+        let size = tool.flatMap { sizes[$0] ?? CaptureAnnotationPreferences.current.sizes[$0] ?? defaultSizes[$0] }
         canvas?.toolSize = size.map { CGFloat($0) }
         let isHighlight = tool == .highlight
         highlightShapes.isHidden = !isHighlight
         highlightShapes.selectedSegment = canvas?.highlightShape == .rectangle ? 1 : 0
-        sizeGroup.isHidden = isHighlight && canvas?.highlightShape == .rectangle
-        settings.isHidden = size == nil && !isHighlight
-        let selected = canvas?.selectedAnnotation
-        if let size {
-            let label = tool == .text ? "字号" : tool == .number ? "大小" : "粗细"
-            sizeLabel.stringValue = label
-            sizeField.setAccessibilityLabel(label)
-            let selectedSize = canvas.flatMap { selected?.configuredSize(in: $0.bounds) }
-            sizeField.integerValue = selectedSize.map { Int($0.rounded()) } ?? size
+        let selected = canvas?.styledAnnotation
+        let style = selected?.appearance ?? canvas?.toolStyle
+        if lastOptionsTool != tool {
+            lastOptionsTool = tool
+            closeOptions()
         }
-        for (index, button) in swatches.enumerated() { button.isChosen = index == (selected?.color ?? canvas?.color) }
+        updateStyleControls(tool: tool, style: style ?? CaptureStyle())
+        let geometry = tool == .rectangle || tool == .ellipse
+        fillButton.isHidden = !geometry
+        let filled = style?.fill == true
+        if fillButton.isChosen != filled {
+            fillButton.setIcon(filled ? "checkmark.square.fill" : "square", title: "填充")
+            fillButton.isChosen = filled
+        }
+        radiusButton.isHidden = tool != .rectangle && !(isHighlight && canvas?.highlightShape == .rectangle)
+        boldButton.isHidden = tool != .text && tool != .watermark
+        italicButton.isHidden = boldButton.isHidden
+        boldButton.isChosen = style?.textStyle.bold == true
+        italicButton.isChosen = style?.textStyle.italic == true
+        fillButton.setAccessibilityValue(fillButton.isChosen ? "已启用" : "未启用")
+        sizeGroup.isHidden = size == nil || (isHighlight && canvas?.highlightShape == .rectangle)
+            || (tool == .mosaic && style?.area != .brush) || (tool == .eraser && style?.area != .brush)
+            || ([.rectangle, .ellipse].contains(tool) && style?.fill == true)
+        let oldHeight = preferredHeight
+        settings.isHidden = tool == nil
+        outputButton.isChosen = canvas?.document.imageEffect.kind != nil && canvas?.document.imageEffect.kind != .some(.none)
+        styleButton.setIcon(canvas?.recognizingPrivacy == true ? "hourglass" : "slider.horizontal.3",
+                            title: canvas?.recognizingPrivacy == true ? "正在识别隐私目标" : "标注样式")
+        if let size, let tool {
+            let label = canvas?.editingNote == true ? "说明字号"
+                : [.text, .watermark].contains(tool) ? "字号" : tool == .number ? "大小" : "粗细"
+            sizeLabel.stringValue = label
+            let maximum = maximumSize(for: tool)
+            (sizeField.formatter as? NumberFormatter)?.maximum = NSNumber(value: maximum)
+            sizeSlider.maxValue = Double(maximum)
+            sizeSlider.setAccessibilityLabel(label + "滑条")
+            sizeSlider.document = canvas?.document
+            sizeSlider.canvas = canvas
+            sizeField.setAccessibilityLabel(label)
+            let selectedSize = canvas.flatMap { canvas in
+                canvas.editingNote ? selected?.appearance.noteSize.map { min(canvas.bounds.width, canvas.bounds.height) * $0 / 100 }
+                    : selected?.configuredSize(in: canvas.bounds)
+            }
+            let displayedSize = selectedSize.map { Int($0.rounded()) } ?? size
+            sizeField.integerValue = displayedSize
+            sizeSlider.integerValue = displayedSize
+        }
+        let palette = palette(for: tool)
+        for (index, button) in swatches.enumerated() {
+            button.swatch = palette.indices.contains(index) ? palette[index] : nil
+            if !palette.indices.contains(index) { button.isHidden = true }
+            button.isChosen = index == (selected?.color ?? canvas?.color)
+        }
+        paletteCount = [.mosaic, .autoMosaic, .eraser].contains(tool) ? 0 : min(swatches.count, palette.count)
         layoutControls()
+        if oldHeight != preferredHeight { onHeightChange?() }
+    }
+
+    func setDefaultSize(_ value: CGFloat, for tool: MarkupTool) {
+        sizes[tool] = Int(value.rounded())
     }
 
     static func frames(in bounds: CGRect, selection: CGRect, bar: CGSize, settings: CGSize,
@@ -102,13 +219,28 @@ final class CaptureToolbar: NSView {
         return (main, CGRect(origin: CGPoint(x: settingsX, y: settingsY), size: settings))
     }
 
+    override func layout() {
+        super.layout()
+        if embedded { layoutControls() }
+    }
+
     private func layoutControls() {
+        if embedded {
+            fitSettings(in: bounds.width - 10)
+            bar.frame = CGRect(x: 5, y: 3, width: min(max(0, bounds.width - 10), mainRow.fittingSize.width), height: mainRow.fittingSize.height)
+            settings.frame = CGRect(x: 5, y: bar.frame.maxY + 3, width: min(max(0, bounds.width - 10), settingsRow.fittingSize.width),
+                                    height: settingsRow.fittingSize.height)
+            mainRow.frame = CGRect(origin: .zero, size: mainRow.fittingSize)
+            settingsRow.frame = CGRect(origin: .zero, size: settingsRow.fittingSize)
+            return
+        }
         guard !selection.isEmpty else { return }
         var available = bounds
         if let window, let screen = window.screen {
             let visible = convert(window.convertFromScreen(screen.visibleFrame), from: nil).intersection(bounds)
             if !visible.isEmpty { available = visible }
         }
+        fitSettings(in: available.width - 12)
         (bar.frame, settings.frame) = Self.frames(in: available, selection: selection,
                                                   bar: mainRow.fittingSize, settings: settingsRow.fittingSize,
                                                   fullScreen: selection == bounds)
@@ -126,6 +258,27 @@ final class CaptureToolbar: NSView {
             if sizeBadge.frame.intersects(controls) { sizeBadge.frame.origin.y = controls.maxY + 6 }
         }
         pixelLabel.frame = sizeBadge.bounds.insetBy(dx: 8, dy: 4)
+        if sizeBadge.frame.maxX + 31 > available.maxX {
+            sizeBadge.frame.origin.x = max(left, available.maxX - 37 - sizeBadge.frame.width)
+        }
+        outputButton.frame = CGRect(x: sizeBadge.frame.maxX + 6, y: sizeBadge.frame.midY - 13, width: 25, height: 26)
+    }
+
+    private func fitSettings(in width: CGFloat) {
+        var numberOfPickers = visibleStyleControls.count
+        var numberOfColors = paletteCount
+        if width > 0 {
+            let fixedViews: [NSView] = [highlightShapes, fillButton, boldButton, italicButton, sizeGroup, radiusButton, styleButton]
+            let fixedWidth = fixedViews.filter { !$0.isHidden }.reduce(CGFloat(40)) { $0 + $1.fittingSize.width + 3 }
+            func usedWidth() -> CGFloat {
+                fixedWidth + CGFloat(numberOfPickers) * 76 + CGFloat(numberOfColors) * 30
+            }
+            while usedWidth() > width, numberOfPickers > 1 { numberOfPickers -= 1 }
+            while usedWidth() > width, numberOfColors > 0 { numberOfColors -= 1 }
+        }
+        for (index, picker) in stylePickers.enumerated() { picker.isHidden = index >= numberOfPickers }
+        for (index, swatch) in swatches.enumerated() { swatch.isHidden = index >= numberOfColors }
+        if optionsAnchor?.isHidden == true { closeOptions() }
     }
 
     private func configure(_ background: NSVisualEffectView, with content: NSView, radius: CGFloat) {
@@ -146,15 +299,26 @@ final class CaptureToolbar: NSView {
         mainRow.alignment = .centerY
         mainRow.spacing = 3
         mainRow.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
-        addTool(.rectangle, alternatives: [.ellipse])
-        addTool(.pencil, alternatives: [.highlight])
-        addTool(.arrow)
-        addTool(.text, alternatives: [.number])
-        addTool(.mosaic)
+        for view in mainRow.arrangedSubviews { view.removeFromSuperview() }
+        toolButtons.removeAll()
+        let groups = CaptureAnnotationPreferences.current.groups ?? Self.defaultGroups
+        for group in groups {
+            guard let tool = group.first else { continue }
+            addTool(tool, alternatives: Array(group.dropFirst()))
+        }
         addDivider(to: mainRow)
         mainRow.addArrangedSubview(CaptureToolbarButton("撤销 (⌘Z)", symbol: "arrow.uturn.backward") { [weak self] _ in
             self?.canvas?.editHistory(redo: false)
         })
+        if embedded {
+            mainRow.addArrangedSubview(CaptureToolbarButton("重做 (⌘Y)", symbol: "arrow.uturn.forward") { [weak self] _ in
+                self?.canvas?.editHistory(redo: true)
+            })
+            mainRow.addArrangedSubview(CaptureToolbarButton("更多操作", symbol: "ellipsis") { [weak self] in
+                self?.showMore(from: $0)
+            })
+            return
+        }
         mainRow.addArrangedSubview(commandButton("识别文字 (⇧C)", symbol: "text.viewfinder", command: .ocr))
         mainRow.addArrangedSubview(commandButton("贴图 (⌘T)", symbol: "pin", command: .pin))
         mainRow.addArrangedSubview(CaptureToolbarButton("更多操作", symbol: "ellipsis") { [weak self] button in
@@ -182,24 +346,41 @@ final class CaptureToolbar: NSView {
         sizeField.formatter = formatter
         sizeField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         sizeField.alignment = .center
-        sizeField.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        sizeField.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        sizeField.controlSize = .small
         sizeField.target = self
         sizeField.action = #selector(changeSize)
         sizeField.cell?.sendsActionOnEndEditing = true
         let unit = NSTextField(labelWithString: "pt")
+        unit.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
         unit.textColor = .secondaryLabelColor
-        for view in [sizeLabel, sizeField, unit] { sizeGroup.addArrangedSubview(view) }
+        sizeSlider.controlSize = .small
+        sizeSlider.isContinuous = true
+        sizeSlider.trackFillColor = CaptureStylePreview.accent
+        sizeSlider.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        sizeSlider.target = self
+        sizeSlider.action = #selector(slideSize)
+        for view in [sizeLabel, sizeField, unit, sizeSlider] { sizeGroup.addArrangedSubview(view) }
         sizeGroup.spacing = 6
+        settingsRow.addArrangedSubview(fillButton)
+        settingsRow.addArrangedSubview(boldButton)
+        settingsRow.addArrangedSubview(italicButton)
+        for picker in stylePickers { settingsRow.addArrangedSubview(picker) }
+        settingsRow.addArrangedSubview(radiusButton)
         settingsRow.addArrangedSubview(sizeGroup)
         addDivider(to: settingsRow)
+        settingsRow.addArrangedSubview(styleButton)
         let titles = ["红", "黄", "绿", "蓝", "白", "黑"]
-        for (index, color) in MarkupDocument.colors.enumerated() {
-            let button = CaptureToolbarButton(titles[index], width: 27, height: 29) { [weak self] _ in
+        for index in 0..<10 {
+            let button = CaptureToolbarButton(titles.indices.contains(index) ? titles[index] : "色板颜色 \(index + 1)", width: 27, height: 29) {
+                [weak self] _ in
                 guard let self, let canvas else { return }
-                if !canvas.updateSelectedAnnotation({ $0.color = index }) { canvas.color = index }
-                refreshTool()
+                let colors = palette(for: canvas.tool)
+                guard colors.indices.contains(index) else { return }
+                let custom = canvas.tool == .highlight
+                    ? CaptureAnnotationPreferences.current.highlighterPalette : CaptureAnnotationPreferences.current.palette
+                canvas.updateInk(index, custom: custom != nil ? CaptureColor(colors[index]) : nil)
             }
-            button.swatch = color
             swatches.append(button)
             settingsRow.addArrangedSubview(button)
         }
@@ -230,18 +411,19 @@ final class CaptureToolbar: NSView {
         }
         let dropdown = CaptureToolbarButton("\(tool.title)选项", symbol: "chevron.down", iconSize: 10, width: 18) { [weak self] button in
             guard let self else { return }
-            let menu = NSMenu()
-            for option in [tool] + alternatives {
-                let item = menuItem(option.title, symbol: option.icon) { [weak self] in
+            let tools = [tool] + alternatives
+            let selected = tools.firstIndex(of: toolButtons[index].tool)
+            let choices = tools.map { CaptureStyleChoice(title: $0.title, preview: CaptureStylePreview.symbol($0.icon)) }
+            presentOptions(from: button) { [weak self] options in
+                options.gallery("标注工具", choices: choices, selected: selected) { [weak self] choice in
                     guard let self else { return }
+                    closeOptions()
+                    let option = tools[choice]
                     toolButtons[index].tool = option
                     toolButtons[index].button.setIcon(option.icon, title: option.title)
-                    choose(option)
+                    if canvas?.tool != option { choose(option) }
                 }
-                item.state = toolButtons[index].tool == option ? .on : .off
-                menu.addItem(item)
             }
-            show(menu, from: button)
         }
         let group = NSStackView(views: [main, dropdown])
         group.alignment = .centerY
@@ -253,26 +435,48 @@ final class CaptureToolbar: NSView {
         guard let canvas else { return }
         window?.makeFirstResponder(canvas)
         canvas.words = []
-        canvas.tool = tool
+        canvas.tool = canvas.tool == tool ? nil : tool
+        if canvas.tool == .watermark, !canvas.document.marks.contains(where: { $0.tool == .watermark }) {
+            canvas.updateWatermark(CaptureAnnotationPreferences.current.watermark)
+        }
+        if canvas.tool == .watermark, !styleButton.isHidden { showStyles(from: styleButton) }
+    }
+
+    private func maximumSize(for tool: MarkupTool) -> Int {
+        max(1, tool == .pencil ? CaptureAnnotationPreferences.current.pencilMax ?? 120 : 120)
     }
 
     @objc private func changeSize() {
-        guard let canvas, let tool = canvas.tool, let currentDefault = sizes[tool] else { return }
-        if let value = Int(sizeField.stringValue), (1...120).contains(value) {
-            if let selected = canvas.selectedAnnotation {
-                let current = selected.configuredSize(in: canvas.bounds).map { Int($0.rounded()) } ?? currentDefault
-                if current != value {
-                    let relativeSize = CGFloat(value) / max(1, min(canvas.bounds.width, canvas.bounds.height))
-                    canvas.updateSelectedAnnotation { $0.relativeSize = relativeSize }
-                }
-            } else { sizes[tool] = value }
+        if let value = Int(sizeField.stringValue) { applySize(value) }
+        else { refreshTool() }
+    }
+
+    @objc private func slideSize() {
+        applySize(Int(sizeSlider.doubleValue.rounded()))
+    }
+
+    private func applySize(_ value: Int) {
+        guard let canvas, let tool = canvas.tool else { return }
+        guard (1...maximumSize(for: tool)).contains(value) else { refreshTool(); return }
+        if !canvas.updateSize(CGFloat(value), for: tool) {
+            sizes[tool] = value
+            if window?.isVisible == true, CaptureAnnotationPreferences.current.sizes[tool] != value {
+                CaptureAnnotationPreferences.current.sizes[tool] = value
+            }
         }
         refreshTool()
     }
 
     @objc private func changeHighlightShape() {
-        canvas?.highlightShape = highlightShapes.selectedSegment == 1 ? .rectangle : .line
+        let shape: HighlightShape = highlightShapes.selectedSegment == 1 ? .rectangle : .line
+        canvas?.setHighlightShape(shape)
         refreshTool()
+    }
+
+    private func palette(for tool: MarkupTool?) -> [NSColor] {
+        let custom = tool == .highlight ? CaptureAnnotationPreferences.current.highlighterPalette
+            : CaptureAnnotationPreferences.current.palette
+        return custom?.map(\.appKit) ?? MarkupDocument.colors
     }
 
     private func commandButton(_ title: String, symbol: String, command: CaptureCommand) -> CaptureToolbarButton {
@@ -280,39 +484,400 @@ final class CaptureToolbar: NSView {
     }
 
     private func showMore(from button: CaptureToolbarButton) {
-        let menu = NSMenu()
-        for (title, symbol, command, key) in [
-            ("收藏", "star", CaptureCommand.favorite, ""), ("录屏", "record.circle", .record, "g"),
-            ("选择当前屏幕", "arrow.up.left.and.arrow.down.right", .fullScreen, "a"),
-        ] {
-            let item = menuItem(title, symbol: symbol, key: key) { [weak self] in self?.onCommand?(command) }
-            if key == "g" { item.keyEquivalentModifierMask = [] }
-            menu.addItem(item)
+        var actions: [(String, String, String?, () -> Void)] = []
+        if !embedded {
+            actions.append(contentsOf: [
+                ("收藏", "star", nil, { [weak self] in self?.onCommand?(.favorite) }),
+                ("录屏", "record.circle", "G", { [weak self] in self?.onCommand?(.record) }),
+                ("选择当前屏幕", "arrow.up.left.and.arrow.down.right", "⌘A", { [weak self] in self?.onCommand?(.fullScreen) }),
+            ])
         }
-        let redo = menuItem("重做", symbol: "arrow.uturn.forward", key: "z") { [weak self] in
-            self?.canvas?.editHistory(redo: true)
+        actions.append(contentsOf: [
+            ("重做", "arrow.uturn.forward", "⌘Y", { [weak self] in self?.canvas?.editHistory(redo: true) }),
+            ("标注设置…", "gearshape", nil, { [weak self, weak button] in
+                if let self, let button { showPreferences(from: button) }
+            }),
+            ("清除全部标注", "trash", nil, { [weak self] in self?.canvas?.clearAnnotations() }),
+        ])
+        presentOptions(from: button) { [weak self] options in
+            let choices = actions.map { CaptureStyleChoice(title: $0.0, preview: CaptureStylePreview.symbol($0.1), shortcut: $0.2) }
+            options.gallery("更多操作", choices: choices) { [weak self] index in
+                self?.closeOptions()
+                actions[index].3()
+            }
         }
-        redo.keyEquivalentModifierMask = [.command, .shift]
-        menu.addItem(redo)
-        show(menu, from: button)
     }
 
-    private func menuItem(_ title: String, symbol: String, key: String = "", action: @escaping () -> Void) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: #selector(invokeMenuItem(_:)), keyEquivalent: key)
-        item.target = self
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        item.representedObject = action
-        return item
+    private func updateStyleControls(tool: MarkupTool?, style: CaptureStyle) {
+        let controls: [StyleControl]
+        switch tool {
+        case .rectangle, .ellipse: controls = style.fill == true ? [] : [.stroke]
+        case .arrow: controls = style.arrow == .filled ? [.arrow] : [.arrow, .stroke]
+        case .line: controls = style.lineMode == .fill ? [.path] : [.stroke, .path, .start, .end]
+        case .pencil: controls = [.stroke]
+        case .number: controls = [.number, .badge]
+        case .mosaic: controls = [.redaction, .area]
+        case .autoMosaic: controls = [.redaction]
+        case .eraser, .spotlight: controls = [.area]
+        case .magnifier: controls = [.area, .link]
+        case .watermark: controls = [.watermark]
+        default: controls = []
+        }
+        visibleStyleControls = controls
+        for (index, picker) in stylePickers.enumerated() {
+            picker.isHidden = !controls.indices.contains(index)
+            if controls.indices.contains(index) {
+                styleChoices(for: controls[index], style: style, all: false) { title, choices, selected, _ in
+                    let choice = choices[selected]
+                    let label = title + "，" + choice.title
+                    if picker.accessibilityLabel() != label { picker.setPreview(choice.preview, title: label) }
+                }
+            }
+        }
     }
 
-    @objc private func invokeMenuItem(_ item: NSMenuItem) { (item.representedObject as? () -> Void)?() }
-
-    private func show(_ menu: NSMenu, from button: CaptureToolbarButton) {
-        let top = settings.isHidden ? bar.frame.minY : min(bar.frame.minY, settings.frame.minY)
-        let x = convert(button.bounds, from: button).minX
-        let origin = CGPoint(x: x, y: top - menu.size.height - 6)
-        menu.popUp(positioning: nil, at: origin, in: self)
+    private func styleChoices(for control: StyleControl, style: CaptureStyle, all: Bool,
+                              use: (String, [CaptureStyleChoice], Int, @escaping (Int) -> Void) -> Void) {
+        guard let canvas else { return }
+        func options<T: CaptureStyleOption>(_ title: String, value: T, allowed: [T]? = nil, apply: @escaping (T) -> Void) {
+            let values = allowed ?? Array(T.allCases)
+            if all {
+                use(title, values.map(CaptureStylePreview.choice), values.firstIndex(of: value) ?? 0, { apply(values[$0]) })
+            } else {
+                use(title, [CaptureStylePreview.choice(value)], 0, { _ in })
+            }
+        }
+        func bind<T: CaptureStyleOption>(_ title: String, _ key: WritableKeyPath<CaptureStyle, T?>, _ fallback: T, allowed: [T]? = nil) {
+            options(title, value: style[keyPath: key] ?? fallback, allowed: allowed) { value in
+                canvas.updateAppearance { $0[keyPath: key] = value }
+            }
+        }
+        switch control {
+        case .stroke: bind("线型", \.line, .solid)
+        case .arrow: bind("箭头外形", \.arrow, .classic)
+        case .path: bind("绘制方式", \.lineMode, .straight)
+        case .start: bind("起点", \.firstEndpoint, .none)
+        case .end: bind("终点", \.lastEndpoint, .none)
+        case .area:
+            let tool = canvas.tool
+            bind("覆盖形状", \.area, tool == .eraser ? .brush : .rectangle,
+                 allowed: tool == .spotlight || tool == .magnifier ? [.rectangle, .ellipse] : [.rectangle, .brush])
+        case .redaction:
+            bind("处理效果", \.redaction, .pixelate, allowed: canvas.tool == .autoMosaic ? [.pixelate, .blur] : nil)
+        case .link: bind("连线", \.link, .line)
+        case .number:
+            options("编号形式", value: style.numberFormat ?? .decimal) { value in
+                if !canvas.updateSelectedAnnotation({
+                    let number = $0.number ?? 1
+                    $0.appearance.numberFormat = value
+                    $0.setNumber(number)
+                }) { canvas.updateAppearance { $0.numberFormat = value } }
+            }
+        case .badge: bind("编号外观", \.badge, .solid)
+        case .watermark: bind("排列位置", \.watermarkPosition, .tiled)
+        }
     }
+
+    private func showStylePicker(at index: Int, from button: CaptureToolbarButton) {
+        guard let canvas, visibleStyleControls.indices.contains(index) else { return }
+        let style = canvas.styledAnnotation?.appearance ?? canvas.toolStyle
+        styleChoices(for: visibleStyleControls[index], style: style, all: true) { title, choices, selected, choose in
+            presentOptions(from: button) { [weak self] options in
+                options.gallery(title, choices: choices, selected: selected) { [weak self] index in
+                    choose(index)
+                    self?.closeOptions()
+                }
+            }
+        }
+    }
+
+    private func showRadius(from button: CaptureToolbarButton) {
+        presentOptions(from: button) { [weak self] options in
+            guard let canvas = self?.canvas else { return }
+            let radius = canvas.styledAnnotation?.appearance.radius ?? canvas.toolStyle.radius ?? 0
+            options.heading("圆角")
+            options.slider("圆角", radius, 0...50, decimals: 1) { value in canvas.updateAppearance { $0.radius = value } }
+        }
+    }
+
+    private func presentOptions(from button: NSView, build: @escaping (CaptureOptions) -> Void) {
+        guard window != nil else { return }
+        if optionsAnchor === button, popover?.isShown == true {
+            closeOptions()
+            return
+        }
+        popover?.close()
+        canvas?.keepingTextFocus = canvas?.editingText == true
+        let options = CaptureOptions(inspector: true, build: build)
+        options.document = canvas?.document
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.delegate = self
+        popover.contentViewController = options
+        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        optionsAnchor = button
+        self.popover = popover
+        popover.show(relativeTo: convert(button.bounds, from: button), of: self, preferredEdge: .minY)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if notification.object as? NSPopover === popover {
+            popover = nil
+            optionsAnchor = nil
+            canvas?.keepingTextFocus = false
+            canvas?.restoreTextFocus()
+        }
+    }
+
+    @discardableResult
+    func closeOptions() -> Bool {
+        guard let popover, popover.isShown else { return false }
+        popover.close()
+        return true
+    }
+
+    private func showStyles(from button: NSView) {
+        presentOptions(from: button) { [weak self] options in
+            if let tool = self?.canvas?.tool { options.heading(tool.title + "样式") }
+            self?.buildStyleOptions(options)
+        }
+    }
+
+    private func buildStyleOptions(_ options: CaptureOptions) {
+        guard let canvas, let tool = canvas.tool else { return }
+        let style = canvas.styledAnnotation?.appearance ?? canvas.toolStyle
+        let palette = palette(for: tool)
+        let fallback = palette.indices.contains(canvas.color) ? palette[canvas.color] : NSColor.systemRed
+        let ink = canvas.styledAnnotation?.ink ?? style.color?.appKit ?? fallback
+        func choose<T: CaptureStyleOption>(_ title: String, _ key: WritableKeyPath<CaptureStyle, T?>, _ value: T,
+                                           allowed: [T]? = nil, rebuild: Bool = false) {
+            options.choices(title, style[keyPath: key] ?? value, options: allowed, rebuild: rebuild) { value in
+                canvas.updateAppearance { $0[keyPath: key] = value }
+            }
+        }
+        func toggle(_ title: String, _ key: WritableKeyPath<CaptureStyle, Bool?>, _ value: Bool = false, rebuild: Bool = false) {
+            options.toggle(title, style[keyPath: key] ?? value, rebuild: rebuild) { value in
+                canvas.updateAppearance { $0[keyPath: key] = value }
+            }
+        }
+        func slider(_ title: String, _ key: WritableKeyPath<CaptureStyle, CGFloat?>, _ value: CGFloat,
+                    _ range: ClosedRange<CGFloat>, decimals: Int = 0) {
+            options.slider(title, style[keyPath: key] ?? value, range, decimals: decimals) { value in
+                canvas.updateAppearance { $0[keyPath: key] = value }
+            }
+        }
+        func line() { choose("线型", \.line, .solid) }
+        func radius() { slider("圆角", \.radius, 0, 0...50, decimals: 1) }
+        func opacity(default value: CGFloat = 1) {
+            options.slider("不透明度 %", (style.alpha ?? value) * 100, 0...100) { value in
+                canvas.updateAppearance { $0.alpha = value / 100 }
+            }
+        }
+
+        switch tool {
+        case .rectangle, .ellipse:
+            if let selected = canvas.selectedAnnotation {
+                options.menu("形状", items: ["矩形", "椭圆"], selected: selected.tool == .ellipse ? 1 : 0, rebuild: true) {
+                    canvas.tool = $0 == 0 ? .rectangle : .ellipse
+                }
+            }
+            toggle("填充", \.fill, rebuild: true)
+            if style.fill != true { line() }
+            if (canvas.selectedAnnotation?.tool ?? tool) == .rectangle { radius() }
+            else {
+                slider("起始角度", \.arcStart, 0, -180...360)
+                slider("扇区角度", \.arcSweep, 360, 1...360)
+                options.slider("内径 %", (style.innerRadius ?? 0) * 100, 0...98) { value in
+                    canvas.updateAppearance { $0.innerRadius = value / 100 }
+                }
+            }
+            opacity()
+        case .arrow:
+            choose("箭头外形", \.arrow, .classic, rebuild: true)
+            if style.arrow != .filled { line() }
+            opacity()
+            if canvas.selectedAnnotation != nil, !canvas.editingNote {
+                options.button(style.note?.isEmpty == false ? "修改箭头说明" : "添加箭头说明") { [weak self] in
+                    self?.popover?.close()
+                    canvas.editNote()
+                }
+            }
+            if style.note != nil || canvas.editingNote {
+                toggle("说明始终水平", \.noteHorizontal)
+                slider("说明字号 %", \.noteSize, 3, 1...30, decimals: 1)
+                options.button("说明使用自动字号") { canvas.updateAppearance { $0.noteSize = nil } }
+                textOptions(options, canvas: canvas, style: style.textStyle, wrapping: false)
+                options.color("说明颜色", style.foreground ?? CaptureColor(ink)) { color in canvas.updateAppearance { $0.foreground = color } }
+            }
+        case .line:
+            choose("绘制方式", \.lineMode, .straight, rebuild: true)
+            if style.lineMode != .fill {
+                line()
+                choose("开始端点", \.firstEndpoint, .none)
+                choose("结束端点", \.lastEndpoint, .none)
+                toggle("尖角连接", \.sharpJoin)
+                toggle("方形端点", \.squareCap)
+            }
+            opacity()
+        case .pencil:
+            line()
+            opacity()
+            toggle("平滑笔迹", \.smooth, true)
+        case .highlight:
+            if canvas.highlightShape == .rectangle || canvas.selectedAnnotation?.highlightShape == .rectangle { radius() }
+            toggle("正片叠底", \.multiply, true)
+            opacity(default: 0.35)
+        case .text:
+            textOptions(options, canvas: canvas, style: style.textStyle, wrapping: true)
+            opacity()
+            if canvas.selectedAnnotation != nil {
+                options.button(style.pointer == nil ? "添加指向箭头" : "隐藏指向箭头", rebuild: true) { canvas.togglePointer() }
+            }
+        case .number:
+            let format = style.numberFormat ?? .decimal
+            options.choices("编号形式", format, rebuild: true) { value in
+                if !canvas.updateSelectedAnnotation({
+                    let number = $0.number ?? 1
+                    $0.appearance.numberFormat = value
+                    $0.setNumber(number)
+                }) {
+                    canvas.updateAppearance { $0.numberFormat = value }
+                }
+            }
+            choose("编号外观", \.badge, .solid)
+            options.field("下一个编号", String(canvas.nextNumber)) { if let value = Int($0) { canvas.setNextNumber(value) } }
+            options.button("重置接下来的编号", rebuild: true) { canvas.setNextNumber(nil) }
+            slider("编号文字比例", \.numberScale, 1, 0.4...2, decimals: 1)
+            slider("箭头粗细比例", \.arrowScale, 1, 0.4...2, decimals: 1)
+            choose("箭头端点", \.lastEndpoint, .triangle)
+            options.color("编号前景色", style.foreground ?? CaptureColor(.white)) { color in canvas.updateAppearance { $0.foreground = color } }
+            if let mark = canvas.selectedAnnotation, let current = mark.number {
+                options.field("当前编号", String(current)) { value in
+                    if let number = Int(value), (0...999_999).contains(number) {
+                        canvas.updateSelectedAnnotation { $0.setNumber(number) }
+                    }
+                }
+                options.button(style.pointer == nil ? "添加指向箭头" : "隐藏指向箭头", rebuild: true) { canvas.togglePointer() }
+                options.button("编辑序号说明") { [weak self] in self?.popover?.close(); canvas.editNote() }
+            }
+            toggle("说明导向线", \.noteGuide)
+            slider("说明字号 %", \.noteSize, 3, 1...30, decimals: 1)
+            textOptions(options, canvas: canvas, style: style.textStyle, wrapping: true)
+        case .mosaic, .autoMosaic:
+            if tool == .mosaic { choose("覆盖方式", \.area, .rectangle, allowed: [.rectangle, .brush], rebuild: true) }
+            choose("处理效果", \.redaction, .pixelate, allowed: tool == .mosaic ? nil : [.pixelate, .blur], rebuild: true)
+            if style.redaction == .blur { slider("模糊强度", \.blurStrength, 12, 1...100) }
+            else if style.redaction != .repair { slider("像素化强度", \.pixelStrength, 14, 1...100) }
+            if tool == .mosaic, style.area != .brush { radius() }
+            if tool == .autoMosaic {
+                options.toggle("同步相同内容", CaptureAnnotationPreferences.current.syncRedactions) {
+                    CaptureAnnotationPreferences.current.syncRedactions = $0
+                    canvas.needsDisplay = true
+                }
+            }
+            return
+        case .eraser:
+            choose("擦除方式", \.area, .brush, allowed: [.rectangle, .brush], rebuild: true)
+            if style.area == .rectangle { radius() }
+            options.button("清除全部标注") { [weak self] in self?.popover?.close(); canvas.clearAnnotations() }
+            return
+        case .spotlight:
+            choose("亮区形状", \.area, .rectangle, allowed: [.rectangle, .ellipse], rebuild: true)
+            if style.area != .ellipse { radius() }
+            toggle("描边", \.fill)
+            opacity(default: 0.7)
+        case .magnifier:
+            choose("取样形状", \.area, .rectangle, allowed: [.rectangle, .ellipse], rebuild: true)
+            if style.area != .ellipse { radius() }
+            slider("放大倍率", \.magnification, 2, 1...8, decimals: 1)
+            choose("连线", \.link, .line)
+            toggle("包含下层标注", \.sampleMarks)
+            toggle("显示像素边缘", \.pixelated)
+            toggle("放大区阴影", \.shadow)
+        case .watermark:
+            let text = canvas.document.marks.last(where: { $0.tool == .watermark })?.text ?? ""
+            options.field("水印内容", text) { canvas.updateWatermark($0) }
+            options.button("插入截图时间", rebuild: true) {
+                let value = canvas.document.marks.last(where: { $0.tool == .watermark })?.text ?? ""
+                canvas.updateWatermark(value + "$yyyy-MM-dd HH:mm:ss$")
+            }
+            choose("排列位置", \.watermarkPosition, .tiled, rebuild: true)
+            if style.watermarkPosition == nil || style.watermarkPosition == .tiled {
+                slider("平铺间距", \.gap, 20, 0...100)
+                slider("平铺角度", \.watermarkAngle, -30, -90...90)
+            }
+            textOptions(options, canvas: canvas, style: style.textStyle, wrapping: false, watermark: true)
+            opacity(default: 0.3)
+            options.button("清除水印", rebuild: true) { canvas.updateWatermark("") }
+        }
+        options.color(tool == .spotlight ? "描边颜色" : "自定义颜色", CaptureColor(ink)) { canvas.updateInk(canvas.color, custom: $0) }
+    }
+
+    private func textOptions(_ options: CaptureOptions, canvas: CaptureCanvas, style: CaptureTextStyle,
+                             wrapping: Bool, watermark: Bool = false) {
+        func change(_ action: @escaping (inout CaptureTextStyle) -> Void) {
+            canvas.updateAppearance { action(&$0.textStyle) }
+        }
+        let families = ["系统字体"] + NSFontManager.shared.availableFontFamilies
+        options.menu("字体", items: families, selected: families.firstIndex(of: style.family ?? "系统字体") ?? 0) { index in
+            change { $0.family = index == 0 ? nil : families[index] }
+        }
+        options.toggle("粗体", style.bold == true) { value in change { $0.bold = value } }
+        options.toggle("斜体", style.italic == true) { value in change { $0.italic = value } }
+        options.toggle("文字描边", (style.outline ?? 0) > 0, rebuild: true) { value in change { $0.outline = value ? 0.3 : nil } }
+        if (style.outline ?? 0) > 0 {
+            options.slider("描边粗细 %", style.outline ?? 0.3, 0.1...3, decimals: 1) { value in change { $0.outline = value } }
+            options.color("描边颜色", style.outlineColor ?? CaptureColor(.black)) { value in change { $0.outlineColor = value } }
+        }
+        if !watermark {
+            options.toggle("文字背景", style.background != nil, rebuild: true) { value in
+                change { $0.background = value ? CaptureColor(.black.withAlphaComponent(0.65)) : nil }
+            }
+            if let background = style.background {
+                options.color("背景颜色", background) { value in change { $0.background = value } }
+                options.slider("背景透明度 %", (style.backgroundAlpha ?? background.alpha) * 100, 0...100) { value in
+                    change { $0.backgroundAlpha = value / 100 }
+                }
+                options.slider("背景圆角", style.backgroundRadius ?? 0, 0...12, decimals: 1) { value in change { $0.backgroundRadius = value } }
+                options.slider("背景内边距", style.padding ?? 1, 0...12, decimals: 1) { value in change { $0.padding = value } }
+            }
+        }
+        if wrapping {
+            options.choices("自动换行", style.wrap ?? .word) { value in change { $0.wrap = value } }
+        }
+    }
+
+    private func showImageEffect(from button: NSView) {
+        presentOptions(from: button) { [weak self] options in
+            guard let self, let canvas else { return }
+            let effect = canvas.document.imageEffect
+            @MainActor func update(_ action: (inout CaptureImageEffect) -> Void) {
+                action(&canvas.document.imageEffect)
+                if CaptureAnnotationPreferences.current.imageEffect != nil {
+                    CaptureAnnotationPreferences.current.imageEffect = canvas.document.imageEffect
+                }
+                canvas.superview?.needsDisplay = true
+                canvas.needsDisplay = true
+                canvas.changed?()
+                refreshTool()
+            }
+            options.choices("截图效果", effect.kind, rebuild: true) { kind in update { $0.kind = kind } }
+            if effect.kind != .none {
+                options.slider("强度", effect.strength, 1...100) { value in update { $0.strength = value } }
+                options.color("颜色", effect.color) { color in update { $0.color = color } }
+            }
+            options.toggle("每次截图都使用", CaptureAnnotationPreferences.current.imageEffect != nil) {
+                CaptureAnnotationPreferences.current.imageEffect = $0 ? canvas.document.imageEffect : nil
+            }
+        }
+    }
+
+    private func showPreferences(from button: NSView) {
+        presentOptions(from: button) { [weak self] in self?.preferences.build($0) }
+    }
+
+
 }
 
 @MainActor
@@ -320,9 +885,11 @@ private final class CaptureToolbarButton: NSButton {
     private static let accent = NSColor(srgbRed: 0.47, green: 0.74, blue: 1, alpha: 1)
     private let buttonSize: CGSize
     private let iconSize: CGFloat
+    private let showsTitle: Bool
     private let run: (CaptureToolbarButton) -> Void
     private var tracking: NSTrackingArea?
     private var isHovered = false
+    private var preview: NSImage?
     var swatch: NSColor? { didSet { needsDisplay = true } }
     var isChosen = false { didSet { updateTint(); setAccessibilityValue(isChosen ? 1 : 0) } }
     var isProminent = false { didSet { updateTint() } }
@@ -331,9 +898,10 @@ private final class CaptureToolbarButton: NSButton {
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
     init(_ title: String, symbol: String? = nil, iconSize: CGFloat = 19, width: CGFloat = 38, height: CGFloat = 38,
-         action: @escaping (CaptureToolbarButton) -> Void) {
+         showsTitle: Bool = false, action: @escaping (CaptureToolbarButton) -> Void) {
         buttonSize = CGSize(width: width, height: height)
         self.iconSize = iconSize
+        self.showsTitle = showsTitle
         run = action
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -343,7 +911,8 @@ private final class CaptureToolbarButton: NSButton {
         ])
         self.title = ""
         isBordered = false
-        imagePosition = .imageOnly
+        imagePosition = showsTitle ? .imageLeft : .imageOnly
+        if showsTitle { font = .systemFont(ofSize: 12, weight: .medium) }
         imageScaling = .scaleNone
         target = self
         self.action = #selector(press)
@@ -354,11 +923,19 @@ private final class CaptureToolbarButton: NSButton {
     required init?(coder: NSCoder) { nil }
 
     func setIcon(_ symbol: String?, title: String) {
+        preview = nil
         image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
             .withSymbolConfiguration(.init(pointSize: iconSize, weight: .medium))
         image?.isTemplate = true
+        if showsTitle { self.title = title }
         setAccessibilityLabel(title)
         toolTip = title
+    }
+
+    func setPreview(_ preview: NSImage?, title: String) {
+        setIcon(nil, title: title)
+        self.preview = preview
+        needsDisplay = true
     }
 
     override func updateTrackingAreas() {
@@ -379,9 +956,10 @@ private final class CaptureToolbarButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if isProminent || ((isHovered || isHighlighted) && !isChosen) {
+        let inlineSelection = isChosen && swatch == nil && buttonSize.height == 29
+        if isProminent || inlineSelection || ((isHovered || isHighlighted) && !isChosen) {
             let fill = isProminent ? Self.accent.blended(withFraction: isHovered ? 0.30 : 0.15, of: .white) ?? Self.accent
-                : NSColor.white.withAlphaComponent(0.12)
+                : inlineSelection ? Self.accent.withAlphaComponent(0.17) : NSColor.white.withAlphaComponent(0.12)
             fill.setFill()
             let inset: CGFloat = 4
             let size = CGSize(width: buttonSize.width - (buttonSize.width == buttonSize.height ? 2 * inset : 0),
@@ -391,6 +969,14 @@ private final class CaptureToolbarButton: NSButton {
             NSBezierPath(roundedRect: background, xRadius: 7, yRadius: 7).fill()
         }
         super.draw(dirtyRect)
+        if let preview {
+            let rect = CGRect(x: 4 + (52 - preview.size.width) / 2, y: bounds.midY - preview.size.height / 2,
+                              width: preview.size.width, height: preview.size.height)
+            preview.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            CaptureStylePreview.symbol("chevron.down")?.draw(
+                in: CGRect(x: bounds.maxX - 13, y: bounds.midY - 4, width: 8, height: 8),
+                from: .zero, operation: .sourceOver, fraction: 0.64, respectFlipped: true, hints: nil)
+        }
         if let swatch {
             let circle = CGRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
             swatch.setFill()
