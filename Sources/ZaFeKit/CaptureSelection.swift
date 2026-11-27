@@ -36,6 +36,7 @@ enum CaptureCommand {
 struct CaptureWindow: Sendable {
     let processID: pid_t
     let frame: CGRect
+    var isMenuBar = false
 }
 
 @MainActor
@@ -124,7 +125,7 @@ final class CaptureSelection: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    private static let entryHint = NSAttributedString(string: "拖动框选  ·  点击选择高亮窗口  ·  Esc 退出", attributes: [
+    private static let entryHint = NSAttributedString(string: "拖动框选  ·  点击选择高亮区域  ·  Esc 退出", attributes: [
         .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
         .foregroundColor: NSColor.white,
     ])
@@ -210,8 +211,10 @@ final class CaptureSelection: NSView {
         mask.fill()
         if let active {
             NSColor.controlAccentColor.setStroke()
-            let outline = NSBezierPath(rect: active.insetBy(dx: -0.5, dy: -0.5))
-            outline.lineWidth = 3
+            let lineWidth: CGFloat = 3
+            let frame = active.insetBy(dx: -0.5, dy: -0.5)
+            let outline = NSBezierPath(rect: frame.intersection(bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)))
+            outline.lineWidth = lineWidth
             outline.stroke()
         }
         if showsEntryHint { drawEntryHint() }
@@ -254,11 +257,11 @@ final class CaptureSelection: NSView {
         hitTestTask?.cancel()
         let global = CGPoint(x: point.x + globalFrame.minX, y: point.y + globalFrame.minY)
         let window = windowRects.first { $0.frame.contains(global) }
-        hover = window.map { localRect($0.frame) }
+        hover = window.map { localRect($0.frame) } ?? bounds
         elementRects = []
         elementIndex = 0
         needsDisplay = true
-        guard useElements, let window else { return }
+        guard useElements, let window, !window.isMenuBar else { return }
         hitTestTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(35))
             guard !Task.isCancelled else { return }
@@ -287,8 +290,10 @@ final class CaptureSelection: NSView {
         guard selection == nil, pendingSelection == nil else { return }
         onHover?()
         window?.makeFirstResponder(self)
+        let point = location(event)
+        if hover == nil { updateHover(at: point) }
         hitTestTask?.cancel()
-        dragStart = location(event)
+        dragStart = point
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -360,6 +365,7 @@ final class CaptureSelection: NSView {
         let pixels = geometry.pixels(for: rect)
         guard pixels.width >= 1, pixels.height >= 1, let image = snapshot.cropping(to: pixels) else { return }
         let first = selection == nil
+        canvas?.finishTextEditing()
         let marks = canvas?.document.marks ?? []
         let oldTool = canvas?.tool
         let oldColor = canvas?.color ?? 0

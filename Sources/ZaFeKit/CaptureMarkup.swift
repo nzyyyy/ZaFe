@@ -279,14 +279,27 @@ enum CaptureOCR {
 }
 
 @MainActor
-final class CaptureCanvas: NSView {
+private final class CaptureTextEditor: NSTextView {
+    var markedTextChanged: (() -> Void)?
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        markedTextChanged?()
+    }
+}
+
+@MainActor
+final class CaptureCanvas: NSView, NSTextViewDelegate {
     let document: MarkupDocument
     private let directEditing: Bool
     var tool: MarkupTool? {
         didSet {
-            if directEditing, tool != oldValue {
-                selectedMark = nil
-                hoveredMark = nil
+            if tool != oldValue {
+                finishTextEditing()
+                if directEditing {
+                    selectedMark = nil
+                    hoveredMark = nil
+                }
             }
             toolChanged?()
         }
@@ -316,6 +329,7 @@ final class CaptureCanvas: NSView {
     }
     private var textAnchor: Int?
     private var textRange: ClosedRange<Int>?
+    private var textEdit: (mark: CaptureMark, index: Int?, editor: NSTextView)?
     private(set) var selectedMark: Int? {
         didSet {
             if selectedMark != oldValue { toolChanged?(); needsDisplay = true }
@@ -340,6 +354,11 @@ final class CaptureCanvas: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutTextEditor()
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         guard directEditing else { return }
@@ -361,16 +380,17 @@ final class CaptureCanvas: NSView {
             if let moving, marks.indices.contains(moving) { marks[moving] = pending }
             else if moving == nil { marks.append(pending) }
         }
+        if let index = textEdit?.index, marks.indices.contains(index) { marks.remove(at: index) }
         document.draw(in: bounds, marks: marks)
         for (index, word) in words.enumerated() {
             let box = scaled(word.box)
             NSColor.controlAccentColor.withAlphaComponent(textRange?.contains(index) == true ? 0.40 : 0.11).setFill()
             NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill()
         }
-        if words.isEmpty, let hoveredMark, hoveredMark != selectedMark, marks.indices.contains(hoveredMark) {
+        if textEdit == nil, words.isEmpty, let hoveredMark, hoveredMark != selectedMark, marks.indices.contains(hoveredMark) {
             drawHover(for: CaptureMarkLayout(marks[hoveredMark], in: bounds))
         }
-        if words.isEmpty, let selectedMark, marks.indices.contains(selectedMark) {
+        if textEdit == nil, words.isEmpty, let selectedMark, marks.indices.contains(selectedMark) {
             drawHandles(for: CaptureMarkLayout(marks[selectedMark], in: bounds))
         }
     }
@@ -446,6 +466,7 @@ final class CaptureCanvas: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        finishTextEditing()
         let point = point(event)
         if !words.isEmpty {
             textAnchor = wordIndex(at: point, nearest: false)
@@ -545,6 +566,11 @@ final class CaptureCanvas: NSView {
 
     private func beginEditing(with event: NSEvent) -> Bool {
         let position = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 2, let index = annotation(at: position), document.marks[index].tool == .text {
+            selectedMark = index
+            editText(document.marks[index], replacing: index)
+            return true
+        }
         if let selectedMark, let selectedAnnotation, let (handle, location) = selectedHandle(at: position) {
             drag = handle
             if case .rotate = handle { draggedHandle = nil } else { draggedHandle = location }
@@ -557,14 +583,10 @@ final class CaptureCanvas: NSView {
         guard let index = annotation(at: position) else { return false }
         let mark = document.marks[index]
         selectedMark = index
-        if event.clickCount == 2, mark.tool == .text {
-            editText(mark, replacing: index)
-        } else {
-            drag = .move
-            moving = index
-            start = position
-            pending = mark
-        }
+        drag = .move
+        moving = index
+        start = position
+        pending = mark
         updatePointer(with: event)
         return true
     }
@@ -628,6 +650,7 @@ final class CaptureCanvas: NSView {
 
     @discardableResult
     func updateSelectedAnnotation(_ update: (inout CaptureMark) -> Void) -> Bool {
+        finishTextEditing()
         guard let selectedMark, selectedAnnotation != nil else { return false }
         var marks = document.marks
         update(&marks[selectedMark])
@@ -661,6 +684,7 @@ final class CaptureCanvas: NSView {
     }
 
     func editHistory(redo: Bool) {
+        finishTextEditing()
         finishDrag()
         if redo { document.redo() } else { document.undo() }
         selectedMark = nil
@@ -697,30 +721,83 @@ final class CaptureCanvas: NSView {
     }
 
     private func editText(_ mark: CaptureMark, replacing index: Int? = nil) {
-        guard let host = window, host.attachedSheet == nil else { return }
-        let alert = NSAlert()
-        alert.messageText = index == nil ? "添加文字标注" : "编辑文字标注"
-        alert.addButton(withTitle: "确定")
-        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
-        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 250, height: 25))
-        field.stringValue = mark.text
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: host) { [weak self, weak host] response in
-            MainActor.assumeIsolated {
-                guard response == .alertFirstButtonReturn, let self, let host, self.window === host,
-                      !field.stringValue.isEmpty else { return }
-                var marks = self.document.marks
-                var updated = mark
-                updated.text = field.stringValue
-                if let index {
-                    guard marks.indices.contains(index), marks[index] == mark else { return }
-                    marks[index] = updated
-                } else { marks.append(updated) }
-                self.commit(marks)
-                if self.directEditing { self.selectedMark = index ?? marks.count - 1 }
-            }
+        guard let window, window.attachedSheet == nil else { return }
+        let editor = CaptureTextEditor(frame: .zero)
+        editor.markedTextChanged = { [weak self] in self?.layoutTextEditor() }
+        editor.setAccessibilityLabel("文字标注")
+        editor.isRichText = false
+        editor.allowsUndo = true
+        editor.drawsBackground = false
+        editor.textContainerInset = CGSize(width: 3, height: 2)
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.textContainer?.widthTracksTextView = false
+        let unlimited = CGFloat.greatestFiniteMagnitude
+        editor.textContainer?.containerSize = CGSize(width: unlimited, height: unlimited)
+        editor.string = mark.text
+        editor.textColor = MarkupDocument.colors[min(max(0, mark.color), MarkupDocument.colors.count - 1)]
+        editor.insertionPointColor = .controlAccentColor
+        editor.wantsLayer = true
+        editor.layer?.borderWidth = 1
+        editor.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        editor.setSelectedRange(NSRange(location: mark.text.utf16.count, length: 0))
+        textEdit = (mark, index, editor)
+        editor.delegate = self
+        addSubview(editor)
+        layoutTextEditor()
+        if !window.makeFirstResponder(editor) { finishTextEditing(commit: false) }
+        needsDisplay = true
+    }
+
+    private func layoutTextEditor() {
+        guard let (original, _, editor) = textEdit else { return }
+        var mark = original
+        mark.text = editor.string.isEmpty ? " " : editor.string
+        let layout = CaptureMarkLayout(mark, in: bounds)
+        if editor.font != layout.font { editor.font = layout.font }
+        let inset = editor.textContainerInset
+        let origin = CGPoint(x: layout.frame.minX - inset.width, y: layout.frame.minY - inset.height)
+        editor.frameRotation = 0
+        editor.frame = CGRect(origin: origin.applying(layout.transform),
+                              size: CGSize(width: max(24, ceil(layout.labelSize.width) + inset.width * 2 + 4),
+                                           height: ceil(layout.labelSize.height) + inset.height * 2 + 2))
+        editor.frameRotation = (mark.rotation ?? 0) * 180 / .pi
+    }
+
+    func textDidChange(_ notification: Notification) {
+        layoutTextEditor()
+    }
+
+    func textDidEndEditing(_ notification: Notification) {
+        finishTextEditing()
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
+        let shouldCommit = command == #selector(NSResponder.insertNewline(_:))
+        guard shouldCommit || command == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        finishTextEditing(commit: shouldCommit)
+        window?.makeFirstResponder(self)
+        return true
+    }
+
+    func finishTextEditing(commit shouldCommit: Bool = true) {
+        guard let (original, index, editor) = textEdit else { return }
+        textEdit = nil
+        editor.delegate = nil
+        editor.removeFromSuperview()
+        needsDisplay = true
+        guard shouldCommit, !editor.string.isEmpty else { return }
+        var marks = document.marks
+        var updated = original
+        updated.text = editor.string
+        if let index {
+            guard marks.indices.contains(index), marks[index] == original else { return }
+            marks[index] = updated
+        } else {
+            marks.append(updated)
         }
+        commit(marks)
+        if directEditing { selectedMark = index ?? marks.count - 1 }
     }
 }
 

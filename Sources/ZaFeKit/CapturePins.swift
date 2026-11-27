@@ -166,9 +166,12 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     func stop() {
-        persistTask?.cancel()
         guard loaded else { return }
-        for panel in windows.values { panel.orderOut(nil) }
+        for panel in windows.values {
+            panel.canvas?.finishTextEditing()
+            panel.orderOut(nil)
+        }
+        persistTask?.cancel()
         persist()
     }
 
@@ -183,6 +186,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let panel = notification.object as? PinPanel,
               let index = records.firstIndex(where: { $0.id == panel.pinID }) else { return }
+        panel.canvas?.finishTextEditing()
         records[index].closedAt = .now
         windows.removeValue(forKey: panel.pinID)
         let removed = PinArchive.prune(&records)

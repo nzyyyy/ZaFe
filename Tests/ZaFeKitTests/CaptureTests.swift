@@ -81,6 +81,115 @@ struct CaptureTests {
         #expect(!cancelled.isSelected && !cancelled.showsEntryHint)
     }
 
+    @Test @MainActor func fullScreenSelectionCoversTheDisplayAndKeepsControlsWithinTheVisibleArea() throws {
+        let display = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: display,
+                                         snapshot: try Self.image(width: 1000, height: 700), windowRects: [])
+        let selectAll = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+                                                      timestamp: 0, windowNumber: 0, context: nil, characters: "a",
+                                                      charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        #expect(selection.key(selectAll))
+        #expect(selection.sourceRect == display)
+        #expect(selection.pixelSize == display.size)
+
+        let visible = CGRect(x: 0, y: 37, width: 940, height: 580)
+        let dockArea = CGRect(x: 950, y: 680, width: 40, height: 10)
+        for region in [display, dockArea] {
+            let (bar, settings) = CaptureToolbar.frames(in: visible, selection: region, bar: CGSize(width: 570, height: 44),
+                                                        settings: CGSize(width: 360, height: 40), fullScreen: region == display)
+            #expect(visible.contains(bar))
+            #expect(visible.contains(settings))
+            if region == display {
+                #expect(bar.midX == visible.midX && bar.maxY == visible.maxY - 6)
+                #expect(settings.maxY < bar.minY)
+            }
+        }
+    }
+
+    @Test @MainActor func screenshotPreselectsWindowsMenuBarAndDesktop() throws {
+        let displayID = CGMainDisplayID()
+        let origin = CGDisplayBounds(displayID).origin
+        let display = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let menu = CGRect(x: 0, y: 0, width: 1000, height: 33)
+        let window = CGRect(x: 140, y: 50, width: 720, height: 550)
+        let targets = [
+            CaptureWindow(processID: 1, frame: menu.offsetBy(dx: origin.x, dy: origin.y), isMenuBar: true),
+            CaptureWindow(processID: 2, frame: window.offsetBy(dx: origin.x, dy: origin.y)),
+        ]
+        let image = try Self.image(width: 1000, height: 700)
+        for (point, expected) in [(CGPoint(x: 40, y: 670), display), (CGPoint(x: 20, y: 15), menu),
+                                  (CGPoint(x: 300, y: 220), window)] {
+            let selection = CaptureSelection(displayID: displayID, frame: display, snapshot: image, windowRects: targets)
+            selection.updateHover(at: point)
+            let location = selection.convert(point, to: nil)
+            let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
+                                                       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                                       clickCount: 1, pressure: 1))
+            let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                                     clickCount: 1, pressure: 0))
+            selection.mouseDown(with: down)
+            selection.mouseUp(with: up)
+            #expect(selection.sourceRect == expected)
+        }
+    }
+
+    @Test @MainActor func screenshotTextEditsInPlaceAndCommitsOnce() throws {
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let document = MarkupDocument(image: try Self.image(width: 400, height: 300))
+        let canvas = CaptureCanvas(document: document, directEditing: true)
+        let panel = CapturePanel(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.contentView = canvas
+        canvas.tool = .text
+        canvas.toolSize = 24
+        func edit(at point: CGPoint, clicks: Int) throws -> NSTextView {
+            let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: canvas.convert(point, to: nil),
+                                                         modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                                         eventNumber: 0, clickCount: clicks, pressure: 1))
+            canvas.mouseDown(with: event)
+            return try #require(panel.firstResponder as? NSTextView)
+        }
+        func expectTextOrigin(_ editor: NSTextView, at point: CGPoint) {
+            let inset = editor.textContainerInset
+            let origin = editor.convert(CGPoint(x: inset.width, y: inset.height), to: canvas)
+            #expect(hypot(origin.x - point.x, origin.y - point.y) < 0.01)
+        }
+
+        let location = CGPoint(x: 110, y: 80)
+        let editor = try edit(at: location, clicks: 1)
+        #expect(editor.superview === canvas)
+        #expect(panel.attachedSheet == nil)
+        #expect(editor.font?.pointSize == 24)
+        expectTextOrigin(editor, at: location)
+        let initialWidth = editor.frame.width
+        editor.setMarkedText("zhongwen", selectedRange: NSRange(location: 8, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(editor.hasMarkedText())
+        #expect(editor.frame.width > initialWidth)
+        #expect(!canvas.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        editor.insertText("原位标注", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(document.marks.isEmpty)
+        #expect(canvas.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(panel.firstResponder === canvas)
+        #expect(document.marks.map(\.text) == ["原位标注"])
+
+        #expect(canvas.updateSelectedAnnotation { $0.rotation = .pi / 6 })
+        let original = try #require(document.marks.first)
+        let layout = CaptureMarkLayout(original, in: canvas.bounds)
+        let cancelled = try edit(at: layout.center, clicks: 2)
+        expectTextOrigin(cancelled, at: layout.frame.origin.applying(layout.transform))
+        cancelled.string = "放弃修改"
+        #expect(canvas.textView(cancelled, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(document.marks == [original])
+
+        let updated = try edit(at: layout.center, clicks: 2)
+        updated.string = "更改文字"
+        #expect(panel.makeFirstResponder(canvas))
+        #expect(document.marks.map(\.text) == ["更改文字"])
+        document.undo()
+        #expect(document.marks == [original])
+    }
+
     @Test @MainActor func screenshotToolbarSplitsToolsAndMovesSettingsAtTheScreenEdge() throws {
         let frame = CGRect(x: 0, y: 0, width: 1000, height: 700)
         let initial = CGRect(x: 100, y: 100, width: 720, height: 200)

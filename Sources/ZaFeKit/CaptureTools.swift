@@ -108,12 +108,14 @@ final class CaptureTools {
     private static func visibleWindows() -> [CaptureWindow] {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return windows.compactMap { window in
-            guard window[kCGWindowLayer as String] as? Int == 0,
+            guard let layer = window[kCGWindowLayer as String] as? Int else { return nil }
+            let isMenuBar = layer == NSWindow.Level.mainMenu.rawValue
+            guard layer == NSWindow.Level.normal.rawValue || isMenuBar,
                   let processID = window[kCGWindowOwnerPID as String] as? Int32,
                   processID != ProcessInfo.processInfo.processIdentifier,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds), rect.width >= 20, rect.height >= 20 else { return nil }
-            return CaptureWindow(processID: processID, frame: rect)
+            return CaptureWindow(processID: processID, frame: rect, isMenuBar: isMenuBar)
         }
     }
 
@@ -123,8 +125,8 @@ final class CaptureTools {
         panel.backgroundColor = NSColor.black.withAlphaComponent(0.06)
         panel.hasShadow = false
         panel.contentView = selection
-        // Leave system menus and Force Quit above the frozen desktop image.
-        panel.level = .floating
+        // Capture clicks on the menu bar while keeping pop-up menus above the overlay.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.acceptsMouseMovedEvents = true
@@ -213,6 +215,7 @@ final class CaptureTools {
     }
 
     private func perform(_ command: CaptureCommand, canvas: CaptureCanvas, host: NSWindow) {
+        canvas.finishTextEditing()
         let isSelection = panels.contains { $0 === host }
         let text = canvas.words.isEmpty ? nil : canvas.recognizedText()
         do {

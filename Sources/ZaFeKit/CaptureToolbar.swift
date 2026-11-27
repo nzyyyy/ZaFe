@@ -74,7 +74,8 @@ final class CaptureToolbar: NSView {
         layoutControls()
     }
 
-    static func frames(in bounds: CGRect, selection: CGRect, bar: CGSize, settings: CGSize) -> (CGRect, CGRect) {
+    static func frames(in bounds: CGRect, selection: CGRect, bar: CGSize, settings: CGSize,
+                       fullScreen: Bool = false) -> (CGRect, CGRect) {
         let margin: CGFloat = 6
         let gap: CGFloat = 8
         let left = bounds.minX + margin
@@ -82,8 +83,18 @@ final class CaptureToolbar: NSView {
         let right = bounds.maxX - margin
         let bottom = bounds.maxY - margin
         let below = selection.maxY + gap
-        let barY = below + bar.height <= bottom ? below : max(top, selection.minY - gap - bar.height)
-        let barX = max(left, min(selection.maxX - bar.width, right - bar.width))
+        let above = selection.minY - gap - bar.height
+        let barY: CGFloat
+        if fullScreen {
+            barY = max(top, bottom - bar.height)
+        } else if below + bar.height <= bottom {
+            barY = below
+        } else {
+            barY = max(top, min(above, bottom - bar.height))
+        }
+        let barX = fullScreen
+            ? max(left, bounds.midX - bar.width / 2)
+            : max(left, min(selection.maxX - bar.width, right - bar.width))
         let main = CGRect(origin: CGPoint(x: barX, y: barY), size: bar)
         let settingsBelow = main.maxY + gap
         let settingsY = settingsBelow + settings.height <= bottom ? settingsBelow : max(top, main.minY - gap - settings.height)
@@ -93,17 +104,25 @@ final class CaptureToolbar: NSView {
 
     private func layoutControls() {
         guard !selection.isEmpty else { return }
-        (bar.frame, settings.frame) = Self.frames(in: bounds, selection: selection,
-                                                  bar: mainRow.fittingSize, settings: settingsRow.fittingSize)
+        var available = bounds
+        if let window, let screen = window.screen {
+            let visible = convert(window.convertFromScreen(screen.visibleFrame), from: nil).intersection(bounds)
+            if !visible.isEmpty { available = visible }
+        }
+        (bar.frame, settings.frame) = Self.frames(in: available, selection: selection,
+                                                  bar: mainRow.fittingSize, settings: settingsRow.fittingSize,
+                                                  fullScreen: selection == bounds)
         mainRow.frame = bar.bounds
         settingsRow.frame = settings.bounds
         let label = pixelLabel.fittingSize
-        sizeBadge.frame = CGRect(x: min(max(6, selection.minX), max(6, bounds.width - label.width - 22)),
-                                 y: max(6, selection.minY - label.height - 14),
+        let left = available.minX + 6
+        let top = available.minY + 6
+        sizeBadge.frame = CGRect(x: min(max(left, selection.minX), max(left, available.maxX - label.width - 22)),
+                                 y: max(top, min(selection.minY - label.height - 14, available.maxY - label.height - 14)),
                                  width: label.width + 16, height: label.height + 8)
         let controls = settings.isHidden ? bar.frame : bar.frame.union(settings.frame)
         if sizeBadge.frame.intersects(controls) {
-            sizeBadge.frame.origin.y = max(6, controls.minY - sizeBadge.frame.height - 6)
+            sizeBadge.frame.origin.y = max(top, controls.minY - sizeBadge.frame.height - 6)
             if sizeBadge.frame.intersects(controls) { sizeBadge.frame.origin.y = controls.maxY + 6 }
         }
         pixelLabel.frame = sizeBadge.bounds.insetBy(dx: 8, dy: 4)
@@ -264,7 +283,7 @@ final class CaptureToolbar: NSView {
         let menu = NSMenu()
         for (title, symbol, command, key) in [
             ("收藏", "star", CaptureCommand.favorite, ""), ("录屏", "record.circle", .record, "g"),
-            ("全屏选区", "arrow.up.left.and.arrow.down.right", .fullScreen, "a"),
+            ("选择当前屏幕", "arrow.up.left.and.arrow.down.right", .fullScreen, "a"),
         ] {
             let item = menuItem(title, symbol: symbol, key: key) { [weak self] in self?.onCommand?(command) }
             if key == "g" { item.keyEquivalentModifierMask = [] }
