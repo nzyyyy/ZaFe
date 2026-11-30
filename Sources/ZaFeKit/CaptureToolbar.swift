@@ -601,24 +601,34 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
     }
 
     private func presentOptions(from button: NSView, build: @escaping (CaptureOptions) -> Void) {
-        guard window != nil else { return }
+        guard let window else { return }
         if optionsAnchor === button, popover?.isShown == true {
             closeOptions()
             return
         }
         popover?.close()
         canvas?.keepingTextFocus = canvas?.editingText == true
-        let options = CaptureOptions(inspector: true, build: build)
+        let anchor = convert(button.bounds, from: button)
+        let visible = window.screen.map { convert(window.convertFromScreen($0.visibleFrame), from: nil) } ?? bounds
+        let placement = Self.optionPlacement(anchor: anchor, within: visible)
+        let options = CaptureOptions(inspector: true, maximumHeight: placement.height, build: build)
         options.document = canvas?.document
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentViewController = options
+        options.attach(to: popover)
         popover.appearance = NSAppearance(named: .darkAqua)
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         optionsAnchor = button
         self.popover = popover
-        popover.show(relativeTo: convert(button.bounds, from: button), of: self, preferredEdge: .minY)
+        popover.show(relativeTo: anchor, of: self, preferredEdge: placement.edge)
+    }
+
+    static func optionPlacement(anchor: CGRect, within visible: CGRect) -> (edge: NSRectEdge, height: CGFloat) {
+        let above = anchor.minY - visible.minY
+        let below = visible.maxY - anchor.maxY
+        // Leave room for the popover arrow and margins as the picker changes height.
+        return (below > above ? .maxY : .minY, max(1, max(above, below) - 32))
     }
 
     func popoverDidClose(_ notification: Notification) {

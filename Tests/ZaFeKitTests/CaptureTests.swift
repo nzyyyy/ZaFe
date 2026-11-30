@@ -144,6 +144,43 @@ struct CaptureTests {
         }
     }
 
+    @Test @MainActor func screenshotMovesAndResizesAnExistingSelection() throws {
+        let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame,
+                                         snapshot: try Self.image(width: 800, height: 600), windowRects: [])
+        selection.select(CGRect(x: 150, y: 100, width: 150, height: 120))
+        let canvas = try #require(selection.canvas)
+        canvas.tool = nil
+        func hit(at point: CGPoint) -> NSView? {
+            selection.hitTest(selection.convert(point, to: selection.superview))
+        }
+        func drag(from start: CGPoint, to end: CGPoint) throws {
+            let target = try #require(hit(at: start))
+            #expect(target === selection)
+            func mouse(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: selection.convert(point, to: nil), modifierFlags: [],
+                                               timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                               clickCount: 1, pressure: 1))
+            }
+            target.mouseDown(with: try mouse(.leftMouseDown, at: start))
+            target.mouseDragged(with: try mouse(.leftMouseDragged, at: end))
+            target.mouseUp(with: try mouse(.leftMouseUp, at: end))
+        }
+
+        try drag(from: CGPoint(x: 220, y: 160), to: CGPoint(x: 280, y: 190))
+        #expect(selection.sourceRect == CGRect(x: 210, y: 130, width: 150, height: 120))
+        #expect(selection.canvas === canvas)
+        canvas.tool = .rectangle
+        #expect(hit(at: CGPoint(x: 280, y: 190)) === canvas)
+        try drag(from: CGPoint(x: 210, y: 150), to: CGPoint(x: -30, y: 160))
+        #expect(selection.sourceRect == CGRect(x: 0, y: 130, width: 360, height: 120))
+        canvas.words = [CaptureWord(text: "旧选区", box: .zero, line: 0)]
+        try drag(from: CGPoint(x: 360, y: 250), to: CGPoint(x: 380, y: 300))
+        #expect(selection.sourceRect == CGRect(x: 0, y: 130, width: 380, height: 170))
+        #expect(selection.pixelSize == CGSize(width: 380, height: 170))
+        #expect(canvas.words.isEmpty)
+    }
+
     @Test @MainActor func screenshotPreselectsWindowsMenuBarAndDesktopWithSmartSelectionOff() throws {
         let displayID = CGMainDisplayID()
         let origin = CGDisplayBounds(displayID).origin
@@ -409,9 +446,46 @@ struct CaptureTests {
         }
         let rows = descendants(options.view).compactMap { $0 as? CaptureStyleMenuRow }
         #expect(rows.count == CaptureLineStyle.allCases.count)
+        #expect(rows.allSatisfy { $0.focusRingType == .none })
         #expect(rows[2].accessibilityValue() as? String == "已选择")
         rows[3].performClick(nil)
         #expect(chosen == 3)
+    }
+
+    @Test @MainActor func screenshotEffectPickerResizesThePopoverAndShowsAllOptions() throws {
+        let visible = CGRect(x: 0, y: 28, width: 800, height: 540)
+        let top = CaptureToolbar.optionPlacement(anchor: CGRect(x: 80, y: 36, width: 25, height: 26), within: visible)
+        let bottom = CaptureToolbar.optionPlacement(anchor: CGRect(x: 80, y: 536, width: 25, height: 26), within: visible)
+        #expect(top.edge == .maxY && top.height > 420)
+        #expect(bottom.edge == .minY && bottom.height > 420)
+
+        var effect = CaptureOutputEffect.none
+        let options = CaptureOptions(inspector: true, maximumHeight: top.height) {
+            $0.choices("截图效果", effect) { effect = $0 }
+            if effect != .none { $0.slider("强度", 12, 1...100) { _ in } }
+            $0.toggle("每次截图都使用", false) { _ in }
+        }
+        let popover = NSPopover()
+        popover.animates = false
+        options.attach(to: popover)
+        let scroll = try #require(options.view as? NSScrollView)
+        let initialSize = popover.contentSize
+        #expect(initialSize == options.preferredContentSize)
+        let rows = try #require(scroll.documentView as? NSStackView)
+        let row = try #require(rows.arrangedSubviews.first as? NSStackView)
+        let picker = try #require(row.arrangedSubviews.last as? CaptureStyleMenuRow)
+        picker.performClick(nil)
+        rows.layoutSubtreeIfNeeded()
+        let list = try #require(rows.arrangedSubviews.last as? NSStackView)
+        let effectRows = list.arrangedSubviews.compactMap { $0 as? CaptureStyleMenuRow }
+        #expect(effectRows.compactMap { $0.accessibilityLabel() } == ["无", "阴影", "边框"])
+        #expect(popover.contentSize.height > initialSize.height)
+        #expect(popover.contentSize == options.preferredContentSize)
+        #expect(effectRows.allSatisfy { scroll.documentVisibleRect.contains(rows.convert($0.frame, from: list)) })
+        let lastOption = try #require(effectRows.last)
+        lastOption.performClick(nil)
+        #expect(effect == .border)
+        #expect(popover.contentSize == options.preferredContentSize)
     }
 
     @Test @MainActor func matchingToolsSelectAndTransformAnnotationsInPlace() throws {

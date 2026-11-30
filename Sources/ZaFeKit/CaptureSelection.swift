@@ -18,14 +18,20 @@ struct CaptureGeometry {
     }
 
     func nudged(_ rect: CGRect, dx: CGFloat, dy: CGFloat, resize: Bool) -> CGRect {
-        if resize {
-            return CGRect(x: rect.minX, y: rect.minY,
-                          width: min(size.width - rect.minX, max(pixel.width, rect.width + dx * pixel.width)),
-                          height: min(size.height - rect.minY, max(pixel.height, rect.height + dy * pixel.height)))
+        adjusted(rect, dx: dx * pixel.width, dy: dy * pixel.height, edges: resize ? CGPoint(x: 1, y: 1) : .zero)
+    }
+
+    func adjusted(_ rect: CGRect, dx: CGFloat, dy: CGFloat, edges: CGPoint) -> CGRect {
+        if edges == .zero {
+            return CGRect(x: min(max(0, rect.minX + dx), size.width - rect.width),
+                          y: min(max(0, rect.minY + dy), size.height - rect.height),
+                          width: rect.width, height: rect.height)
         }
-        return CGRect(x: min(max(0, rect.minX + dx * pixel.width), size.width - rect.width),
-                      y: min(max(0, rect.minY + dy * pixel.height), size.height - rect.height),
-                      width: rect.width, height: rect.height)
+        let left = edges.x < 0 ? max(0, min(rect.minX + dx, rect.maxX - pixel.width)) : rect.minX
+        let top = edges.y < 0 ? max(0, min(rect.minY + dy, rect.maxY - pixel.height)) : rect.minY
+        let right = edges.x > 0 ? min(size.width, max(rect.maxX + dx, rect.minX + pixel.width)) : rect.maxX
+        let bottom = edges.y > 0 ? min(size.height, max(rect.maxY + dy, rect.minY + pixel.height)) : rect.maxY
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 }
 
@@ -107,6 +113,7 @@ final class CaptureSelection: NSView {
     private var hitTestTask: Task<Void, Never>?
     private var dragStart: CGPoint?
     private var dragRect: CGRect?
+    private var selectionDrag: (rect: CGRect, edges: CGPoint)?
     private var selection: CGRect?
     private var pendingSelection: CGRect?
     private var copyAfterSnapshot = false
@@ -243,7 +250,11 @@ final class CaptureSelection: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard selection == nil, pendingSelection == nil, dragStart == nil else { return }
+        guard pendingSelection == nil, dragStart == nil else { return }
+        if selection != nil {
+            updateAdjustmentCursor(at: location(event))
+            return
+        }
         onHover?()
         updateSelectionCursor()
         updateHover(at: location(event))
@@ -292,10 +303,18 @@ final class CaptureSelection: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard selection == nil, pendingSelection == nil else { return }
+        guard pendingSelection == nil else { return }
+        let point = location(event)
+        if let selection {
+            guard let edges = adjustmentEdges(at: point) else { return }
+            toolbar?.closeOptions()
+            selectionDrag = (selection, edges)
+            dragStart = point
+            if edges == .zero, window != nil { NSCursor.closedHand.set() }
+            return
+        }
         onHover?()
         window?.makeFirstResponder(self)
-        let point = location(event)
         if hover == nil { updateHover(at: point) }
         hitTestTask?.cancel()
         dragStart = point
@@ -304,13 +323,26 @@ final class CaptureSelection: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let start = dragStart else { return }
         let end = location(event)
-        guard hypot(end.x - start.x, end.y - start.y) >= 3 || dragRect != nil else { return }
+        let dx = end.x - start.x, dy = end.y - start.y
+        if let selectionDrag, let geometry {
+            guard end != start || selection != selectionDrag.rect else { return }
+            select(geometry.adjusted(selectionDrag.rect, dx: dx, dy: dy, edges: selectionDrag.edges))
+            return
+        }
+        guard hypot(dx, dy) >= 3 || dragRect != nil else { return }
         dragRect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
         guard dragStart != nil else { return }
+        if selectionDrag != nil {
+            mouseDragged(with: event)
+            selectionDrag = nil
+            dragStart = nil
+            updateAdjustmentCursor(at: location(event))
+            return
+        }
         dragStart = nil
         let rect = dragRect ?? hover
         dragRect = nil
@@ -366,6 +398,7 @@ final class CaptureSelection: NSView {
     }
 
     func select(_ rect: CGRect) {
+        guard selection != rect else { return }
         guard let snapshot, let geometry else {
             pendingSelection = rect
             needsDisplay = true
@@ -374,7 +407,6 @@ final class CaptureSelection: NSView {
         let pixels = geometry.pixels(for: rect)
         guard pixels.width >= 1, pixels.height >= 1, let image = snapshot.cropping(to: pixels) else { return }
         if let canvas, let selection {
-            guard selection != rect else { return }
             canvas.updateCrop(image, from: selection, to: rect)
             self.selection = rect
             toolbar?.position(over: rect, pixels: pixels.size)
@@ -420,9 +452,43 @@ final class CaptureSelection: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
+        if let canvas, hit === canvas || hit === self,
+           adjustmentEdges(at: convert(point, from: superview)) != nil { return self }
         guard hit === self, CaptureAnnotationPreferences.current.allowOutside, let canvas,
               let tool = canvas.tool, tool != .autoMosaic else { return hit }
         return canvas
+    }
+
+    private func adjustmentEdges(at point: CGPoint) -> CGPoint? {
+        let margin: CGFloat = 5
+        guard let selection, let canvas, selection.insetBy(dx: -margin, dy: -margin).contains(point) else { return nil }
+        func edge(_ value: CGFloat, min: CGFloat, mid: CGFloat, max: CGFloat) -> CGFloat {
+            if value <= mid, value <= min + margin { return -1 }
+            if value >= mid, value >= max - margin { return 1 }
+            return 0
+        }
+        let edges = CGPoint(x: edge(point.x, min: selection.minX, mid: selection.midX, max: selection.maxX),
+                            y: edge(point.y, min: selection.minY, mid: selection.midY, max: selection.maxY))
+        guard edges != .zero || (canvas.tool == nil && canvas.words.isEmpty) else { return nil }
+        return edges
+    }
+
+    private func updateAdjustmentCursor(at point: CGPoint) {
+        guard window != nil, hitTest(convert(point, to: superview)) === self else { return }
+        guard let edges = adjustmentEdges(at: point) else { NSCursor.arrow.set(); return }
+        let position: NSCursor.FrameResizePosition
+        switch (edges.x, edges.y) {
+        case (-1, -1): position = .topLeft
+        case (0, -1): position = .top
+        case (1, -1): position = .topRight
+        case (-1, 0): position = .left
+        case (1, 0): position = .right
+        case (-1, 1): position = .bottomLeft
+        case (0, 1): position = .bottom
+        case (1, 1): position = .bottomRight
+        default: NSCursor.openHand.set(); return
+        }
+        NSCursor.frameResize(position: position, directions: .all).set()
     }
 
     func cancelPendingWork() {

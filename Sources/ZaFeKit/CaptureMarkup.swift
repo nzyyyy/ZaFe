@@ -980,6 +980,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     func updateCrop(_ image: CGImage, from oldFrame: CGRect, to newFrame: CGRect) {
         finishTextEditing()
         finishDrag()
+        if !words.isEmpty { words = [] }
         vertices = []
         let shouldRecognize = tool == .autoMosaic || recognizingPrivacy || privacyReady
             || document.marks.contains { $0.tool == .autoMosaic }

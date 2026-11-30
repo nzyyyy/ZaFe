@@ -130,13 +130,20 @@ final class CaptureStyleMenuRow: NSButton {
         if chosen { setAccessibilityValue("已选择") }
         toolTip = choice.title
         isBordered = false
-        focusRingType = .exterior
+        focusRingType = .none
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: width).isActive = true
         heightAnchor.constraint(equalToConstant: 32).isActive = true
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        let event = NSApp?.currentEvent?.type
+        focusRingType = event == .keyDown || event == .keyUp ? .exterior : .none
+        return true
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

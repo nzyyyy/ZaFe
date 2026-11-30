@@ -6,16 +6,25 @@ final class CaptureOptions: NSViewController {
     private var actions: [CaptureControlAction] = []
     private let build: (CaptureOptions) -> Void
     private let inspector: Bool
+    private let maximumHeight: CGFloat
     private var picker: ((CaptureOptions) -> Void)?
+    private weak var popover: NSPopover?
     var document: MarkupDocument?
 
-    init(inspector: Bool = false, build: @escaping (CaptureOptions) -> Void) {
+    init(inspector: Bool = false, maximumHeight: CGFloat = 420, build: @escaping (CaptureOptions) -> Void) {
         self.inspector = inspector
+        self.maximumHeight = min(420, maximumHeight)
         self.build = build
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func attach(to popover: NSPopover) {
+        popover.contentViewController = self
+        popover.contentSize = view.frame.size
+        self.popover = popover
+    }
 
     override func loadView() {
         let scroll = NSScrollView()
@@ -38,19 +47,21 @@ final class CaptureOptions: NSViewController {
         fitToRows()
     }
 
-    private func fitToRows(resetScroll: Bool = true) {
+    private func fitToRows() {
         let size = rows.fittingSize
         let minimum: CGFloat = inspector ? 224 : 264
+        let needsScroller = size.height > maximumHeight
         rows.frame = CGRect(origin: .zero, size: CGSize(width: max(minimum, size.width), height: size.height))
-        preferredContentSize = CGSize(width: rows.frame.width + (size.height > 420 ? 14 : 0), height: min(420, size.height))
+        preferredContentSize = CGSize(width: rows.frame.width + (needsScroller ? 14 : 0), height: min(maximumHeight, size.height))
         view.frame.size = preferredContentSize
+        popover?.contentSize = preferredContentSize
         if let scroll = view as? NSScrollView {
-            scroll.hasVerticalScroller = size.height > 420
-            if resetScroll {
-                let y = rows.isFlipped ? 0 : max(0, size.height - preferredContentSize.height)
-                scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
-                scroll.reflectScrolledClipView(scroll.contentView)
-            }
+            scroll.hasVerticalScroller = needsScroller
+            scroll.tile()
+            let clip = scroll.contentView
+            let y = rows.isFlipped ? 0 : max(0, rows.frame.height - clip.bounds.height)
+            clip.scroll(to: CGPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
         }
     }
 

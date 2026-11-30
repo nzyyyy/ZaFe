@@ -327,7 +327,8 @@ final class CaptureTools {
         ocrTask = Task { [weak self, weak canvas, weak host] in
             do {
                 let words = try await CaptureOCR.recognize(image)
-                guard !Task.isCancelled, let self, let canvas, let host, host.isVisible, canvas.window === host else { return }
+                guard !Task.isCancelled, let self, let canvas, let host, host.isVisible,
+                      canvas.window === host, canvas.document.image === image else { return }
                 guard !words.isEmpty else {
                     showError(CaptureFailure.export("没有识别到文字。"), host: host)
                     return
@@ -340,7 +341,9 @@ final class CaptureTools {
                 }
                 host.makeFirstResponder(canvas)
             } catch {
-                if !Task.isCancelled, host?.isVisible == true { self?.showError(error, host: host) }
+                if !Task.isCancelled, host?.isVisible == true, canvas?.document.image === image {
+                    self?.showError(error, host: host)
+                }
             }
         }
     }
