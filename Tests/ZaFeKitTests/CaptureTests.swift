@@ -36,6 +36,14 @@ struct CaptureTests {
         #expect(DesktopFloatingBall.edgeFrame(aboveDock, on: display, avoiding: [], visible: 8) == aboveDock)
     }
 
+    @Test @MainActor func legacyDisplayCaptureValidatesImageGeometry() throws {
+        let image = try Self.image(width: 200, height: 100)
+        #expect(LegacyDisplayCapture.matches(image, frame: CGRect(x: 0, y: 0, width: 100, height: 50)))
+        #expect(!LegacyDisplayCapture.matches(image, frame: CGRect(x: 0, y: 0, width: 50, height: 100)))
+        #expect(!LegacyDisplayCapture.matches(image, frame: .zero))
+        #expect(LegacyDisplayCapture.capture([]) == nil)
+    }
+
     @Test @MainActor func desktopFloatingBallValidatesDroppedImageFiles() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

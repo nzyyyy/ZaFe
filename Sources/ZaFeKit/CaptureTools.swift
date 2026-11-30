@@ -16,10 +16,17 @@ final class CaptureTools {
     private var recorder: CaptureRecording?
     private var playbacks: [URL: RecordingPlayback] = [:]
     private var annotationSettingsWindow: NSWindow?
-    var prepareCapture: (() -> Void)?
+    private var isPreparing = false
+    var prepareCapture: (() -> Bool)?
     var onCaptureActivityChanged: (() -> Void)?
-    var canStartCapture: Bool { panels.isEmpty && captureTask == nil && recorder == nil }
-    var isCapturing: Bool { !panels.isEmpty || (recorder.map { $0.phase != .ready } ?? false) }
+    var canStartCapture: Bool { panels.isEmpty && captureTask == nil && !isPreparing && recorder == nil }
+    var isCapturing: Bool { isPreparing || !panels.isEmpty || (recorder.map { $0.phase != .ready } ?? false) }
+
+    private struct Overlay {
+        let screen: NSScreen
+        let panel: CapturePanel
+        let selection: CaptureSelection
+    }
 
     init(store: LibraryStore, clipboard: ClipboardMonitor, pasteboard: NSPasteboard) {
         self.store = store
@@ -31,7 +38,7 @@ final class CaptureTools {
     }
 
     func begin(returnTo fallback: NSRunningApplication? = nil) {
-        if !panels.isEmpty || captureTask != nil {
+        if !panels.isEmpty || captureTask != nil || isPreparing {
             endSelection(restoreFocus: true)
             return
         }
@@ -43,71 +50,101 @@ final class CaptureTools {
         let current = NSWorkspace.shared.frontmostApplication
         if current?.processIdentifier == ProcessInfo.processInfo.processIdentifier { returnApplication = fallback }
         else { returnApplication = current }
-        prepareCapture?()
+
+        isPreparing = true
+        NSCursor.crosshair.set()
+        onCaptureActivityChanged?()
+        let safeForLegacy = prepareCapture?() ?? true
         let windows = Self.visibleWindows()
         let smartSelectionEnabled = store.settings.smartSelectionEnabled
         let mouse = NSEvent.mouseLocation
-        var overlays: [(screen: NSScreen, panel: CapturePanel, selection: CaptureSelection)] = []
+        var overlays: [Overlay] = []
         for screen in NSScreen.screens {
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { continue }
             let selection = CaptureSelection(displayID: id, frame: screen.frame, windowRects: windows,
                                              smartSelectionEnabled: smartSelectionEnabled)
-            overlays.append((screen, makePanel(frame: screen.frame, selection: selection), selection))
+            overlays.append(Overlay(screen: screen, panel: makePanel(frame: screen.frame, selection: selection),
+                                    selection: selection))
         }
         guard !overlays.isEmpty else {
+            isPreparing = false
+            NSCursor.arrow.set()
+            onCaptureActivityChanged?()
             returnApplication = nil
             showError(CaptureFailure.displayUnavailable)
             return
         }
         if let index = overlays.firstIndex(where: { $0.screen.frame.contains(mouse) }) { overlays.swapAt(0, index) }
         panels = overlays.map(\.panel)
-        onCaptureActivityChanged?()
-        for panel in panels { panel.orderFrontRegardless() }
-        let first = overlays[0]
-        focus(first.panel, selection: first.selection)
-        first.selection.updateHover(at: first.selection.convert(first.panel.mouseLocationOutsideOfEventStream, from: nil))
+
+        if safeForLegacy, !hasVisibleAuxiliaryWindows,
+           let snapshots = LegacyDisplayCapture.capture(overlays.map {
+               LegacyDisplayCapture.Target(displayID: $0.selection.displayID, frame: $0.screen.frame)
+           }) {
+            present(overlays, snapshots: snapshots)
+            return
+        }
 
         captureTask = Task { [weak self] in
             guard let self else { return }
             defer { captureTask = nil }
-            do {
-                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                let pid = ProcessInfo.processInfo.processIdentifier
-                let ownApps = content.applications.filter { $0.processID == pid }
-                let ownWindows = content.windows.filter { $0.owningApplication?.processID == pid }
-                var captured = false
-                for (screen, panel, selection) in overlays {
-                    try Task.checkCancellation()
-                    if selected != nil { break }
-                    guard let display = content.displays.first(where: { $0.displayID == selection.displayID }) else {
-                        selection.cancelPendingWork()
-                        panel.orderOut(nil)
-                        panels.removeAll { $0 === panel }
-                        continue
-                    }
-                    let config = SCStreamConfiguration()
-                    config.width = Int((screen.frame.width * screen.backingScaleFactor).rounded())
-                    config.height = Int((screen.frame.height * screen.backingScaleFactor).rounded())
-                    config.showsCursor = false
-                    let filter = ownApps.isEmpty ? SCContentFilter(display: display, excludingWindows: ownWindows)
-                        : SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
-                    let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                    try Task.checkCancellation()
-                    captured = true
-                    panel.backgroundColor = .black
-                    panel.isOpaque = true
-                    selection.installSnapshot(image)
+            await captureWithScreenCaptureKit(overlays)
+        }
+    }
+
+    private var hasVisibleAuxiliaryWindows: Bool {
+        annotationSettingsWindow?.isVisible == true
+            || pins.hasVisibleWindows
+            || playbacks.values.contains(where: \.isVisible)
+    }
+
+    private func present(_ overlays: [Overlay], snapshots: [CGDirectDisplayID: CGImage]) {
+        panels = overlays.map(\.panel)
+        for overlay in overlays {
+            guard let image = snapshots[overlay.selection.displayID] else { continue }
+            overlay.panel.backgroundColor = .black
+            overlay.panel.isOpaque = true
+            overlay.selection.installSnapshot(image)
+        }
+        isPreparing = false
+        for panel in panels { panel.orderFrontRegardless() }
+        let first = overlays[0]
+        focus(first.panel, selection: first.selection)
+        first.selection.updateHover(at: first.selection.convert(first.panel.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    private func captureWithScreenCaptureKit(_ overlays: [Overlay]) async {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let pid = ProcessInfo.processInfo.processIdentifier
+            let ownApps = content.applications.filter { $0.processID == pid }
+            let ownWindows = content.windows.filter { $0.owningApplication?.processID == pid }
+            var snapshots: [CGDirectDisplayID: CGImage] = [:]
+            var available: [Overlay] = []
+            for overlay in overlays {
+                try Task.checkCancellation()
+                guard let display = content.displays.first(where: { $0.displayID == overlay.selection.displayID }) else {
+                    overlay.selection.cancelPendingWork()
+                    overlay.panel.orderOut(nil)
+                    continue
                 }
-                guard captured else { throw CaptureFailure.displayUnavailable }
-                if selected == nil, !panels.contains(where: \.isKeyWindow), let panel = panels.first,
-                   let selection = panel.contentView as? CaptureSelection {
-                    focus(panel, selection: selection)
-                }
-            } catch {
-                if !Task.isCancelled {
-                    endSelection(restoreFocus: true)
-                    showError(error)
-                }
+                let config = SCStreamConfiguration()
+                config.width = Int((overlay.screen.frame.width * overlay.screen.backingScaleFactor).rounded())
+                config.height = Int((overlay.screen.frame.height * overlay.screen.backingScaleFactor).rounded())
+                config.showsCursor = false
+                let filter = ownApps.isEmpty ? SCContentFilter(display: display, excludingWindows: ownWindows)
+                    : SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                try Task.checkCancellation()
+                snapshots[overlay.selection.displayID] = image
+                available.append(overlay)
+            }
+            guard !available.isEmpty else { throw CaptureFailure.displayUnavailable }
+            present(available, snapshots: snapshots)
+        } catch {
+            if !Task.isCancelled {
+                endSelection(restoreFocus: true)
+                showError(error)
             }
         }
     }
@@ -177,7 +214,9 @@ final class CaptureTools {
     }
 
     private func endSelection(restoreFocus: Bool) {
+        let wasPreparing = isPreparing || captureTask != nil
         captureTask?.cancel()
+        isPreparing = false
         let closing = panels
         panels.removeAll()
         selected = nil
@@ -189,14 +228,14 @@ final class CaptureTools {
             panel.orderOut(nil)
         }
         if restoreFocus {
-            if captureTask != nil || !closing.isEmpty { NSCursor.arrow.set() }
+            if wasPreparing || !closing.isEmpty { NSCursor.arrow.set() }
             if let previous, !previous.isTerminated { previous.activate() }
         }
         onCaptureActivityChanged?()
     }
 
     func otherApplicationActivated(_ processID: pid_t) {
-        guard !panels.isEmpty, processID != returnApplication?.processIdentifier else { return }
+        guard !panels.isEmpty || isPreparing, processID != returnApplication?.processIdentifier else { return }
         endSelection(restoreFocus: false)
     }
 

@@ -78,8 +78,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         super.init()
         nextResponder = NSApp
         captureTools.prepareCapture = { [weak self] in
-            guard let self, self.panel?.isVisible == true else { return }
+            guard let self else { return false }
             self.closeQuickPanel(returnFocus: false)
+            self.floatingBall?.hide()
+            return !(self.panel?.isVisible ?? false)
+                && !(self.mainWindow?.isVisible ?? false)
+                && !(self.settingsWindow?.isVisible ?? false)
+                && !(self.notePreviewWindow?.isVisible ?? false)
         }
         captureTools.onCaptureActivityChanged = { [weak self] in self?.updateDesktopFloatingBall() }
         hotKey.onPress = { [weak self] in self?.performShortcut($0) }

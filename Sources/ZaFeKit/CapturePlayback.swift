@@ -178,6 +178,7 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
     private(set) var exporting = false
     private(set) var lastExport: URL?
     @ObservationIgnored private var window: NSWindow?
+    var isVisible: Bool { window?.isVisible == true }
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     var onClose: (() -> Void)?
