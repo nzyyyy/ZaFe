@@ -7,7 +7,7 @@ import Testing
 
 @Suite
 struct CaptureTests {
-    @Test @MainActor func desktopFloatingBallStaysReachableAndOnlyTucksAtAnExposedEdge() {
+    @Test @MainActor func desktopFloatingBallCollapsesToASliverOnlyAtAnExposedEdge() {
         let display = CGRect(x: -1200, y: -100, width: 1200, height: 800)
         let visible = CGRect(x: -1200, y: -60, width: 1200, height: 740)
         let point = CGPoint(x: -1168, y: 200)
@@ -15,12 +15,25 @@ struct CaptureTests {
         #expect(DesktopFloatingBall.fittedCenter(point, in: visible, snapping: true) == CGPoint(x: -1179, y: 200))
         #expect(DesktopFloatingBall.fittedCenter(CGPoint(x: 20, y: 900), in: visible) == CGPoint(x: -21, y: 659))
         let ball = CGRect(x: -1200, y: 179, width: 42, height: 42)
-        let tucked = DesktopFloatingBall.idleFrame(ball, on: display, avoiding: [])
-        #expect(tucked.intersection(display).width == 28)
+        let left = DesktopFloatingBall.edgeFrame(ball, on: display, avoiding: [], visible: 8)
+        #expect(left.maxX == display.minX + 8)
+        #expect(left.intersection(display).width == 8)
         let neighbor = CGRect(x: -2120, y: -100, width: 920, height: 800)
-        #expect(DesktopFloatingBall.idleFrame(ball, on: display, avoiding: [neighbor]) == ball)
+        #expect(DesktopFloatingBall.edgeFrame(ball, on: display, avoiding: [neighbor], visible: 8) == ball)
+        let right = DesktopFloatingBall.edgeFrame(CGRect(x: display.maxX - 42, y: 179, width: 42, height: 42),
+                                                  on: display, avoiding: [], visible: 8)
+        #expect(right.minX == display.maxX - 8)
+        #expect(right.intersection(display).width == 8)
+        let top = DesktopFloatingBall.edgeFrame(CGRect(x: -400, y: display.maxY - 42, width: 42, height: 42),
+                                                on: display, avoiding: [], visible: 8)
+        #expect(top.minY == display.maxY - 8)
+        #expect(top.intersection(display).height == 8)
+        let bottom = DesktopFloatingBall.edgeFrame(CGRect(x: -400, y: display.minY, width: 42, height: 42),
+                                                   on: display, avoiding: [], visible: 8)
+        #expect(bottom.maxY == display.minY + 8)
+        #expect(bottom.intersection(display).height == 8)
         let aboveDock = CGRect(x: -400, y: visible.minY, width: 42, height: 42)
-        #expect(DesktopFloatingBall.idleFrame(aboveDock, on: display, avoiding: []) == aboveDock)
+        #expect(DesktopFloatingBall.edgeFrame(aboveDock, on: display, avoiding: [], visible: 8) == aboveDock)
     }
 
     @Test @MainActor func desktopFloatingBallValidatesDroppedImageFiles() throws {

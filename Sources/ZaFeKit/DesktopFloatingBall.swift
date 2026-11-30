@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 final class DesktopFloatingBall: NSPanel {
     private static let diameter: CGFloat = 42
     private static let toolbarWidth: CGFloat = 186
+    private static let edgeSliver: CGFloat = 8
+    private static let slideDuration: TimeInterval = 0.18
     private static let positionKey = "desktopFloatingBallPosition"
 
     var onAction: ((HotKeyAction) -> Void)?
@@ -141,17 +143,21 @@ final class DesktopFloatingBall: NSPanel {
                        y: fit(point.y, between: bounds.minY, and: bounds.maxY))
     }
 
-    static func idleFrame(_ ball: CGRect, on display: CGRect, avoiding neighbors: [CGRect]) -> CGRect {
-        let edges = [(ball.minX == display.minX, -14.0, 0.0), (ball.maxX == display.maxX, 14.0, 0.0),
-                     (ball.minY == display.minY, 0.0, -14.0), (ball.maxY == display.maxY, 0.0, 14.0)]
-        for (touchesEdge, dx, dy) in edges where touchesEdge {
-            let shifted = ball.offsetBy(dx: dx, dy: dy)
+    static func edgeFrame(_ ball: CGRect, on display: CGRect, avoiding neighbors: [CGRect],
+                          visible sliver: CGFloat) -> CGRect {
+        let depth = max(0, ball.width - sliver)
+        let edges = [(ball.minX == display.minX, CGPoint(x: -depth, y: 0)),
+                     (ball.maxX == display.maxX, CGPoint(x: depth, y: 0)),
+                     (ball.minY == display.minY, CGPoint(x: 0, y: -depth)),
+                     (ball.maxY == display.maxY, CGPoint(x: 0, y: depth))]
+        for (touchesEdge, offset) in edges where touchesEdge {
+            let shifted = ball.offsetBy(dx: offset.x, dy: offset.y)
             if !neighbors.contains(where: { $0.intersects(shifted) }) { return shifted }
         }
         return ball
     }
 
-    private func updateLayout(on screen: NSScreen) {
+    private func updateLayout(on screen: NSScreen, animated: Bool = false) {
         guard let center else { return }
         let visible = screen.visibleFrame
         let anchor = Self.fittedCenter(center, in: visible)
@@ -166,9 +172,18 @@ final class DesktopFloatingBall: NSPanel {
                            width: width, height: diameter)
         if idle && !wide {
             let neighbors = NSScreen.screens.map(\.frame).filter { $0 != screen.frame }
-            frame = Self.idleFrame(frame, on: screen.frame, avoiding: neighbors)
+            frame = Self.edgeFrame(frame, on: screen.frame, avoiding: neighbors, visible: Self.edgeSliver)
         }
-        if self.frame != frame { setFrame(frame, display: true) }
+        if self.frame != frame {
+            if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = Self.slideDuration
+                    animator().setFrame(frame, display: true)
+                }
+            } else {
+                setFrame(frame, display: true)
+            }
+        }
         handle.frame = CGRect(x: handleOrigin, y: 0, width: diameter, height: diameter)
         handle.setAccessibilityLabel(expanded ? "收起桌面工具" : "展开桌面工具")
         let toolOrigin = opensLeft ? 4.0 : diameter + 4
@@ -188,7 +203,7 @@ final class DesktopFloatingBall: NSPanel {
         idleTask?.cancel()
         let wasIdle = idle
         idle = false
-        updateLayout(on: screen)
+        updateLayout(on: screen, animated: wasIdle)
         if wasIdle { fade(to: 1) }
     }
 
@@ -201,7 +216,7 @@ final class DesktopFloatingBall: NSPanel {
             guard let self, isVisible, !frame.contains(NSEvent.mouseLocation), let screen = anchorScreen else { return }
             expanded = false
             idle = true
-            updateLayout(on: screen)
+            updateLayout(on: screen, animated: true)
             fade(to: 0.55)
         }
     }
