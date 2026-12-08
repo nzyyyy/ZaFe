@@ -179,7 +179,7 @@ enum RemoteTranslationService: Equatable, Sendable {
             else { try await YoudaoWebTranslation.translate(job) }
         case .deepL(let useOfficialAPI):
             if useOfficialAPI { TranslationOutput(text: try await DeepLTranslation.translate(job)) }
-            else { TranslationOutput(text: try await TranslationWebReader.translate(DeepLTranslation.webPage(for: job))) }
+            else { TranslationOutput(text: try await DeepLWebTranslation.translate(job)) }
         }
     }
 }
@@ -460,7 +460,7 @@ enum TranslationHTTP {
 }
 
 enum OnlineTranslationError: LocalizedError, Equatable {
-    case missingKey, keychain, authentication, rateLimited, server, emptyResult, unsupportedLanguages, textTooLong, quota, webUnavailable
+    case missingKey, keychain, authentication, rateLimited, server, emptyResult, unsupportedLanguages, textTooLong, quota
 
     var errorDescription: String? {
         switch self {
@@ -473,7 +473,6 @@ enum OnlineTranslationError: LocalizedError, Equatable {
         case .unsupportedLanguages: "此引擎无法翻译这组语言，请更换源语言或目标语言。"
         case .textTooLong: "原文超过此引擎的单次长度限制，请分段翻译。"
         case .quota: "在线服务账号额度不足，请检查服务账户。"
-        case .webUnavailable: "免密钥服务未返回译文。可以重试，或在设置中使用官方 API。"
         }
     }
 }

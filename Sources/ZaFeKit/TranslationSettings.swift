@@ -233,11 +233,11 @@ struct TranslationEngineSettings: View {
         case .youdao:
             settings.youdaoUsesOfficialAPI
                 ? (settings.youdaoTranslationConfigured ? "官方 API" : "缺少密钥")
-                : "网页"
+                : "免密钥"
         case .deepL:
             settings.deepLUsesOfficialAPI
                 ? (settings.deepLTranslationConfigured ? "官方 API" : "缺少密钥")
-                : "网页"
+                : "免密钥"
         }
     }
 }
@@ -336,7 +336,7 @@ private struct TranslationEngineDetail: View {
                         .labelsHidden().textFieldStyle(.roundedBorder)
                 }
             } else {
-                Text("免密钥模式使用 DeepL 网页翻译，速度较慢，且可能受网页改版影响。")
+                Text("免密钥模式使用 DeepL 匿名接口，无需 API Key。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -365,7 +365,7 @@ private struct TranslationEngineDetail: View {
                 Text("需要单独开通词典 API。配置后，单词和短语会优先查词。")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("免密钥模式使用有道网页服务，自动查词或翻译。")
+                Text("免密钥模式使用有道匿名接口，自动查词或翻译。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

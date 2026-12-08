@@ -35,25 +35,6 @@ enum DeepLTranslation {
         return try result(from: data, status: status)
     }
 
-    static func webPage(for job: TranslationJob) throws -> TranslationWebPage {
-        var address = URLComponents()
-        address.scheme = "https"
-        address.host = "www.deepl.com"
-        address.path = "/en/translator"
-        let target = languageCode(job.target, isTarget: true).lowercased()
-        guard let source = job.source else {
-            guard let url = address.url else { throw OnlineTranslationError.server }
-            return TranslationWebPage(url: url, input: .init(text: job.text, source: "autodetect", target: target))
-        }
-        let escapedText = job.text.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "/", with: "\\/")
-            .replacingOccurrences(of: "|", with: "\\|")
-        guard let encodedText = TranslationWebPage.encodeComponent(escapedText) else { throw OnlineTranslationError.server }
-        address.percentEncodedFragment = "\(languageCode(source, isTarget: false).lowercased())/\(target)/\(encodedText)"
-        guard let url = address.url else { throw OnlineTranslationError.server }
-        return TranslationWebPage(url: url)
-    }
-
     static func result(from data: Data, status: Int?) throws -> String {
         switch status {
         case 400: throw OnlineTranslationError.unsupportedLanguages

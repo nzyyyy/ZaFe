@@ -1,6 +1,5 @@
 import AppKit
 import Testing
-import WebKit
 @testable import ZaFeKit
 
 @MainActor
@@ -205,83 +204,100 @@ struct TranslationTests {
         #expect(throws: OnlineTranslationError.quota) { try DeepLTranslation.result(from: Data(), status: 456) }
     }
 
-    @Test func deepLWithoutCredentialsUsesThePublicPageWithEncodedText() throws {
-        let job = TranslationJob(text: #"a/b?c#d|e\f"#, source: .init(identifier: "en"), target: .init(identifier: "en-GB"), engine: .deepL)
-        let page = try DeepLTranslation.webPage(for: job)
-        #expect(page.url.host == "www.deepl.com")
-        #expect(page.url.path == "/en/translator")
-        #expect(page.url.absoluteString.hasSuffix("#en/en-gb/a%5C%2Fb%3Fc%23d%5C%7Ce%5C%5Cf"))
-        let auto = TranslationJob(text: "apple", source: nil, target: target, engine: .deepL)
-        let autoPage = try DeepLTranslation.webPage(for: auto)
-        #expect(autoPage.url.fragment == nil)
-        #expect(autoPage.input?.text == "apple")
-        #expect(autoPage.input?.source == "autodetect")
-        #expect(autoPage.input?.target == "zh-hans")
+    @Test func deepLWithoutCredentialsUsesTheOneshotEndpoint() throws {
+        let job = TranslationJob(text: "您好", source: .init(identifier: "zh-Hant"),
+                                 target: .init(identifier: "en-GB"), engine: .deepL)
+        let request = DeepLWebTranslation.request(for: job, appVersion: "26.60",
+                                                  instanceID: "instance", sessionID: "session")
+        #expect(request.url?.absoluteString == "https://oneshot-free.www.deepl.com/v1/translate")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "None")
+        #expect(request.value(forHTTPHeaderField: "x-app-instance-id") == "instance")
+        #expect(request.value(forHTTPHeaderField: "x-app-session-id") == "session")
+        let bodyData = try #require(request.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+        #expect(body["text"] as? [String] == ["您好"])
+        #expect(body["source_lang"] as? String == "zh")
+        #expect(body["target_lang"] as? String == "en-GB")
+        #expect(body["usage_type"] as? String == "translate")
+        let application = try #require(body["app_information"] as? [String: Any])
+        #expect(application["os"] as? String == "iOS")
+        #expect(application["app_version"] as? String == "26.60")
+        #expect(application["instance_id"] as? String == "instance")
+
+        let automatic = TranslationJob(text: "apple", source: nil, target: target, engine: .deepL)
+        let automaticRequest = DeepLWebTranslation.request(for: automatic, appVersion: "26.60",
+                                                           instanceID: "instance", sessionID: "session")
+        let automaticData = try #require(automaticRequest.httpBody)
+        let automaticBody = try #require(JSONSerialization.jsonObject(with: automaticData) as? [String: Any])
+        #expect(automaticBody["source_lang"] == nil)
+        #expect(automaticBody["target_lang"] as? String == "zh-Hans")
+
+        #expect(try DeepLWebTranslation.result(from: Data(#"{"translations":[{"text":"你好"}]}"#.utf8), status: 200) == "你好")
+        #expect(throws: OnlineTranslationError.rateLimited) { try DeepLWebTranslation.result(from: Data(), status: 429) }
+        #expect(throws: OnlineTranslationError.quota) { try DeepLWebTranslation.result(from: Data(), status: 456) }
     }
 
-    @Test func youdaoWithoutCredentialsReturnsDictionaryOrTranslatedText() async throws {
+    @Test func youdaoWithoutCredentialsUsesSignedWebEndpoints() async throws {
+        let key = YoudaoWebTranslation.Key(secretKey: "secret", aesKey: "test-aes-key", aesIv: "test-aes-iv")
+        let entry = Data(#"""
+            {"ec":{"exam_type":["CET4","考研"],"word":{"return-phrase":"run into","usphone":"rʌn","ukphone":"rʌn UK",
+            "trs":[{"pos":"v.","tran":"偶然遇见"}],"wfs":[{"wf":{"name":"过去式","value":"ran into"}}]}},
+            "web_trans":{"web-translation":[{"key":"run into trouble","trans":[{"value":"遇到麻烦"}]},
+            {"key":"Run Into","trans":[{"value":"重复词条"}]}]}}
+            """#.utf8)
         let word = TranslationJob(text: "run into", source: .init(identifier: "en"), target: target, engine: .youdao)
-        let entry = Data("""
-            <html><body><div id="phrsListTab">
-            <h2><span class="keyword">run into</span>
-            <span class="pronounce">英 <span class="phonetic">[rʌn]</span></span>
-            <span class="pronounce">美 <span class="phonetic">[rʌn US]</span></span></h2>
-            <div class="trans-container"><ul><li>偶然遇见 &amp; 碰到；撞上</li></ul>
-            <p class="additional">[ 过去式 ran into 过去分词 run into ]</p></div>
-            </div><div id="webPhrase"><p class="wordGroup">
-            <span class="contentTitle"><a>run into trouble</a></span>遇到麻烦
-            </p></div><div id="collinsResult"><span class="via rank">CET4 TEM4</span></div>
-            </body></html>
-            """.utf8)
-        let found = YoudaoWebProbe(dictionaryReply: entry)
-        let lookupResult = try await YoudaoWebTranslation.translate(word, send: found.send, translatePage: found.translatePage)
-        let dictionary = try #require(lookupResult.dictionary)
+        let probe = YoudaoWebProbe(dictionaryReply: entry)
+        let output = try await YoudaoWebTranslation.translate(word, send: probe.send, key: key)
+        let dictionary = try #require(output.dictionary)
         #expect(dictionary.word == "run into")
-        #expect(dictionary.summary == "偶然遇见 & 碰到")
-        #expect(dictionary.pronunciation.map(\.language) == ["en-GB", "en-US"])
-        #expect(dictionary.forms == [.init(label: "过去式", text: "ran into"), .init(label: "过去分词", text: "run into")])
+        #expect(dictionary.definitions == ["v. 偶然遇见"])
+        #expect(dictionary.pronunciation.map(\.language) == ["en-US", "en-GB"])
+        #expect(dictionary.forms == [.init(label: "过去式", text: "ran into")])
+        #expect(dictionary.tags == ["CET4", "考研"])
         #expect(dictionary.phrases == [.init(label: "run into trouble", text: "遇到麻烦")])
-        #expect(dictionary.tags == ["CET4", "TEM4"])
-        #expect(lookupResult.text.contains("偶然遇见 & 碰到；撞上"))
-        let lookupURL = "https://dict.youdao.com/w/eng/run%20into/"
-        #expect(await found.addresses == [lookupURL])
-        #expect(await found.pageInputs.isEmpty)
+        #expect(dictionary.sourceURL?.host == "dict.youdao.com")
+        #expect(await probe.paths.contains("/jsonapi_s"))
+        let dictionaryForm = try #require(await probe.forms.first { $0.contains("keyfrom=webfanyi.webmain") })
+        #expect(dictionaryForm.contains("q=run%20into"))
+        #expect(dictionaryForm.contains("le=en"))
+        #expect(dictionaryForm.contains("client=webmain"))
+        #expect(dictionaryForm.contains("sign="))
 
-        let missing = YoudaoWebProbe(dictionaryReply: Data("<html><body>无词条</body></html>".utf8))
-        let fallBack = try await YoudaoWebTranslation.translate(word, send: missing.send, translatePage: missing.translatePage)
-        #expect(fallBack == TranslationOutput(text: "网页译文"))
-        #expect(await missing.addresses == [lookupURL])
-        #expect(await missing.pageInputs.map(\.text) == ["run into"])
+        let missing = YoudaoWebProbe(dictionaryReply: Data("{}".utf8))
+        let fallback = try await YoudaoWebTranslation.translate(word, send: missing.send, key: key)
+        #expect(fallback == TranslationOutput(text: "你好"))
+        #expect(await Set(missing.paths) == ["/jsonapi_s", "/webtranslate"])
 
         let sentence = TranslationJob(text: "This is a test? a+b&c=d", source: .init(identifier: "en"),
                                       target: .init(identifier: "ja"), engine: .youdao)
         let direct = YoudaoWebProbe(dictionaryReply: Data())
-        let result = try await YoudaoWebTranslation.translate(sentence, send: direct.send, translatePage: direct.translatePage)
-        #expect(result == TranslationOutput(text: "网页译文"))
-        #expect(await direct.addresses.isEmpty)
-        let input = try #require(await direct.pageInputs.first)
-        #expect(input.text == sentence.text)
-        #expect(input.source == "en")
-        #expect(input.target == "ja")
+        let result = try await YoudaoWebTranslation.translate(sentence, send: direct.send, key: key)
+        #expect(result == TranslationOutput(text: "你好"))
+        #expect(await direct.paths == ["/webtranslate"])
+        let translationForm = try #require(await direct.forms.first)
+        #expect(translationForm.contains("i=This%20is%20a%20test%3F%20a%2Bb%26c%3Dd"))
+        #expect(translationForm.contains("from=en"))
+        #expect(translationForm.contains("to=ja"))
+        #expect(translationForm.contains("dictResult=false"))
     }
 
-    @Test func webTranslationReadsOnlyTheProviderResultField() async throws {
-        let view = WKWebView()
-        let url = try #require(URL(string: "https://www.deepl.com/en/translator"))
-        view.loadHTMLString("""
-            <div data-testid="translator-source-input"><div data-content>Source</div></div>
-            <div data-testid="translator-target-input"><div data-content>译文</div></div>
-            <div>广告和错误提示</div>
-            """, baseURL: url)
-        let page = TranslationWebPage(url: url)
-        for _ in 0..<100 {
-            if let text = try? await TranslationWebReader.translatedText(in: view, page: page) {
-                #expect(text == "译文")
-                return
-            }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        Issue.record("The WebKit fixture did not expose the translation field")
+    @Test func youdaoWebKeyRequestUsesTheCurrentSignature() throws {
+        let request = YoudaoWebTranslation.keyRequest(timestamp: "1700000000000")
+        let url = try #require(request.url)
+        #expect(url.host == "dict.youdao.com")
+        #expect(url.path == "/webtranslate/key")
+        let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        let values = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+        #expect(values["keyid"] == "webfanyi-key-getter-2025")
+        #expect(values["appVersion"] == "12.0.0")
+        #expect(values["mysticTime"] == "1700000000000")
+        #expect(values["sign"] == "9c5bf90157ff18d57f0c4a0b7c4afbdb")
+        #expect(values["pointParam"] == "client,mysticTime,product")
+        let reply = Data(#"{"data":{"secretKey":"s","aesKey":"k","aesIv":"i"},"code":0,"msg":"OK"}"#.utf8)
+        let key = try YoudaoWebTranslation.keyResult(from: reply, status: 200)
+        #expect(key.secretKey == "s" && key.aesKey == "k" && key.aesIv == "i")
+        #expect(throws: OnlineTranslationError.server) { try YoudaoWebTranslation.keyResult(from: Data(#"{"code":1}"#.utf8), status: 200) }
     }
 
     @Test func youdaoSignsLongInputAndFormEncodesLiteralPlus() throws {
@@ -381,19 +397,25 @@ private actor YoudaoProbe {
 
 private actor YoudaoWebProbe {
     let dictionaryReply: Data
-    private(set) var addresses: [String] = []
-    private(set) var pageInputs: [TranslationWebPage.Input] = []
+    /// `{"code":0,"translateResult":[[{"tgt":"你好","src":"hello"}]]}` encrypted with
+    /// MD5("test-aes-key") / MD5("test-aes-iv") using AES-128-CBC.
+    private let translationReply = "Ui95AJw68Q_F99IuSGQgqgCk6h47wra2igbNKQ7sfjl3N1uJgngeAjdBKC2JSH2YdU0HSHaf7JHiwpauAwCSgg"
+    private(set) var paths: [String] = []
+    private(set) var forms: [String] = []
 
     init(dictionaryReply: Data) { self.dictionaryReply = dictionaryReply }
 
     func send(_ request: URLRequest) async -> (Data, Int?) {
-        addresses.append(request.url?.absoluteString ?? "")
-        return (dictionaryReply, 200)
-    }
-
-    func translatePage(_ page: TranslationWebPage) async throws -> String {
-        guard let input = page.input else { throw OnlineTranslationError.webUnavailable }
-        pageInputs.append(input)
-        return "网页译文"
+        let path = request.url?.path ?? ""
+        paths.append(path)
+        if let body = request.httpBody { forms.append(String(decoding: body, as: UTF8.self)) }
+        switch path {
+        case "/jsonapi_s":
+            return (dictionaryReply, 200)
+        case "/webtranslate":
+            return (Data(translationReply.utf8), 200)
+        default:
+            return (Data(#"{"data":{"secretKey":"s","aesKey":"test-aes-key","aesIv":"test-aes-iv"},"code":0}"#.utf8), 200)
+        }
     }
 }
