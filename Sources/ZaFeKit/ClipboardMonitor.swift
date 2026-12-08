@@ -108,6 +108,17 @@ final class ClipboardMonitor {
         return nil
     }
 
+    func readTranslationText() throws -> String? {
+        if accessPolicy() == .denied { throw CocoaError(.fileReadNoPermission) }
+        defer { updateAccessState() }
+        return pasteboard.string(forType: .string)
+    }
+
+    func copyTranslation(_ text: String) throws {
+        try write([text as NSString])
+        tracker.didWrite(changeCount: pasteboard.changeCount)
+    }
+
     func copyCapture(_ payload: ClipboardPayload) throws {
         let objects: [NSPasteboardWriting]
         switch payload {

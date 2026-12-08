@@ -5,15 +5,20 @@ import ServiceManagement
 
 enum HotKeyAction: UInt32, CaseIterable, Identifiable {
     case quickPanel = 1, screenshot, pinClipboard, restorePin
+    case translateInput, translateClipboard, translateSelection
 
     var id: UInt32 { rawValue }
     static let captureActions: [Self] = [.screenshot, .pinClipboard, .restorePin]
+    static let translationActions: [Self] = [.translateInput, .translateClipboard, .translateSelection]
     var title: String {
         switch self {
         case .quickPanel: "快捷面板"
         case .screenshot: "开始截图"
         case .pinClipboard: "贴剪贴板"
         case .restorePin: "恢复最近贴图"
+        case .translateInput: "输入翻译"
+        case .translateClipboard: "剪贴板翻译"
+        case .translateSelection: "划词翻译"
         }
     }
 
@@ -23,6 +28,9 @@ enum HotKeyAction: UInt32, CaseIterable, Identifiable {
         case .screenshot: HotKeyCombination(code: 18, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧1")
         case .pinClipboard: HotKeyCombination(code: 19, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧2")
         case .restorePin: HotKeyCombination(code: 20, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧3")
+        case .translateInput: HotKeyCombination(code: UInt32(kVK_ANSI_4), modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧4")
+        case .translateClipboard: HotKeyCombination(code: UInt32(kVK_ANSI_5), modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧5")
+        case .translateSelection: HotKeyCombination(code: UInt32(kVK_ANSI_6), modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧6")
         }
     }
 }
@@ -66,6 +74,8 @@ final class GlobalHotKey {
         if let old = references[action] { UnregisterEventHotKey(old.reference) }
         references[action] = (candidate, shortcut, nextID)
     }
+
+    func registeredShortcut(for action: HotKeyAction) -> HotKeyCombination? { references[action]?.shortcut }
 
     func stop() {
         for binding in references.values { UnregisterEventHotKey(binding.reference) }

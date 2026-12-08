@@ -256,14 +256,25 @@ final class AppSettings {
     var quickPanelTransparency: Double { didSet { defaults.set(quickPanelTransparency, forKey: "quickPanelTransparency") } }
     var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
     var smartSelectionEnabled: Bool { didSet { defaults.set(smartSelectionEnabled, forKey: "smartSelectionEnabled") } }
+    var translationTarget: String { didSet { defaults.set(translationTarget, forKey: "translationTarget") } }
+    var translationEngine: TranslationEngine { didSet { defaults.set(translationEngine.rawValue, forKey: "translationEngine") } }
+    var translationBaseURL: String { didSet { defaults.set(translationBaseURL, forKey: "translationBaseURL") } }
+    var translationModel: String { didSet { defaults.set(translationModel, forKey: "translationModel") } }
     private(set) var captureShortcuts: [UInt32: HotKeyCombination] {
         didSet { defaults.set(try? JSONEncoder().encode(captureShortcuts), forKey: "captureShortcuts") }
+    }
+    private var translationShortcuts: [UInt32: HotKeyCombination] {
+        didSet { defaults.set(try? JSONEncoder().encode(translationShortcuts), forKey: "translationShortcuts") }
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")
         smartSelectionEnabled = defaults.object(forKey: "smartSelectionEnabled") as? Bool ?? true
+        translationTarget = defaults.string(forKey: "translationTarget") ?? "zh-Hans"
+        translationEngine = defaults.string(forKey: "translationEngine").flatMap(TranslationEngine.init(rawValue:)) ?? .apple
+        translationBaseURL = defaults.string(forKey: "translationBaseURL") ?? ""
+        translationModel = defaults.string(forKey: "translationModel") ?? ""
         historyDays = defaults.object(forKey: "historyDays").map { _ in min(3650, max(1, defaults.integer(forKey: "historyDays"))) } ?? 30
         historyCount = defaults.object(forKey: "historyCount").map { _ in min(100_000, max(1, defaults.integer(forKey: "historyCount"))) } ?? 1000
         historyMegabytes = defaults.object(forKey: "historyMegabytes").map { _ in min(100_000, max(1, defaults.integer(forKey: "historyMegabytes"))) } ?? 1000
@@ -272,13 +283,19 @@ final class AppSettings {
         hotKeyLabel = defaults.string(forKey: "hotKeyLabel") ?? "⌃⌥Space"
         captureShortcuts = defaults.data(forKey: "captureShortcuts")
             .flatMap { try? JSONDecoder().decode([UInt32: HotKeyCombination].self, from: $0) } ?? [:]
+        translationShortcuts = defaults.data(forKey: "translationShortcuts")
+            .flatMap { try? JSONDecoder().decode([UInt32: HotKeyCombination].self, from: $0) } ?? [:]
         let transparency = defaults.object(forKey: "quickPanelTransparency") as? Double ?? 0.65
         quickPanelTransparency = transparency.isFinite ? min(1, max(0, transparency)) : 0.65
     }
     var limits: HistoryLimits { HistoryLimits(days: historyDays, count: historyCount, bytes: historyMegabytes * 1_000_000) }
+    var onlineTranslationService: OnlineTranslationService? {
+        OnlineTranslationService(baseURL: translationBaseURL, model: translationModel)
+    }
 
     func shortcut(for action: HotKeyAction) -> HotKeyCombination {
         if action == .quickPanel { return HotKeyCombination(code: hotKeyCode, modifiers: hotKeyModifiers, label: hotKeyLabel) }
+        if HotKeyAction.translationActions.contains(action) { return translationShortcuts[action.rawValue] ?? action.defaultShortcut }
         return captureShortcuts[action.rawValue] ?? action.defaultShortcut
     }
 
@@ -287,6 +304,8 @@ final class AppSettings {
             hotKeyCode = shortcut.code
             hotKeyModifiers = shortcut.modifiers
             hotKeyLabel = shortcut.label
+        } else if HotKeyAction.translationActions.contains(action) {
+            translationShortcuts[action.rawValue] = shortcut
         } else {
             captureShortcuts[action.rawValue] = shortcut
         }

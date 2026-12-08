@@ -60,6 +60,23 @@ struct LibraryTests {
         #expect(reloaded.shortcut(for: .screenshot) == replacement)
     }
 
+    @Test func translationShortcutAndPreferencesKeepExistingBindings() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        let capture = HotKeyCombination(code: 22, modifiers: 4608, label: "⌃⇧6")
+        let translation = HotKeyCombination(code: 25, modifiers: 4608, label: "⌃⇧9")
+        settings.setShortcut(capture, for: .screenshot)
+        settings.setShortcut(translation, for: .translateSelection)
+        settings.translationEngine = .online
+        settings.translationTarget = "ja"
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.shortcut(for: .screenshot) == capture)
+        #expect(reloaded.shortcut(for: .translateSelection) == translation)
+        #expect(reloaded.shortcut(for: .translateClipboard).label == "⌃⇧5")
+        #expect(reloaded.translationEngine == .online)
+        #expect(reloaded.translationTarget == "ja")
+    }
+
     @Test func smartSelectionDefaultsOnAndPersistsWhenTurnedOff() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
@@ -406,6 +423,62 @@ struct LibraryTests {
         #expect(pasteboard.string(forType: .string) == urls.map(\.path).joined(separator: "\n"))
     }
 
+    @Test func translationUsesPlainTextAndCopyStaysOutOfClipboardHistory() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let pasteboard = NSPasteboard(name: .init("ZaFeTranslationTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let monitor = ClipboardMonitor(store: store, pasteboard: pasteboard, accessPolicy: { .allowed })
+        #expect(pasteboard.setString("Original text", forType: .string))
+        #expect(try monitor.readTranslationText() == "Original text")
+        #expect(store.records.isEmpty)
+        try monitor.copyTranslation("译文")
+        #expect(pasteboard.string(forType: .string) == "译文")
+        monitor.poll()
+        #expect(store.records.isEmpty)
+        let denied = ClipboardMonitor(store: store, pasteboard: pasteboard, accessPolicy: { .denied })
+        #expect(throws: CocoaError.self) { try denied.readTranslationText() }
+    }
+
+    @Test func translationShortcutsReuseThePanelWithoutSubmittingOnlineText() async throws {
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let pasteboard = NSPasteboard(name: .init("ZaFeTranslationTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        #expect(pasteboard.setString("Original text", forType: .string))
+        library.settings.translationBaseURL = "https://example.test"
+        library.settings.translationModel = "test-model"
+        library.settings.translationEngine = .online
+        let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard)
+        controller.clipboard.stop()
+        defer { controller.stop() }
+
+        controller.performShortcut(.translateClipboard)
+        #expect(controller.translation.model.origin == .clipboard)
+        #expect(controller.translation.model.text == "Original text")
+        #expect(controller.translation.model.job == nil)
+        let panel = try #require(application.windows.first {
+            $0.title == "ZaFe 翻译" && !existingWindows.contains(ObjectIdentifier($0))
+        })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(panel.isKeyWindow)
+        #expect(panel.firstResponder === panel)
+
+        controller.translation.open(.selection, from: nil, menuAnchor: nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(panel.isKeyWindow)
+        #expect(panel.firstResponder === panel)
+
+        controller.performShortcut(.translateInput)
+        #expect(controller.translation.model.origin == .input)
+        #expect(controller.translation.model.text.isEmpty)
+        #expect(pasteboard.string(forType: .string) == "Original text")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(panel.firstResponder is TranslationSourceTextView)
+    }
+
     @Test func quickNotesStayInPanelAndEditingKeysDoNotActivateListActions() throws {
         let application = NSApplication.shared
         let library = try TestLibrary(); defer { library.clean() }
@@ -559,7 +632,8 @@ struct LibraryTests {
             for window in application.windows where !existingWindows.contains(ObjectIdentifier(window)) { window.close() }
         }
         let screen = try #require(NSScreen.main).visibleFrame
-        let target = QuickPanel.constrainedFrame(NSRect(x: screen.midX - 260, y: screen.midY - 240, width: 520, height: 480),
+        let target = QuickPanel.constrainedFrame(NSRect(x: (screen.midX - 260).rounded(.down), y: (screen.midY - 240).rounded(.down),
+                                                        width: 520, height: 480),
                                                 visibleFrames: [screen], fallback: screen)
         do {
             let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard)

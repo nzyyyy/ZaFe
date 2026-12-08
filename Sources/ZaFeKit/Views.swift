@@ -32,7 +32,7 @@ private extension LibraryFilter {
     }
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
     @Entry var quickPanelHover = false
 }
 
@@ -73,7 +73,7 @@ private extension View {
     }
 }
 
-private struct PanelHover: ViewModifier {
+struct PanelHover: ViewModifier {
     @Environment(\.quickPanelHover) private var enabled
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
@@ -992,6 +992,7 @@ struct SettingsView: View {
                     Button("截图标注设置…") { controller.captureTools.openAnnotationSettings() }
                     Button("在系统设置中管理智能选区授权…") { controller.captureTools.openAccessibilitySettings() }
                 }
+                TranslationSettingsSections(controller: controller)
                 Section("普通剪贴板历史") {
                     limitField("保留天数", value: $days, suffix: "天")
                     limitField("最多条目", value: $count, suffix: "条")

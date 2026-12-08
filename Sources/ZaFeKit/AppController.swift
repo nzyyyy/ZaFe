@@ -25,6 +25,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     let loginItems = LoginItemSettings()
     let hotKey = GlobalHotKey()
     let captureTools: CaptureTools
+    let translation: TranslationController
     let temporaryContent: TemporaryContentStore
     var mainFilter: LibraryFilter? = .all
     private var mainPrimarySelection: UUID?
@@ -75,11 +76,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         self.temporaryContent = temporaryContent
         clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard)
         captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
+        translation = TranslationController(settings: settings, clipboard: clipboard)
         super.init()
         nextResponder = NSApp
         captureTools.prepareCapture = { [weak self] in
             guard let self else { return false }
             self.closeQuickPanel(returnFocus: false)
+            self.translation.dismiss(returnFocus: false)
             self.floatingBall?.hide()
             return !(self.panel?.isVisible ?? false)
                 && !(self.mainWindow?.isVisible ?? false)
@@ -124,6 +127,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func stop() {
         savePanelFrame()
+        translation.stop()
         hotKey.stop()
         captureTools.onCaptureActivityChanged = nil
         floatingBall?.hide()
@@ -140,6 +144,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func handleKey(_ event: NSEvent) -> NSEvent? {
         let responder = NSApp.keyWindow?.firstResponder
+        if translation.isKey {
+            if (responder as? NSTextView)?.hasMarkedText() == true { return event }
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            if event.keyCode == 53, modifiers.isEmpty { translation.dismiss(); return nil }
+            if [36, 76].contains(event.keyCode), modifiers == .command { translation.submit(); return nil }
+            return event
+        }
         let isEditingText = responder is NSTextView || responder is NSTextField
         if NSApp.keyWindow === panel {
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
@@ -700,12 +711,19 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         } catch { store.notify(error.localizedDescription); return false }
     }
 
-    func performShortcut(_ action: HotKeyAction) {
+    func performShortcut(_ action: HotKeyAction, sourceApplication: NSRunningApplication? = nil) {
         switch action {
         case .quickPanel: toggleQuickPanel()
         case .screenshot: captureTools.begin(returnTo: previousApplication)
         case .pinClipboard: captureTools.pinClipboard()
         case .restorePin: captureTools.restoreLastPin()
+        case .translateInput, .translateClipboard, .translateSelection:
+            let frontmost = sourceApplication ?? NSWorkspace.shared.frontmostApplication
+            let source = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
+            let origin: TranslationOrigin = action == .translateInput ? .input : (action == .translateClipboard ? .clipboard : .selection)
+            if panel?.isVisible == true { closeQuickPanel(returnFocus: false) }
+            let anchor = statusItem?.button.flatMap { button in button.window?.convertToScreen(button.convert(button.bounds, to: nil)) }
+            translation.open(origin, from: source, menuAnchor: anchor)
         }
     }
 
@@ -780,6 +798,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var dismissStatusDrop: Task<Void, Never>?
     private var statusDragMonitor: Any?
     private var statusDragTracking: Task<Void, Never>?
+    private var statusMenuSource: NSRunningApplication?
 
     public override init() { super.init() }
 
@@ -936,6 +955,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("桌面悬浮球", #selector(toggleDesktopFloatingBall))
         add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough))
         app.addItem(.separator())
+        app.addItem(.sectionHeader(title: "翻译"))
+        for action in HotKeyAction.translationActions {
+            let item = app.addItem(withTitle: action.title, action: #selector(translationCommand(_:)), keyEquivalent: "")
+            item.tag = Int(action.rawValue)
+            item.target = self
+        }
+        app.addItem(.separator())
         add("设置…", #selector(showSettings), key: ",")
         app.addItem(.separator())
         add("退出 ZaFe", #selector(quit), key: "q")
@@ -957,12 +983,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             guard let controller else { return false }
             menuItem.state = controller.settings.desktopFloatingBallEnabled ? .on : .off
         }
+        if menuItem.action == #selector(translationCommand(_:)), let controller,
+           let action = HotKeyAction(rawValue: UInt32(menuItem.tag)) {
+            let suffix = controller.hotKey.registeredShortcut(for: action).map { "    \($0.label)" } ?? ""
+            menuItem.title = action.title + suffix
+        }
         return true
     }
 
     @objc private func statusClicked() {
         if NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem?.button,
            let menu = NSApp.mainMenu?.items.first?.submenu {
+            statusMenuSource = NSWorkspace.shared.frontmostApplication
+            defer { statusMenuSource = nil }
             NSMenu.popUpContextMenu(menu, with: NSApp.currentEvent!, for: button)
         } else { controller?.toggleQuickPanel() }
     }
@@ -977,6 +1010,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func addFiles() { controller?.chooseFiles() }
     @objc private func captureCommand(_ sender: NSMenuItem) {
         if let action = HotKeyAction(rawValue: UInt32(sender.tag)) { controller?.performShortcut(action) }
+    }
+    @objc private func translationCommand(_ sender: NSMenuItem) {
+        guard let action = HotKeyAction(rawValue: UInt32(sender.tag)) else { return }
+        let source = statusMenuSource ?? NSWorkspace.shared.frontmostApplication
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.controller?.performShortcut(action, sourceApplication: source) }
+        }
     }
     @objc private func toggleDesktopFloatingBall() {
         guard let controller else { return }
