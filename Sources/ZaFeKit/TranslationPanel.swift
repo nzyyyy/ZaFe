@@ -7,8 +7,9 @@ import Translation
 
 @MainActor @Observable
 final class TranslationController {
-    private static let normalPanelHeight: CGFloat = 346
-    private static let dictionaryPanelHeight: CGFloat = 510
+    private static let normalPanelHeight: CGFloat = 400
+    private static let minimumPanelHeight: CGFloat = 380
+    private static let maximumPanelHeight: CGFloat = 760
     let model = TranslationModel()
     let settings: AppSettings
     private(set) var issue: Issue?
@@ -19,6 +20,7 @@ final class TranslationController {
     @ObservationIgnored private weak var returnResponder: NSResponder?
     @ObservationIgnored private var selectionTask: Task<Void, Never>?
     @ObservationIgnored private var speech: AVSpeechSynthesizer?
+    @ObservationIgnored private var resizeTask: Task<Void, Never>?
 
     enum Issue {
         case clipboardEmpty, clipboardDenied, accessibility, selectionUnavailable
@@ -96,12 +98,20 @@ final class TranslationController {
         present(.input, pointer: pointer, keepPosition: true)
     }
 
-    func submit() { model.submit(onlineService: settings.remoteTranslationService(for: model.engine)) }
-    func copy() { model.copy(using: clipboard) }
+    func translate(_ engine: TranslationEngine) {
+        model.translate(engine, service: settings.remoteTranslationService(for: engine))
+    }
 
-    func lookUp(_ word: String) {
+    func submit() {
+        guard let engine = settings.enabledTranslationEngines.first else { return }
+        translate(engine)
+    }
+
+    func copy(_ engine: TranslationEngine) { model.copy(engine, using: clipboard) }
+
+    func lookUp(_ word: String, engine: TranslationEngine) {
         model.text = word
-        submit()
+        translate(engine)
     }
 
     func pronounce(_ word: String, language: String) {
@@ -114,11 +124,32 @@ final class TranslationController {
         synthesizer.speak(utterance)
     }
 
-    func resultDidChange(_ result: TranslationOutput?) {
+    func stopSpeaking() {
         speech?.stopSpeaking(at: .immediate)
-        guard let result, let panel, panel.isVisible, let screen = panel.screen else { return }
-        let frame = Self.resultFrame(for: panel.frame, visible: screen.visibleFrame, dictionary: result.dictionary != nil)
-        if frame != panel.frame { panel.setFrame(frame, display: true) }
+    }
+
+    func updatePanelHeight(contentHeight: CGFloat, viewportHeight: CGFloat) {
+        guard contentHeight > 0, viewportHeight > 0 else { return }
+        resizeTask?.cancel()
+        let delta = contentHeight - viewportHeight
+        guard abs(delta) > 1 else { return }
+        resizeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(40))
+            guard !Task.isCancelled else { return }
+            self?.applyPanelHeight(delta: delta)
+            self?.resizeTask = nil
+        }
+    }
+
+    private func applyPanelHeight(delta: CGFloat) {
+        guard let panel, let screen = panel.screen else { return }
+        let available = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+        let minimum = min(Self.minimumPanelHeight, available.height)
+        let maximum = min(Self.maximumPanelHeight, available.height)
+        let target = min(max(panel.frame.height + delta, minimum), maximum)
+        guard abs(target - panel.frame.height) > 1 else { return }
+        let frame = Self.frame(for: panel.frame, visible: screen.visibleFrame, height: target)
+        panel.setFrame(frame, display: true)
     }
 
     func stop() {
@@ -130,6 +161,8 @@ final class TranslationController {
 
     func dismiss(returnFocus: Bool = true) {
         speech?.stopSpeaking(at: .immediate)
+        resizeTask?.cancel()
+        resizeTask = nil
         selectionTask?.cancel()
         selectionTask = nil
         let wasKey = panel?.isKeyWindow == true
@@ -154,9 +187,11 @@ final class TranslationController {
 
     private func present(_ origin: TranslationOrigin, text: String = "", issue: Issue? = nil,
                          menuAnchor: CGRect? = nil, selection: CGRect? = nil, pointer: CGPoint, keepPosition: Bool = false) {
+        resizeTask?.cancel()
+        resizeTask = nil
         self.issue = issue
-        let engine: TranslationEngine = settings.isTranslationEngineAvailable(settings.translationEngine) ? settings.translationEngine : .apple
-        model.begin(origin, text: text, target: .init(identifier: settings.translationTarget), engine: engine)
+        model.begin(origin, text: text, target: .init(storageValue: settings.translationTarget),
+                    preferences: settings.translationLanguagePreferences)
         if panel == nil {
             let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: Self.normalPanelHeight),
                                     styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -211,11 +246,15 @@ final class TranslationController {
                       y: min(max(y, available.minY), available.maxY - height), width: width, height: height)
     }
 
-    static func resultFrame(for current: CGRect, visible: CGRect, dictionary: Bool) -> CGRect {
+    static func frame(for current: CGRect, visible: CGRect, height: CGFloat) -> CGRect {
         let available = visible.insetBy(dx: 8, dy: 8)
-        let height = min(dictionary ? dictionaryPanelHeight : normalPanelHeight, available.height)
-        let y = min(max(current.maxY - height, available.minY), available.maxY - height)
-        return CGRect(x: current.minX, y: y, width: current.width, height: height)
+        let height = min(max(height, 0), available.height)
+        var frame = current
+        frame.size.height = height
+        frame.origin.y = current.maxY - height
+        if frame.minY < available.minY { frame.origin.y = available.minY }
+        if frame.maxY > available.maxY { frame.origin.y = available.maxY - height }
+        return frame
     }
 
     static func openAccessibilitySettings() {
@@ -259,12 +298,28 @@ private struct TranslationSelection: Sendable {
     }
 }
 
+private struct EngineLayoutPreference: PreferenceKey, Equatable {
+    var contentHeight: CGFloat = 0
+    var viewportHeight: CGFloat = 0
+
+    static let defaultValue = EngineLayoutPreference()
+
+    static func reduce(value: inout EngineLayoutPreference, nextValue: () -> EngineLayoutPreference) {
+        let next = nextValue()
+        value.contentHeight = max(value.contentHeight, next.contentHeight)
+        value.viewportHeight = max(value.viewportHeight, next.viewportHeight)
+    }
+}
+
 private struct TranslationPanelView: View {
     let controller: TranslationController
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var inputFocused = false
     @State private var languages: [Locale.Language] = []
     @State private var showEngineSettings = false
+    @State private var expandedEngines: Set<TranslationEngine> = []
+
+    private var enabledEngines: [TranslationEngine] { controller.settings.enabledTranslationEngines }
 
     var body: some View {
         @Bindable var model = controller.model
@@ -288,21 +343,35 @@ private struct TranslationPanelView: View {
         .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 1 - controller.settings.quickPanelTransparency))
         .clipShape(RoundedRectangle(cornerRadius: QuickPanel.cornerRadius))
         .background {
-            if let job = model.job, job.engine == .apple {
+            if let run = model.run(for: .apple), run.isRunning {
                 Color.clear
-                    .translationTask(source: job.source, target: job.target, action: Self.translate(job, model: model))
-                    .id(job.id)
+                    .translationTask(source: run.job.source, target: run.job.target,
+                                     action: Self.translate(run.job, model: model))
+                    .id(run.job.id)
                     .accessibilityHidden(true)
             }
         }
         .task { languages = await TranslationLanguages.supported() }
-        .onChange(of: model.result) { _, result in controller.resultDidChange(result) }
+        .onChange(of: model.entryID) {
+            withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.removeAll() }
+        }
+        .onChange(of: model.text) {
+            guard controller.model.runs.isEmpty else { return }
+            withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.removeAll() }
+        }
+        .onChange(of: model.runs) { oldRuns, newRuns in
+            controller.stopSpeaking()
+            let previous = Dictionary(oldRuns.map { ($0.engine, $0.job.id) }, uniquingKeysWith: { $1 })
+            let entering = newRuns.filter { $0.isRunning && previous[$0.engine] != $0.job.id }.map(\.engine)
+            guard !entering.isEmpty else { return }
+            withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.formUnion(entering) }
+        }
         .sheet(isPresented: $showEngineSettings) { TranslationEngineSettings(settings: controller.settings) }
     }
 
     private nonisolated static func translate(_ job: TranslationJob, model: TranslationModel) -> @Sendable (TranslationSession) async -> Void {
         { session in
-            guard !Task.isCancelled, await model.job == job else { return }
+            guard !Task.isCancelled, await model.run(for: job.engine)?.job == job else { return }
             do {
                 let response = try await session.translate(job.text)
                 await model.complete(job, output: TranslationOutput(text: response.targetText))
@@ -320,21 +389,13 @@ private struct TranslationPanelView: View {
             Text("翻译").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
             Spacer()
             if controller.issue != .accessibility && controller.issue != .selectionUnavailable {
-                Menu {
-                    ForEach(TranslationEngine.allCases) { engine in
-                        Button {
-                            controller.model.engine = engine
-                        } label: {
-                            if controller.model.engine == engine {
-                                Label(engine.title + " · " + engine.location, systemImage: "checkmark")
-                            } else { Text(engine.title + " · " + engine.location) }
-                        }.disabled(!controller.settings.isTranslationEngineAvailable(engine))
-                    }
-                    Divider()
-                    Button("管理翻译引擎…") { showEngineSettings = true }
-                } label: { Text(controller.model.engine.title) }
-                .accessibilityLabel("翻译引擎")
-                .accessibilityValue(controller.model.engine.title + " · " + controller.model.engine.location)
+                Text(enabledEngines.isEmpty ? "未启用引擎" : "\(enabledEngines.count) 个引擎")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("管理翻译引擎", systemImage: "slider.horizontal.3") { showEngineSettings = true }
+                    .labelStyle(.iconOnly)
+                    .help("管理翻译引擎")
+                    .accessibilityLabel("管理翻译引擎")
+                    .modifier(PanelHover())
             }
             Button("关闭翻译", systemImage: "xmark") { controller.dismiss() }
                 .labelStyle(.iconOnly).help("关闭翻译 Esc").modifier(PanelHover())
@@ -346,82 +407,150 @@ private struct TranslationPanelView: View {
 
     private var editor: some View {
         @Bindable var model = controller.model
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Picker("源语言", selection: $model.source) {
-                    Text("自动识别").tag(nil as Locale.Language?)
-                    ForEach(TranslationLanguages.options(TranslationLanguages.choices(for: model.engine, system: languages, isTarget: false),
-                                                        including: model.source), id: \.self) { language in
-                        Text(TranslationLanguages.label(language)).tag(Optional(language))
-                    }
-                }.labelsHidden().accessibilityLabel("源语言")
-                Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
-                TranslationTargetPicker(target: Binding(get: { TranslationLanguages.identifier(model.target) },
-                                                        set: { model.target = .init(identifier: $0) }),
-                                        languages: TranslationLanguages.choices(for: model.engine, system: languages))
-                Spacer(minLength: 0)
-            }.pickerStyle(.menu).padding(.bottom, 10)
-            Text(model.origin.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            TranslationSourceEditor(text: $model.text, focused: $inputFocused, entryID: model.entryID,
-                                    focusOnOpen: model.focusOnOpen, label: model.origin.label)
-                .frame(height: 85)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(inputFocused ? Color.accentColor : .clear).allowsHitTesting(false) }
-                .padding(.top, 5)
-            Divider().padding(.vertical, 10)
-            if model.result?.dictionary == nil {
-                Text(model.result?.label ?? (model.engine == .youdao ? "结果" : "译文"))
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            ScrollView {
-                if let entry = model.result?.dictionary {
-                    TranslationDictionaryView(entry: entry, pronounce: controller.pronounce, lookUp: controller.lookUp)
-                        .padding(.bottom, 8)
-                        .id(entry.word)
-                } else if let result = model.result {
-                    Text(result.text).font(.system(size: 16, weight: .medium)).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("\(result.label)，\(result.text)")
-                } else if let error = model.error {
-                    Text(error).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                } else if model.job != nil {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(model.engine == .youdao ? "正在查询…" : "正在翻译…")
-                    }.font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else if model.text.isEmpty && (controller.issue == .clipboardEmpty || controller.issue == .clipboardDenied) {
-                    Text(controller.issue == .clipboardDenied ? "剪贴板读取被拒绝。可按 ⌘V 手动粘贴。" : "没有可读的剪贴板文本。可按 ⌘V 或直接输入。")
-                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.origin.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                TranslationSourceEditor(text: $model.text, focused: $inputFocused, entryID: model.entryID,
+                                        focusOnOpen: model.focusOnOpen, label: model.origin.label)
+                    .frame(height: 85)
+                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(inputFocused ? Color.accentColor : .clear).allowsHitTesting(false) }
+                    .padding(.top, 5)
+                HStack(spacing: 10) {
+                    Picker("源语言", selection: $model.source) {
+                        Text(model.detectedSource.map { "自动 · \(TranslationLanguages.label($0))" } ?? "自动识别")
+                            .tag(nil as Locale.Language?)
+                        ForEach(TranslationLanguages.options(
+                            TranslationLanguages.choices(for: enabledEngines, system: languages, isTarget: false),
+                            including: model.source), id: \.self) { language in
+                            Text(TranslationLanguages.label(language)).tag(Optional(language))
+                        }
+                    }.labelsHidden().accessibilityLabel("源语言")
+                    Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TranslationTargetPicker(target: Binding(get: { model.target.storageValue },
+                                                            set: { model.target = .init(storageValue: $0) }),
+                                            languages: TranslationLanguages.choices(for: enabledEngines, system: languages),
+                                            resolved: model.target == .automatic ? model.resolvedTarget : nil)
+                    Spacer(minLength: 0)
+                }.pickerStyle(.menu).padding(.top, 10)
+                if let message = clipboardMessage {
+                    Text(message).font(.callout).foregroundStyle(.secondary)
+                        .padding(.top, 8)
                 }
-            }.padding(.top, 5)
+                Divider().padding(.vertical, 8)
+                engineList
+            }
+            .padding(.horizontal, 18).padding(.top, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            footer
         }
-        .padding(.horizontal, 18).padding(.top, 10)
-        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var clipboardMessage: String? {
+        guard controller.model.text.isEmpty else { return nil }
+        switch controller.issue {
+        case .clipboardDenied: return "剪贴板读取被拒绝。可按 ⌘V 手动粘贴。"
+        case .clipboardEmpty: return "没有可读的剪贴板文本。可按 ⌘V 或直接输入。"
+        default: return nil
+        }
+    }
+
+    private var engineList: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                if enabledEngines.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("未启用翻译引擎").font(.callout).foregroundStyle(.secondary)
+                        Button("管理…") { showEngineSettings = true }.controlSize(.small)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 8)
+                } else {
+                    ForEach(enabledEngines) { engine in
+                        TranslationEngineCard(
+                            engine: engine,
+                            run: controller.model.run(for: engine),
+                            expanded: expandedEngines.contains(engine),
+                            modelName: engine == .online ? controller.settings.translationModel : nil,
+                            available: controller.settings.isTranslationEngineAvailable(engine),
+                            copied: controller.model.copiedEngine == engine,
+                            toggle: { toggle(engine) },
+                            copy: { controller.copy(engine) },
+                            retry: { controller.translate(engine) },
+                            pronounce: controller.pronounce,
+                            lookUp: { controller.lookUp($0, engine: engine) }
+                        )
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            .padding(.trailing, 10)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .preference(
+                            key: EngineLayoutPreference.self,
+                            value: EngineLayoutPreference(contentHeight: proxy.size.height, viewportHeight: 0)
+                        )
+                }
+            }
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .allowsHitTesting(false)
+                    .preference(
+                        key: EngineLayoutPreference.self,
+                        value: EngineLayoutPreference(contentHeight: 0, viewportHeight: proxy.size.height)
+                    )
+            }
+        }
+        .onPreferenceChange(EngineLayoutPreference.self) { layout in
+            controller.updatePanelHeight(contentHeight: layout.contentHeight, viewportHeight: layout.viewportHeight)
+        }
+        .clipped()
+    }
+
+    private func toggle(_ engine: TranslationEngine) {
+        if expandedEngines.contains(engine) {
+            _ = withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.remove(engine) }
+        } else {
+            _ = withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.insert(engine) }
+            if controller.model.run(for: engine) == nil { controller.translate(engine) }
+        }
     }
 
     private var footer: some View {
         let model = controller.model
+        let runs = enabledEngines.compactMap { model.run(for: $0) }
+        let running = runs.filter(\.isRunning).count
+        let first = enabledEngines.first
+        let successes = runs.filter { $0.output != nil }.count
+        let failures = runs.filter { $0.failure != nil }.count
         return VStack(spacing: 0) {
             Divider()
             HStack {
-                if let error = model.error, model.result != nil {
-                    Text(error).foregroundStyle(.secondary)
-                } else if model.engine.isOnline {
-                    Label("在线 · 提交后发送", systemImage: "network").foregroundStyle(.secondary)
-                } else if model.result != nil {
-                    Label(model.engine.location, systemImage: "lock").foregroundStyle(.secondary)
+                if let copyError = model.copyError {
+                    Text(copyError).foregroundStyle(.secondary)
+                } else if running > 0 {
+                    Label("正在翻译 \(running) 个引擎…", systemImage: "network").foregroundStyle(.secondary)
+                } else if first == nil {
+                    Text("未启用翻译引擎").foregroundStyle(.secondary)
+                } else if runs.isEmpty {
+                    Text("⌘↩ \(first?.shortTitle ?? "")").foregroundStyle(.secondary)
+                } else if failures > 0 {
+                    Text("\(successes) 个结果 · \(failures) 个失败").foregroundStyle(.secondary)
                 } else {
-                    Text("⌘↩ 翻译").foregroundStyle(.secondary)
+                    Text("\(successes) 个结果").foregroundStyle(.secondary)
                 }
                 Spacer()
-                if let result = model.result {
-                    Button(model.copied ? "已复制" : "复制\(result.label)", systemImage: model.copied ? "checkmark" : "doc.on.doc") { controller.copy() }
-                        .buttonStyle(.borderless).modifier(PanelHover())
-                } else {
-                    Button(model.error != nil ? "重试" : model.engine == .youdao ? "查询" : "翻译") { controller.submit() }
-                        .controlSize(.small).disabled(!model.canSubmit)
-                }
+                Button("翻译") { controller.submit() }
+                    .controlSize(.small)
+                    .disabled(!model.canTranslate || first == nil || (first.map { model.isRunning($0) } ?? false))
+                    .help(first.map { "翻译到 \($0.title)（⌘↩）" } ?? "未启用翻译引擎")
             }.font(.caption).padding(.horizontal, 18).frame(height: 42)
         }
     }
@@ -432,5 +561,160 @@ private struct TranslationPanelView: View {
             Text(detail).font(.callout).foregroundStyle(.secondary)
             HStack { Spacer(); Button(button, action: action).controlSize(.small) }
         }.padding(.horizontal, 18).padding(.top, 12)
+    }
+}
+
+private struct TranslationEngineCard: View {
+    let engine: TranslationEngine
+    let run: TranslationRun?
+    let expanded: Bool
+    let modelName: String?
+    let available: Bool
+    let copied: Bool
+    let toggle: () -> Void
+    let copy: () -> Void
+    let retry: () -> Void
+    let pronounce: (String, String) -> Void
+    let lookUp: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: toggle) {
+                HStack(spacing: 10) {
+                    icon
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(engine.title).font(.system(size: 13, weight: .medium))
+                            if let modelName, !modelName.isEmpty {
+                                Text(modelName)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(.quaternary, in: Capsule())
+                            }
+                        }
+                        if !available {
+                            Text("未配置").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    status
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .contentShape(Rectangle())
+                .modifier(PanelHover())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(expanded ? "收起" : "展开") \(engine.title)")
+            .accessibilityValue(statusText)
+
+            if expanded {
+                content
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary).allowsHitTesting(false) }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var icon: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6).fill(tint.opacity(0.14))
+            Image(systemName: engine.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
+        }.frame(width: 24, height: 24)
+    }
+
+    private var tint: Color {
+        switch engine {
+        case .apple: .primary
+        case .online: .green
+        case .youdao: .red
+        case .deepL: .blue
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if run?.isRunning == true {
+            ProgressView().controlSize(.mini)
+        } else if run?.output != nil {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(.green)
+        } else if run?.failure != nil {
+            Image(systemName: "exclamationmark.circle.fill").font(.system(size: 13)).foregroundStyle(.orange)
+        }
+    }
+
+    private var statusText: String {
+        if !available { return "未配置" }
+        guard let run else { return "待翻译" }
+        switch run.state {
+        case .running: return "正在翻译"
+        case .success: return "已完成"
+        case .failure: return "失败"
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(contentLabel).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if let output = run?.output {
+                    Button(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc", action: copy)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help(copied ? "已复制" : "复制\(output.label)")
+                        .accessibilityLabel(copied ? "已复制" : "复制\(output.label)")
+                }
+                if run != nil {
+                    Button("重新翻译", systemImage: "arrow.clockwise", action: retry)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("重新翻译")
+                        .accessibilityLabel("重新翻译 \(engine.title)")
+                        .disabled(run?.isRunning == true)
+                }
+            }
+            if let run {
+                switch run.state {
+                case .running:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(engine == .youdao ? "正在查询…" : "正在翻译…")
+                    }.font(.callout)
+                case .success(let output):
+                    if let dictionary = output.dictionary {
+                        TranslationDictionaryView(entry: dictionary, pronounce: pronounce, lookUp: lookUp, plain: true)
+                    } else {
+                        Text(output.text).font(.system(size: 16, weight: .medium)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel("\(output.label)，\(output.text)")
+                    }
+                case .failure(let message):
+                    Text(message).font(.callout).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text("输入或粘贴文字后，点击卡片开始翻译。")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var contentLabel: String {
+        guard let run else { return "待翻译" }
+        switch run.state {
+        case .running: return engine == .youdao ? "查询中" : "翻译中"
+        case .success(let output): return output.label
+        case .failure: return "错误"
+        }
     }
 }

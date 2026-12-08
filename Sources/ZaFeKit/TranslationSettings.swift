@@ -32,6 +32,59 @@ enum TranslationLanguages {
         }
     }
 
+    static func choices(for engines: [TranslationEngine], system: [Locale.Language], isTarget: Bool = true) -> [Locale.Language] {
+        let engines = engines.isEmpty ? [.apple] : engines
+        var codes = Set<String>()
+        for engine in engines {
+            codes.formUnion(choices(for: engine, system: system, isTarget: isTarget).map(identifier))
+        }
+        return sorted(codes)
+    }
+
+    static func systemPreferences() -> TranslationLanguagePreferences {
+        var languages: [Locale.Language] = []
+        for identifier in Locale.preferredLanguages {
+            let language = normalized(Locale.Language(identifier: identifier))
+            if !languages.contains(where: { same($0, language) }) { languages.append(language) }
+        }
+        let english = Locale.Language(identifier: "en")
+        let chinese = Locale.Language(identifier: "zh-Hans")
+        let primary = languages.first ?? chinese
+        var secondary = languages.dropFirst().first ?? (same(primary, english) ? chinese : english)
+        if same(primary, secondary) { secondary = same(primary, english) ? chinese : english }
+        return TranslationLanguagePreferences(primary: primary, secondary: secondary,
+                                              preferred: languages.isEmpty ? [primary, secondary] : languages)
+    }
+
+    static func autoTarget(source: Locale.Language?, preferences: TranslationLanguagePreferences) -> Locale.Language {
+        guard let source else { return preferences.primary }
+        var target = preferences.primary
+        if same(source, preferences.primary) { target = preferences.secondary }
+        if same(target, source) {
+            target = same(source, Locale.Language(identifier: "en"))
+                ? Locale.Language(identifier: "zh-Hans")
+                : Locale.Language(identifier: "en")
+        }
+        return target
+    }
+
+    private static func same(_ lhs: Locale.Language, _ rhs: Locale.Language) -> Bool {
+        identifier(normalized(lhs)) == identifier(normalized(rhs))
+    }
+
+    /// Keeps the Chinese writing system while dropping redundant region components,
+    /// so `en-CN` compares and resolves as plain English.
+    private static func normalized(_ language: Locale.Language) -> Locale.Language {
+        let identifier = identifier(language)
+        if identifier.hasPrefix("zh-Hans") || identifier.hasPrefix("zh-Hant") {
+            return Locale.Language(identifier: identifier)
+        }
+        if let code = language.languageCode?.identifier {
+            return Locale.Language(identifier: code)
+        }
+        return Locale.Language(identifier: identifier)
+    }
+
     private static func sorted(_ codes: Set<String>) -> [Locale.Language] {
         Set(codes.map { identifier(.init(identifier: $0)) }).map { Locale.Language(identifier: $0) }
             .sorted { label($0).localizedStandardCompare(label($1)) == .orderedAscending }
@@ -63,13 +116,25 @@ enum TranslationLanguages {
 struct TranslationTargetPicker: View {
     @Binding var target: String
     let languages: [Locale.Language]
+    var resolved: Locale.Language? = nil
 
     var body: some View {
         Picker("目标语言", selection: $target) {
-            ForEach(TranslationLanguages.options(languages, including: .init(identifier: target)), id: \.self) { language in
+            Text(automaticTitle).tag("auto")
+            ForEach(options, id: \.self) { language in
                 Text(TranslationLanguages.label(language)).tag(TranslationLanguages.identifier(language))
             }
         }.labelsHidden().accessibilityLabel("目标语言")
+    }
+
+    private var automaticTitle: String {
+        guard let resolved else { return "自动" }
+        return "自动 · \(TranslationLanguages.label(resolved))"
+    }
+
+    private var options: [Locale.Language] {
+        let current = target == "auto" ? nil : Locale.Language(identifier: target)
+        return TranslationLanguages.options(languages, including: current)
     }
 }
 
@@ -84,16 +149,15 @@ struct TranslationSettingsSections: View {
         Section("翻译") {
             LabeledContent("目标语言") {
                 TranslationTargetPicker(target: $settings.translationTarget,
-                                        languages: TranslationLanguages.choices(for: settings.translationEngine, system: languages))
+                                        languages: TranslationLanguages.choices(
+                                            for: settings.enabledTranslationEngines, system: languages))
             }
-            LabeledContent("默认引擎") {
-                Picker("默认引擎", selection: $settings.translationEngine) {
-                    ForEach(TranslationEngine.allCases) { engine in
-                        Text(engine.title).tag(engine).disabled(!settings.isTranslationEngineAvailable(engine))
-                    }
-                }.labelsHidden().accessibilityLabel("默认引擎")
+            LabeledContent("翻译引擎") {
+                HStack(spacing: 8) {
+                    Text(engineSummary).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Button("管理…") { showEngineSettings = true }
+                }
             }
-            Button("管理翻译引擎…") { showEngineSettings = true }
         }
         .task { languages = await TranslationLanguages.supported() }
         .sheet(isPresented: $showEngineSettings) { TranslationEngineSettings(settings: settings) }
@@ -118,12 +182,69 @@ struct TranslationSettingsSections: View {
             }
         }
     }
+
+    private var engineSummary: String {
+        let engines = controller.settings.enabledTranslationEngines
+        return engines.isEmpty ? "未启用" : engines.map(\.shortTitle).joined(separator: "、")
+    }
 }
 
 struct TranslationEngineSettings: View {
     @Environment(\.dismiss) private var dismiss
+    @Bindable var settings: AppSettings
+    @State private var selection: TranslationEngine = .apple
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("翻译引擎").font(.headline)
+                Text("拖动排序；第一个引擎由 ⌘↩ 触发，开关控制面板中是否显示")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            List(selection: $selection) {
+                ForEach($settings.translationEnginePreferences) { $preference in
+                    HStack(spacing: 8) {
+                        Toggle("", isOn: $preference.enabled).labelsHidden()
+                        Label(preference.engine.title, systemImage: preference.engine.symbol)
+                        Spacer()
+                        Text(status(for: preference.engine)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .tag(preference.engine)
+                }
+                .onMove { settings.moveTranslationEngines(from: $0, to: $1) }
+            }
+            .frame(height: 168)
+            Divider()
+            TranslationEngineDetail(engine: selection, settings: settings)
+                .id(selection)
+        }
+        .padding(18)
+        .frame(width: 520, height: 620)
+    }
+
+    private func status(for engine: TranslationEngine) -> String {
+        switch engine {
+        case .apple:
+            "设备端"
+        case .online:
+            settings.onlineTranslationService == nil ? "未配置" : "已配置"
+        case .youdao:
+            settings.youdaoUsesOfficialAPI
+                ? (settings.youdaoTranslationConfigured ? "官方 API" : "缺少密钥")
+                : "网页"
+        case .deepL:
+            settings.deepLUsesOfficialAPI
+                ? (settings.deepLTranslationConfigured ? "官方 API" : "缺少密钥")
+                : "网页"
+        }
+    }
+}
+
+private struct TranslationEngineDetail: View {
+    let engine: TranslationEngine
     let settings: AppSettings
-    @State private var engine: TranslationEngine
     @State private var baseURL: String
     @State private var model: String
     @State private var key = ""
@@ -137,10 +258,11 @@ struct TranslationEngineSettings: View {
     @State private var savedDictionaryID: String?
     @State private var loadedYoudao = false
     @State private var error: String?
+    @State private var saved = false
 
-    init(settings: AppSettings) {
+    init(engine: TranslationEngine, settings: AppSettings) {
+        self.engine = engine
         self.settings = settings
-        _engine = State(initialValue: settings.translationEngine.isOnline ? settings.translationEngine : .online)
         _baseURL = State(initialValue: settings.translationBaseURL)
         _model = State(initialValue: settings.translationModel)
         _deepLOfficial = State(initialValue: settings.deepLUsesOfficialAPI)
@@ -148,78 +270,113 @@ struct TranslationEngineSettings: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("管理翻译引擎").font(.headline)
-            LabeledContent("Apple 翻译", value: "设备端 · 已启用")
-            Picker("在线引擎", selection: $engine) {
-                ForEach(TranslationEngine.allCases.filter(\.isOnline)) { engine in
-                    Text(engine.title).tag(engine)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Label(engine.title, systemImage: engine.symbol).font(.headline)
+                    Text(engine.location).font(.caption).foregroundStyle(.secondary)
+                }
+                switch engine {
+                case .apple:
+                    Text("Apple 翻译在设备端运行，不需要 API 配置。")
+                        .font(.callout).foregroundStyle(.secondary)
+                case .online:
+                    onlineForm
+                case .deepL:
+                    deepLForm
+                case .youdao:
+                    youdaoForm
+                }
+                if let error { Text(error).font(.callout).foregroundStyle(.red) }
+                HStack {
+                    if saved {
+                        Label("已保存", systemImage: "checkmark.circle")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("保存", action: save).keyboardShortcut(.defaultAction)
                 }
             }
-            Form {
-                switch engine {
-                case .apple: EmptyView()
-                case .online:
-                    Section("OpenAI 兼容服务") {
-                        TextField("服务地址", text: $baseURL, prompt: Text("https://api.openai.com/v1"))
-                        TextField("模型", text: $model)
-                        SecureField("API Key", text: $key, prompt: secretPrompt(settings.onlineTranslationService != nil))
-                    }
-                case .deepL:
-                    Section("DeepL") {
-                        Toggle("使用 DeepL 官方 API", isOn: $deepLOfficial)
-                        if deepLOfficial {
-                            SecureField("API Key", text: $deepLKey, prompt: secretPrompt(settings.deepLTranslationConfigured))
-                        } else {
-                            Text("免密钥模式使用 DeepL 网页翻译服务。").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                case .youdao:
-                    Section("有道") {
-                        Toggle("使用有道官方 API", isOn: $youdaoOfficial)
-                        if youdaoOfficial {
-                            TextField("应用 ID", text: $youdaoID)
-                            SecureField("应用密钥", text: $youdaoSecret, prompt: secretPrompt(settings.youdaoTranslationConfigured))
-                        } else {
-                            Text("免密钥模式使用有道网页服务，自动查词或翻译。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if youdaoOfficial {
-                        Section("有道词典（可选）") {
-                            TextField("词典应用 ID", text: $dictionaryID)
-                            SecureField("词典应用密钥", text: $dictionarySecret, prompt: secretPrompt(savedDictionaryID == dictionaryID))
-                            Text("需要单独开通词典 API。配置后，单词和短语会优先查词。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task { loadYoudaoIfNeeded() }
+        .onChange(of: deepLOfficial) { error = nil; saved = false }
+        .onChange(of: youdaoOfficial) {
+            error = nil
+            saved = false
+            if youdaoOfficial { loadYoudaoIfNeeded() }
+        }
+    }
+
+    private var onlineForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("OpenAI 兼容服务").font(.subheadline.weight(.semibold))
+            LabeledContent("服务地址") {
+                TextField("", text: $baseURL, prompt: Text("https://api.openai.com/v1"))
+                    .labelsHidden().textFieldStyle(.roundedBorder)
+            }
+            LabeledContent("模型") {
+                TextField("", text: $model).labelsHidden().textFieldStyle(.roundedBorder)
+            }
+            LabeledContent("API Key") {
+                SecureField("", text: $key, prompt: secretPrompt(settings.onlineTranslationService != nil))
+                    .labelsHidden().textFieldStyle(.roundedBorder)
+            }
+            Text("用于所有 OpenAI 兼容接口，例如 DeepSeek、Ollama 或自建服务。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var deepLForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("使用 DeepL 官方 API", isOn: $deepLOfficial)
+            if deepLOfficial {
+                LabeledContent("API Key") {
+                    SecureField("", text: $deepLKey, prompt: secretPrompt(settings.deepLTranslationConfigured))
+                        .labelsHidden().textFieldStyle(.roundedBorder)
                 }
-            }.formStyle(.grouped)
-            if let error { Text(error).font(.callout).foregroundStyle(.red) }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存", action: save).keyboardShortcut(.defaultAction)
+            } else {
+                Text("免密钥模式使用 DeepL 网页翻译，速度较慢，且可能受网页改版影响。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(18).frame(width: 440)
-        .onChange(of: engine) { error = nil }
-        .onChange(of: deepLOfficial) { error = nil }
-        .onChange(of: youdaoOfficial) { error = nil }
-        .task(id: engine == .youdao && youdaoOfficial) {
-            guard engine == .youdao, youdaoOfficial, !loadedYoudao else { return }
-            loadedYoudao = true
-            guard settings.youdaoTranslationConfigured, let stored = try? YoudaoTranslation.credentials() else { return }
-            youdaoID = stored.translation.id
-            dictionaryID = stored.dictionary?.id ?? ""
-            savedDictionaryID = stored.dictionary?.id
+    }
+
+    private var youdaoForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("使用有道官方 API", isOn: $youdaoOfficial)
+            if youdaoOfficial {
+                LabeledContent("应用 ID") {
+                    TextField("", text: $youdaoID).labelsHidden().textFieldStyle(.roundedBorder)
+                }
+                LabeledContent("应用密钥") {
+                    SecureField("", text: $youdaoSecret, prompt: secretPrompt(settings.youdaoTranslationConfigured))
+                        .labelsHidden().textFieldStyle(.roundedBorder)
+                }
+                Divider()
+                Text("有道词典（可选）").font(.subheadline.weight(.semibold))
+                LabeledContent("词典应用 ID") {
+                    TextField("", text: $dictionaryID).labelsHidden().textFieldStyle(.roundedBorder)
+                }
+                LabeledContent("词典应用密钥") {
+                    SecureField("", text: $dictionarySecret, prompt: secretPrompt(savedDictionaryID == dictionaryID))
+                        .labelsHidden().textFieldStyle(.roundedBorder)
+                }
+                Text("需要单独开通词典 API。配置后，单词和短语会优先查词。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("免密钥模式使用有道网页服务，自动查词或翻译。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
     private func save() {
+        saved = false
         do {
             switch engine {
-            case .apple: return
+            case .apple:
+                break
             case .online:
                 guard let service = OnlineTranslationService(baseURL: baseURL, model: model) else {
                     error = "请填写 HTTPS 服务地址和模型。"
@@ -227,7 +384,9 @@ struct TranslationEngineSettings: View {
                 }
                 let enteredKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
                 if enteredKey.isEmpty {
-                    guard settings.onlineTranslationService?.endpoint == service.endpoint else { throw OnlineTranslationError.missingKey }
+                    guard settings.onlineTranslationService?.endpoint == service.endpoint else {
+                        throw OnlineTranslationError.missingKey
+                    }
                     _ = try TranslationKeychain.read(for: service.endpoint)
                 } else {
                     try TranslationKeychain.save(enteredKey, for: service.endpoint)
@@ -249,8 +408,11 @@ struct TranslationEngineSettings: View {
                 if youdaoOfficial, try !saveYoudao() { return }
                 settings.youdaoUsesOfficialAPI = youdaoOfficial
             }
-            dismiss()
-        } catch { self.error = error.localizedDescription }
+            error = nil
+            saved = true
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func saveYoudao() throws -> Bool {
@@ -273,6 +435,15 @@ struct TranslationEngineSettings: View {
                                          dictionary: dictID.isEmpty ? nil : .init(id: dictID, secret: dictSecret)))
         settings.youdaoTranslationConfigured = true
         return true
+    }
+
+    private func loadYoudaoIfNeeded() {
+        guard engine == .youdao, youdaoOfficial, !loadedYoudao else { return }
+        loadedYoudao = true
+        guard settings.youdaoTranslationConfigured, let stored = try? YoudaoTranslation.credentials() else { return }
+        youdaoID = stored.translation.id
+        dictionaryID = stored.dictionary?.id ?? ""
+        savedDictionaryID = stored.dictionary?.id
     }
 
     private func secretPrompt(_ configured: Bool) -> Text {

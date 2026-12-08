@@ -77,6 +77,29 @@ struct LibraryTests {
         #expect(reloaded.translationTarget == "ja")
     }
 
+    @Test func translationEngineOrderAndVisibilityPersist() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.enabledTranslationEngines == [.apple, .youdao, .deepL])
+        settings.translationEnginePreferences = [
+            .init(engine: .deepL, enabled: true),
+            .init(engine: .apple, enabled: false),
+            .init(engine: .youdao, enabled: true),
+            .init(engine: .online, enabled: false),
+        ]
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.translationEnginePreferences.map(\.engine) == [.deepL, .apple, .youdao, .online])
+        #expect(reloaded.enabledTranslationEngines == [.deepL, .youdao])
+    }
+
+    @Test func translationEnginePreferencesMigrateFromTheLegacyDefault() {
+        let defaults = MemoryDefaults()
+        defaults.set("deepL", forKey: "translationEngine")
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.translationEnginePreferences.map(\.engine) == TranslationEngine.allCases)
+        #expect(settings.enabledTranslationEngines == [.apple, .youdao, .deepL])
+    }
+
     @Test func translationProviderSetupIsIndependentOfTheSavedOpenAIConfiguration() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
@@ -483,7 +506,7 @@ struct LibraryTests {
         controller.performShortcut(.translateClipboard)
         #expect(controller.translation.model.origin == .clipboard)
         #expect(controller.translation.model.text == "Original text")
-        #expect(controller.translation.model.job == nil)
+        #expect(controller.translation.model.runs.isEmpty)
         let panel = try #require(application.windows.first {
             $0.title == "ZaFe 翻译" && !existingWindows.contains(ObjectIdentifier($0))
         })

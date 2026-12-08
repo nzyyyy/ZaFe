@@ -244,6 +244,13 @@ enum RetentionPolicy {
     }
 }
 
+struct TranslationEnginePreference: Codable, Identifiable, Equatable {
+    var engine: TranslationEngine
+    var enabled: Bool
+
+    var id: TranslationEngine { engine }
+}
+
 @MainActor @Observable
 final class AppSettings {
     @ObservationIgnored let defaults: UserDefaults
@@ -258,6 +265,9 @@ final class AppSettings {
     var smartSelectionEnabled: Bool { didSet { defaults.set(smartSelectionEnabled, forKey: "smartSelectionEnabled") } }
     var translationTarget: String { didSet { defaults.set(translationTarget, forKey: "translationTarget") } }
     var translationEngine: TranslationEngine { didSet { defaults.set(translationEngine.rawValue, forKey: "translationEngine") } }
+    var translationEnginePreferences: [TranslationEnginePreference] {
+        didSet { defaults.set(try? JSONEncoder().encode(translationEnginePreferences), forKey: "translationEnginePreferences") }
+    }
     var translationBaseURL: String { didSet { defaults.set(translationBaseURL, forKey: "translationBaseURL") } }
     var translationModel: String { didSet { defaults.set(translationModel, forKey: "translationModel") } }
     var youdaoTranslationConfigured: Bool { didSet { defaults.set(youdaoTranslationConfigured, forKey: "youdaoTranslationConfigured") } }
@@ -275,8 +285,9 @@ final class AppSettings {
         self.defaults = defaults
         desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")
         smartSelectionEnabled = defaults.object(forKey: "smartSelectionEnabled") as? Bool ?? true
-        translationTarget = defaults.string(forKey: "translationTarget") ?? "zh-Hans"
+        translationTarget = defaults.string(forKey: "translationTarget") ?? "auto"
         translationEngine = defaults.string(forKey: "translationEngine").flatMap(TranslationEngine.init(rawValue:)) ?? .apple
+        translationEnginePreferences = Self.loadTranslationEnginePreferences(defaults)
         translationBaseURL = defaults.string(forKey: "translationBaseURL") ?? ""
         translationModel = defaults.string(forKey: "translationModel") ?? ""
         youdaoTranslationConfigured = defaults.bool(forKey: "youdaoTranslationConfigured")
@@ -299,6 +310,42 @@ final class AppSettings {
     var limits: HistoryLimits { HistoryLimits(days: historyDays, count: historyCount, bytes: historyMegabytes * 1_000_000) }
     var onlineTranslationService: OnlineTranslationService? {
         OnlineTranslationService(baseURL: translationBaseURL, model: translationModel)
+    }
+
+    var enabledTranslationEngines: [TranslationEngine] {
+        translationEnginePreferences.filter(\.enabled).map(\.engine)
+    }
+
+    var translationLanguagePreferences: TranslationLanguagePreferences {
+        TranslationLanguages.systemPreferences()
+    }
+
+    func moveTranslationEngines(from source: IndexSet, to destination: Int) {
+        let moving = source.map { translationEnginePreferences[$0] }
+        var remaining = translationEnginePreferences.enumerated()
+            .filter { !source.contains($0.offset) }
+            .map(\.element)
+        let insertion = destination - source.filter { $0 < destination }.count
+        remaining.insert(contentsOf: moving, at: min(max(insertion, 0), remaining.count))
+        translationEnginePreferences = remaining
+    }
+
+    private static func loadTranslationEnginePreferences(_ defaults: UserDefaults) -> [TranslationEnginePreference] {
+        let legacy = defaults.string(forKey: "translationEngine").flatMap(TranslationEngine.init(rawValue:))
+        guard let data = defaults.data(forKey: "translationEnginePreferences"),
+              let stored = try? JSONDecoder().decode([TranslationEnginePreference].self, from: data) else {
+            return TranslationEngine.allCases.map {
+                TranslationEnginePreference(engine: $0, enabled: $0 != .online || $0 == legacy)
+            }
+        }
+        var preferences: [TranslationEnginePreference] = []
+        for preference in stored where !preferences.contains(where: { $0.engine == preference.engine }) {
+            preferences.append(preference)
+        }
+        for engine in TranslationEngine.allCases where !preferences.contains(where: { $0.engine == engine }) {
+            preferences.append(TranslationEnginePreference(engine: engine, enabled: false))
+        }
+        return preferences
     }
 
     func remoteTranslationService(for engine: TranslationEngine) -> RemoteTranslationService? {

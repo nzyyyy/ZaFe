@@ -6,6 +6,10 @@ import WebKit
 @MainActor
 struct TranslationTests {
     private let target = Locale.Language(identifier: "zh-Hans")
+    private var preferences: TranslationLanguagePreferences {
+        TranslationLanguagePreferences(primary: target, secondary: Locale.Language(identifier: "en"),
+                                       preferred: [target, Locale.Language(identifier: "en")])
+    }
 
     @Test func sourcePlaceholderUsesTheNativeFirstLineOrigin() throws {
         _ = NSApplication.shared
@@ -52,54 +56,101 @@ struct TranslationTests {
         #expect(changes == ["你好", ""])
     }
 
-    @Test func onlineEntriesWaitForSubmissionAndSendTheEditedText() async throws {
+    @Test func entriesWaitForManualSubmissionAndSendTheEditedText() async throws {
         let probe = TranslationProbe()
         let model = TranslationModel { job, _ in await probe.translate(job) }
         let service = try #require(OnlineTranslationService(baseURL: "https://example.test/v1", model: "test-model"))
 
-        for engine in TranslationEngine.allCases.filter(\.isOnline) {
-            for origin in [TranslationOrigin.clipboard, .selection] {
-                model.begin(origin, text: "Private draft", target: target, engine: engine)
-                #expect(model.job == nil)
-                #expect(model.text == "Private draft")
-            }
+        for origin in [TranslationOrigin.clipboard, .selection] {
+            model.begin(origin, text: "Private draft", target: .language(target), preferences: preferences)
+            #expect(model.runs.isEmpty)
+            #expect(model.text == "Private draft")
         }
         #expect(await probe.texts.isEmpty)
 
-        model.engine = .online
         model.text = "Approved\ntranslation"
-        model.submit(onlineService: .openAI(service))
-        model.submit(onlineService: .openAI(service))
-        for _ in 0..<100 where model.result == nil { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(model.result == TranslationOutput(text: "译文"))
+        model.translate(.online, service: .openAI(service))
+        model.translate(.online, service: .openAI(service))
+        for _ in 0..<100 where model.output(for: .online) == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.output(for: .online) == TranslationOutput(text: "译文"))
         #expect(await probe.texts == ["Approved\ntranslation"])
     }
 
-    @Test func editsEngineChangesAndClosingInvalidateOlderResults() throws {
+    @Test func editsAndLanguageChangesInvalidateOlderResults() throws {
         let model = TranslationModel()
-        model.begin(.input, text: "", target: target, engine: .apple)
-        #expect(!model.canSubmit)
-        model.begin(.clipboard, text: "First", target: target, engine: .apple)
-        let first = try #require(model.job)
+        model.begin(.input, text: "", target: .language(target), preferences: preferences)
+        #expect(!model.canTranslate)
+        model.begin(.clipboard, text: "First", target: .language(target), preferences: preferences)
+        model.translate(.apple, service: nil)
+        let first = try #require(model.run(for: .apple)?.job)
         model.text = "Second"
-        #expect(model.job == nil)
-        model.submit(onlineService: nil)
-        let second = try #require(model.job)
+        #expect(model.run(for: .apple) == nil)
+        model.translate(.apple, service: nil)
+        let second = try #require(model.run(for: .apple)?.job)
         model.complete(first, output: TranslationOutput(text: "过期"))
-        #expect(model.result == nil)
-        #expect(model.job == second)
+        #expect(model.output(for: .apple) == nil)
+        #expect(model.run(for: .apple)?.job == second)
         model.complete(second, output: TranslationOutput(text: "第二段"))
-        #expect(model.result == TranslationOutput(text: "第二段"))
-        model.target = .init(identifier: "ja")
-        #expect(model.result == nil)
-        model.submit(onlineService: nil)
-        let third = try #require(model.job)
-        model.engine = .online
+        #expect(model.output(for: .apple) == TranslationOutput(text: "第二段"))
+        model.target = .language(Locale.Language(identifier: "ja"))
+        #expect(model.output(for: .apple) == nil)
+        model.translate(.apple, service: nil)
+        let third = try #require(model.run(for: .apple)?.job)
+        model.source = Locale.Language(identifier: "en")
         model.complete(third, output: TranslationOutput(text: "過去の結果"))
-        #expect(model.result == nil)
-        #expect(model.job == nil)
+        #expect(model.output(for: .apple) == nil)
         model.reset()
         #expect(model.text.isEmpty)
+        #expect(model.runs.isEmpty)
+    }
+
+    @Test func enginesTranslateIndependentlyAndKeepTheirOwnResults() async throws {
+        let model = TranslationModel { job, _ in
+            if job.engine == .youdao { throw OnlineTranslationError.server }
+            return TranslationOutput(text: "译文-\(job.engine.rawValue)")
+        }
+        model.begin(.input, text: "Parallel text", target: .language(target), preferences: preferences)
+        model.translate(.online, service: .openAI(try #require(OnlineTranslationService(baseURL: "https://example.test/v1", model: "test"))))
+        model.translate(.youdao, service: .youdao(useOfficialAPI: false))
+        model.translate(.deepL, service: .deepL(useOfficialAPI: false))
+        for _ in 0..<100 where model.runs.filter({ $0.isRunning }).count > 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.output(for: .online) == TranslationOutput(text: "译文-online"))
+        #expect(model.output(for: .deepL) == TranslationOutput(text: "译文-deepL"))
+        #expect(model.run(for: .youdao)?.failure != nil)
+        #expect(model.runs.count == 3)
+    }
+
+    @Test func automaticTargetFollowsTheSourceLanguage() {
+        let zh = Locale.Language(identifier: "zh-Hans")
+        let en = Locale.Language(identifier: "en")
+        let ja = Locale.Language(identifier: "ja")
+        let chineseFirst = TranslationLanguagePreferences(primary: zh, secondary: en, preferred: [zh, en])
+        #expect(TranslationLanguages.autoTarget(source: nil, preferences: chineseFirst) == zh)
+        #expect(TranslationLanguages.autoTarget(source: zh, preferences: chineseFirst) == en)
+        #expect(TranslationLanguages.autoTarget(source: en, preferences: chineseFirst) == zh)
+        #expect(TranslationLanguages.autoTarget(source: ja, preferences: chineseFirst) == zh)
+
+        let englishFirst = TranslationLanguagePreferences(primary: en, secondary: zh, preferred: [en, zh])
+        #expect(TranslationLanguages.autoTarget(source: en, preferences: englishFirst) == zh)
+        #expect(TranslationLanguages.autoTarget(source: zh, preferences: englishFirst) == en)
+        #expect(TranslationLanguages.autoTarget(source: ja, preferences: englishFirst) == en)
+
+        let regionalEnglish = TranslationLanguagePreferences(primary: Locale.Language(identifier: "en-CN"),
+                                                            secondary: zh, preferred: [en, zh])
+        #expect(TranslationLanguages.autoTarget(source: en, preferences: regionalEnglish) == zh)
+    }
+
+    @Test func detectsCommonInputLanguages() {
+        let preferred = preferences.preferred
+        #expect(TranslationLanguageDetector.detect("Hello world, this is a test.", preferred: preferred)?.languageCode?.identifier == "en")
+        #expect(TranslationLanguageDetector.detect("这是一段简体中文。", preferred: preferred)?.languageCode?.identifier == "zh")
+        #expect(TranslationLanguageDetector.detect("こんにちは、世界。", preferred: preferred)?.languageCode?.identifier == "ja")
+        #expect(TranslationLanguageDetector.detect("안녕하세요 세계", preferred: preferred)?.languageCode?.identifier == "ko")
+        #expect(TranslationLanguageDetector.detect("apple", preferred: preferred)?.languageCode?.identifier == "en")
+        #expect(TranslationLanguageDetector.detect("好", preferred: preferred)?.languageCode?.identifier == "zh")
+        #expect(TranslationLanguageDetector.detect("   ", preferred: preferred) == nil)
     }
 
     @Test func onlineRequestsValidateEndpointAndDecodeOnlyTranslation() throws {
@@ -291,16 +342,16 @@ struct TranslationTests {
         #expect(!frame.intersects(selection))
     }
 
-    @Test func dictionaryPanelGrowsKeepingItsTopEdgeWhenSpaceAllows() {
+    @Test func dynamicPanelHeightKeepsTheTopEdgeAndClampsToTheScreen() {
         let screen = CGRect(x: -800, y: 40, width: 800, height: 700)
-        let current = CGRect(x: -580, y: 260, width: 460, height: 346)
-        let expanded = TranslationController.resultFrame(for: current, visible: screen, dictionary: true)
-        #expect(expanded.height > current.height)
+        let current = CGRect(x: -580, y: 252, width: 460, height: 480)
+        let expanded = TranslationController.frame(for: current, visible: screen, height: 620)
+        #expect(expanded.height == 620)
         #expect(expanded.maxY == current.maxY)
         #expect(expanded.minX == current.minX)
-        #expect(TranslationController.resultFrame(for: expanded, visible: screen, dictionary: false) == current)
+        #expect(TranslationController.frame(for: expanded, visible: screen, height: 480) == current)
         let nearBottom = current.offsetBy(dx: 0, dy: -190)
-        let clamped = TranslationController.resultFrame(for: nearBottom, visible: screen, dictionary: true)
+        let clamped = TranslationController.frame(for: nearBottom, visible: screen, height: 760)
         #expect(screen.insetBy(dx: 8, dy: 8).contains(clamped))
     }
 }

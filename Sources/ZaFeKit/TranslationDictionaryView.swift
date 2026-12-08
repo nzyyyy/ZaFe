@@ -4,6 +4,7 @@ struct TranslationDictionaryView: View {
     let entry: TranslationDictionaryEntry
     let pronounce: (String, String) -> Void
     let lookUp: (String) -> Void
+    var plain = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -62,10 +63,18 @@ struct TranslationDictionaryView: View {
                 }.font(.callout)
             }
         }
-        .padding(14)
+        .padding(plain ? 0 : 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary).allowsHitTesting(false) }
+        .background {
+            if !plain {
+                Color(nsColor: .controlBackgroundColor)
+            }
+        }
+        .overlay {
+            if !plain {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary).allowsHitTesting(false)
+            }
+        }
     }
 
     private var pronunciations: some View {

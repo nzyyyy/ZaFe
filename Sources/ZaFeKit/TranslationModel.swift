@@ -3,7 +3,7 @@ import Observation
 import Security
 import Translation
 
-enum TranslationEngine: String, CaseIterable, Identifiable {
+enum TranslationEngine: String, CaseIterable, Codable, Identifiable, Sendable {
     case apple, online, youdao, deepL
 
     var id: Self { self }
@@ -13,6 +13,22 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
         case .online: "OpenAI 兼容服务"
         case .youdao: "有道"
         case .deepL: "DeepL"
+        }
+    }
+    var shortTitle: String {
+        switch self {
+        case .apple: "Apple"
+        case .online: "OpenAI"
+        case .youdao: "有道"
+        case .deepL: "DeepL"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .apple: "apple.logo"
+        case .online: "sparkles"
+        case .youdao: "character.book.closed"
+        case .deepL: "globe"
         }
     }
     var isOnline: Bool { self != .apple }
@@ -28,6 +44,61 @@ enum TranslationOrigin {
         case .clipboard: "原文 · 剪贴板"
         case .selection: "原文 · 划词"
         }
+    }
+}
+
+enum TranslationTarget: Equatable, Sendable {
+    case automatic
+    case language(Locale.Language)
+
+    var storageValue: String {
+        switch self {
+        case .automatic: "auto"
+        case .language(let language): TranslationLanguages.identifier(language)
+        }
+    }
+
+    init(storageValue: String) {
+        if storageValue == "auto" {
+            self = .automatic
+        } else {
+            self = .language(Locale.Language(identifier: storageValue))
+        }
+    }
+}
+
+struct TranslationLanguagePreferences: Equatable, Sendable {
+    var primary: Locale.Language
+    var secondary: Locale.Language
+    var preferred: [Locale.Language]
+}
+
+struct TranslationRun: Identifiable, Equatable, Sendable {
+    enum State: Equatable, Sendable {
+        case running
+        case success(TranslationOutput)
+        case failure(String)
+    }
+
+    let engine: TranslationEngine
+    let job: TranslationJob
+    var state: State
+
+    var id: TranslationEngine { engine }
+
+    var output: TranslationOutput? {
+        if case .success(let output) = state { return output }
+        return nil
+    }
+
+    var isRunning: Bool {
+        if case .running = state { return true }
+        return false
+    }
+
+    var failure: String? {
+        if case .failure(let message) = state { return message }
+        return nil
     }
 }
 
@@ -115,18 +186,21 @@ enum RemoteTranslationService: Equatable, Sendable {
 
 @MainActor @Observable
 final class TranslationModel {
-    var text = "" { didSet { if text != oldValue { invalidate() } } }
+    var text = "" { didSet { if text != oldValue { invalidate(); scheduleDetection() } } }
     var source: Locale.Language? { didSet { if source != oldValue { invalidate() } } }
-    var target = Locale.Language(identifier: "zh-Hans") { didSet { if target != oldValue { invalidate() } } }
-    var engine = TranslationEngine.apple { didSet { if engine != oldValue { invalidate() } } }
+    var target: TranslationTarget = .language(Locale.Language(identifier: "zh-Hans")) {
+        didSet { if target != oldValue { invalidate() } }
+    }
     private(set) var origin = TranslationOrigin.input
     private(set) var entryID = UUID()
     private(set) var focusOnOpen = false
-    private(set) var job: TranslationJob?
-    private(set) var result: TranslationOutput?
-    private(set) var error: String?
-    private(set) var copied = false
-    @ObservationIgnored private var onlineTask: Task<Void, Never>?
+    private(set) var detectedSource: Locale.Language?
+    private(set) var runs: [TranslationRun] = []
+    private(set) var copiedEngine: TranslationEngine?
+    private(set) var copyError: String?
+    @ObservationIgnored private var preferences = TranslationLanguages.systemPreferences()
+    @ObservationIgnored private var tasks: [TranslationEngine: Task<Void, Never>] = [:]
+    @ObservationIgnored private var detectionTask: Task<Void, Never>?
     @ObservationIgnored private let translateOnline: @Sendable (TranslationJob, RemoteTranslationService) async throws -> TranslationOutput
 
     init(translateOnline: @escaping @Sendable (TranslationJob, RemoteTranslationService) async throws -> TranslationOutput = { job, service in
@@ -135,95 +209,157 @@ final class TranslationModel {
         self.translateOnline = translateOnline
     }
 
-    var canSubmit: Bool { job == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canTranslate: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    func begin(_ origin: TranslationOrigin, text: String, target: Locale.Language, engine: TranslationEngine) {
+    var effectiveSource: Locale.Language? { source ?? detectedSource }
+
+    var resolvedTarget: Locale.Language {
+        switch target {
+        case .language(let language): language
+        case .automatic: TranslationLanguages.autoTarget(source: effectiveSource, preferences: preferences)
+        }
+    }
+
+    func begin(_ origin: TranslationOrigin, text: String, target: TranslationTarget,
+               preferences: TranslationLanguagePreferences) {
         invalidate()
+        self.preferences = preferences
         self.origin = origin
         self.text = text
         self.target = target
-        self.engine = engine
         source = nil
+        detectedSource = nil
         focusOnOpen = text.isEmpty
         entryID = UUID()
-        if origin != .input && engine == .apple { submit(onlineService: nil) }
+        scheduleDetection()
     }
 
-    func submit(onlineService: RemoteTranslationService?) {
-        guard canSubmit else { return }
-        invalidate()
-        let request = TranslationJob(text: text, source: source, target: target, engine: engine)
-        if engine.isOnline && onlineService == nil {
-            error = "请先在设置中配置\(engine.title)。"
+    func translate(_ engine: TranslationEngine, service: RemoteTranslationService?) {
+        guard canTranslate, !isRunning(engine) else { return }
+        if source == nil {
+            detectionTask?.cancel()
+            detectionTask = nil
+            detectedSource = TranslationLanguageDetector.detect(text, preferred: preferences.preferred)
+        }
+        let request = TranslationJob(text: text, source: effectiveSource, target: resolvedTarget, engine: engine)
+        guard !engine.isOnline || service != nil else {
+            setRun(TranslationRun(engine: engine, job: request, state: .failure("请先在设置中配置\(engine.title)。")))
             return
         }
-        job = request
-        if request.engine.isOnline, let onlineService {
-            let translateOnline = self.translateOnline
-            onlineTask = Task { [weak self] in
-                do {
-                    let result = try await translateOnline(request, onlineService)
-                    self?.complete(request, output: result)
-                }
-                catch { self?.fail(request, error: error) }
+        copiedEngine = nil
+        copyError = nil
+        setRun(TranslationRun(engine: engine, job: request, state: .running))
+        guard engine.isOnline, let service else { return }
+        let translateOnline = self.translateOnline
+        tasks[engine] = Task { [weak self] in
+            do {
+                let output = try await translateOnline(request, service)
+                self?.complete(request, output: output)
+            } catch {
+                self?.fail(request, error: error)
             }
         }
     }
 
-    func copy(using clipboard: ClipboardMonitor) {
-        guard let result else { return }
+    func copy(_ engine: TranslationEngine, using clipboard: ClipboardMonitor) {
+        guard let output = run(for: engine)?.output else { return }
         do {
-            try clipboard.copyTranslation(result.text)
-            error = nil
-            copied = true
-        } catch { self.error = "无法复制\(result.label)，请重试。" }
+            try clipboard.copyTranslation(output.text)
+            copiedEngine = engine
+            copyError = nil
+        } catch {
+            copyError = "无法复制\(output.label)，请重试。"
+        }
     }
 
     func reset() {
         invalidate()
+        detectionTask?.cancel()
+        detectionTask = nil
         text = ""
+        detectedSource = nil
         focusOnOpen = false
         entryID = UUID()
     }
 
+    func run(for engine: TranslationEngine) -> TranslationRun? {
+        runs.first { $0.engine == engine }
+    }
+
+    func output(for engine: TranslationEngine) -> TranslationOutput? {
+        run(for: engine)?.output
+    }
+
+    func isRunning(_ engine: TranslationEngine) -> Bool {
+        run(for: engine)?.isRunning == true
+    }
+
     func complete(_ request: TranslationJob, output: TranslationOutput) {
-        guard job == request else { return }
+        guard let index = runs.firstIndex(where: { $0.job == request }) else { return }
         guard !output.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             fail(request, error: OnlineTranslationError.emptyResult)
             return
         }
-        job = nil
-        onlineTask = nil
-        result = output
-    }
-
-    private func invalidate() {
-        onlineTask?.cancel()
-        onlineTask = nil
-        job = nil
-        result = nil
-        error = nil
-        copied = false
+        runs[index].state = .success(output)
+        tasks[request.engine] = nil
     }
 
     func fail(_ request: TranslationJob, error: any Error) {
-        guard job == request else { return }
-        job = nil
-        onlineTask = nil
+        guard let index = runs.firstIndex(where: { $0.job == request }) else { return }
+        tasks[request.engine] = nil
+        if let message = Self.message(for: error) {
+            runs[index].state = .failure(message)
+        }
+    }
+
+    private func invalidate() {
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll()
+        runs.removeAll()
+        copiedEngine = nil
+        copyError = nil
+    }
+
+    private func setRun(_ run: TranslationRun) {
+        if let index = runs.firstIndex(where: { $0.engine == run.engine }) {
+            runs[index] = run
+        } else {
+            runs.append(run)
+        }
+    }
+
+    private func scheduleDetection() {
+        detectionTask?.cancel()
+        detectionTask = nil
+        let text = text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            detectedSource = nil
+            return
+        }
+        let preferred = preferences.preferred
+        detectionTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            self.detectedSource = TranslationLanguageDetector.detect(text, preferred: preferred)
+            self.detectionTask = nil
+        }
+    }
+
+    private static func message(for error: any Error) -> String? {
         switch error {
         case is CancellationError, TranslationError.alreadyCancelled:
-            self.error = nil
+            nil
         case TranslationError.unableToIdentifyLanguage, TranslationError.unsupportedSourceLanguage,
              TranslationError.unsupportedTargetLanguage, TranslationError.unsupportedLanguagePairing:
-            self.error = "无法翻译这组语言，请手动选择源语言或目标语言。"
+            "无法翻译这组语言，请手动选择源语言或目标语言。"
         case TranslationError.notInstalled:
-            self.error = "语言包尚未下载。请重试并完成系统的下载提示。"
+            "语言包尚未下载。请重试并完成系统的下载提示。"
         case let failure as OnlineTranslationError:
-            self.error = failure.errorDescription
+            failure.errorDescription
         case let networkError as URLError:
-            self.error = networkError.code == .timedOut ? "在线翻译超时，请重试。" : "无法连接在线服务，请检查网络和服务地址。"
+            networkError.code == .timedOut ? "在线翻译超时，请重试。" : "无法连接在线服务，请检查网络和服务地址。"
         default:
-            self.error = "翻译失败，请重试。"
+            "翻译失败，请重试。"
         }
     }
 }
