@@ -260,6 +260,10 @@ final class AppSettings {
     var translationEngine: TranslationEngine { didSet { defaults.set(translationEngine.rawValue, forKey: "translationEngine") } }
     var translationBaseURL: String { didSet { defaults.set(translationBaseURL, forKey: "translationBaseURL") } }
     var translationModel: String { didSet { defaults.set(translationModel, forKey: "translationModel") } }
+    var youdaoTranslationConfigured: Bool { didSet { defaults.set(youdaoTranslationConfigured, forKey: "youdaoTranslationConfigured") } }
+    var deepLTranslationConfigured: Bool { didSet { defaults.set(deepLTranslationConfigured, forKey: "deepLTranslationConfigured") } }
+    var youdaoUsesOfficialAPI: Bool { didSet { defaults.set(youdaoUsesOfficialAPI, forKey: "youdaoUsesOfficialAPI") } }
+    var deepLUsesOfficialAPI: Bool { didSet { defaults.set(deepLUsesOfficialAPI, forKey: "deepLUsesOfficialAPI") } }
     private(set) var captureShortcuts: [UInt32: HotKeyCombination] {
         didSet { defaults.set(try? JSONEncoder().encode(captureShortcuts), forKey: "captureShortcuts") }
     }
@@ -275,6 +279,10 @@ final class AppSettings {
         translationEngine = defaults.string(forKey: "translationEngine").flatMap(TranslationEngine.init(rawValue:)) ?? .apple
         translationBaseURL = defaults.string(forKey: "translationBaseURL") ?? ""
         translationModel = defaults.string(forKey: "translationModel") ?? ""
+        youdaoTranslationConfigured = defaults.bool(forKey: "youdaoTranslationConfigured")
+        deepLTranslationConfigured = defaults.bool(forKey: "deepLTranslationConfigured")
+        youdaoUsesOfficialAPI = defaults.bool(forKey: "youdaoUsesOfficialAPI")
+        deepLUsesOfficialAPI = defaults.bool(forKey: "deepLUsesOfficialAPI")
         historyDays = defaults.object(forKey: "historyDays").map { _ in min(3650, max(1, defaults.integer(forKey: "historyDays"))) } ?? 30
         historyCount = defaults.object(forKey: "historyCount").map { _ in min(100_000, max(1, defaults.integer(forKey: "historyCount"))) } ?? 1000
         historyMegabytes = defaults.object(forKey: "historyMegabytes").map { _ in min(100_000, max(1, defaults.integer(forKey: "historyMegabytes"))) } ?? 1000
@@ -291,6 +299,19 @@ final class AppSettings {
     var limits: HistoryLimits { HistoryLimits(days: historyDays, count: historyCount, bytes: historyMegabytes * 1_000_000) }
     var onlineTranslationService: OnlineTranslationService? {
         OnlineTranslationService(baseURL: translationBaseURL, model: translationModel)
+    }
+
+    func remoteTranslationService(for engine: TranslationEngine) -> RemoteTranslationService? {
+        switch engine {
+        case .apple: nil
+        case .online: onlineTranslationService.map(RemoteTranslationService.openAI)
+        case .youdao: .youdao(useOfficialAPI: youdaoUsesOfficialAPI)
+        case .deepL: .deepL(useOfficialAPI: deepLUsesOfficialAPI)
+        }
+    }
+
+    func isTranslationEngineAvailable(_ engine: TranslationEngine) -> Bool {
+        !engine.isOnline || remoteTranslationService(for: engine) != nil
     }
 
     func shortcut(for action: HotKeyAction) -> HotKeyCombination {

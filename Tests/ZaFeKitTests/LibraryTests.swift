@@ -77,6 +77,31 @@ struct LibraryTests {
         #expect(reloaded.translationTarget == "ja")
     }
 
+    @Test func translationProviderSetupIsIndependentOfTheSavedOpenAIConfiguration() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        settings.translationBaseURL = "https://example.test/v1"
+        settings.translationModel = "configured-model"
+        #expect(settings.isTranslationEngineAvailable(.apple))
+        #expect(settings.isTranslationEngineAvailable(.online))
+        #expect(settings.isTranslationEngineAvailable(.youdao))
+        #expect(settings.isTranslationEngineAvailable(.deepL))
+        #expect(settings.remoteTranslationService(for: .youdao) == .youdao(useOfficialAPI: false))
+        #expect(settings.remoteTranslationService(for: .deepL) == .deepL(useOfficialAPI: false))
+
+        settings.youdaoTranslationConfigured = true
+        settings.deepLTranslationConfigured = true
+        settings.deepLUsesOfficialAPI = true
+        settings.translationEngine = .youdao
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.translationEngine == .youdao)
+        #expect(reloaded.isTranslationEngineAvailable(.youdao))
+        #expect(reloaded.isTranslationEngineAvailable(.deepL))
+        #expect(reloaded.remoteTranslationService(for: .youdao) == .youdao(useOfficialAPI: false))
+        #expect(reloaded.remoteTranslationService(for: .deepL) == .deepL(useOfficialAPI: true))
+        #expect(reloaded.onlineTranslationService?.model == "configured-model")
+    }
+
     @Test func smartSelectionDefaultsOnAndPersistsWhenTurnedOff() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)

@@ -1,11 +1,14 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import Observation
 import SwiftUI
 import Translation
 
 @MainActor @Observable
 final class TranslationController {
+    private static let normalPanelHeight: CGFloat = 346
+    private static let dictionaryPanelHeight: CGFloat = 510
     let model = TranslationModel()
     let settings: AppSettings
     private(set) var issue: Issue?
@@ -15,6 +18,7 @@ final class TranslationController {
     @ObservationIgnored private weak var returnWindow: NSWindow?
     @ObservationIgnored private weak var returnResponder: NSResponder?
     @ObservationIgnored private var selectionTask: Task<Void, Never>?
+    @ObservationIgnored private var speech: AVSpeechSynthesizer?
 
     enum Issue {
         case clipboardEmpty, clipboardDenied, accessibility, selectionUnavailable
@@ -92,8 +96,30 @@ final class TranslationController {
         present(.input, pointer: pointer, keepPosition: true)
     }
 
-    func submit() { model.submit(onlineService: settings.onlineTranslationService) }
+    func submit() { model.submit(onlineService: settings.remoteTranslationService(for: model.engine)) }
     func copy() { model.copy(using: clipboard) }
+
+    func lookUp(_ word: String) {
+        model.text = word
+        submit()
+    }
+
+    func pronounce(_ word: String, language: String) {
+        guard let voice = AVSpeechSynthesisVoice(language: language) else { return }
+        let synthesizer = speech ?? AVSpeechSynthesizer()
+        speech = synthesizer
+        synthesizer.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: word)
+        utterance.voice = voice
+        synthesizer.speak(utterance)
+    }
+
+    func resultDidChange(_ result: TranslationOutput?) {
+        speech?.stopSpeaking(at: .immediate)
+        guard let result, let panel, panel.isVisible, let screen = panel.screen else { return }
+        let frame = Self.resultFrame(for: panel.frame, visible: screen.visibleFrame, dictionary: result.dictionary != nil)
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+    }
 
     func stop() {
         dismiss(returnFocus: false)
@@ -103,6 +129,7 @@ final class TranslationController {
     }
 
     func dismiss(returnFocus: Bool = true) {
+        speech?.stopSpeaking(at: .immediate)
         selectionTask?.cancel()
         selectionTask = nil
         let wasKey = panel?.isKeyWindow == true
@@ -128,10 +155,10 @@ final class TranslationController {
     private func present(_ origin: TranslationOrigin, text: String = "", issue: Issue? = nil,
                          menuAnchor: CGRect? = nil, selection: CGRect? = nil, pointer: CGPoint, keepPosition: Bool = false) {
         self.issue = issue
-        let engine: TranslationEngine = settings.onlineTranslationService == nil ? .apple : settings.translationEngine
+        let engine: TranslationEngine = settings.isTranslationEngineAvailable(settings.translationEngine) ? settings.translationEngine : .apple
         model.begin(origin, text: text, target: .init(identifier: settings.translationTarget), engine: engine)
         if panel == nil {
-            let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 346),
+            let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: Self.normalPanelHeight),
                                     styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
             window.title = "ZaFe 翻译"
             window.titleVisibility = .hidden
@@ -176,12 +203,19 @@ final class TranslationController {
     static func frame(in visible: CGRect, anchor: CGRect?, pointer: CGPoint, compact: Bool) -> CGRect {
         let available = visible.insetBy(dx: 8, dy: 8)
         let width = min(compact ? 334 : 460, available.width)
-        let height = min(compact ? 150 : 346, available.height)
+        let height = min(compact ? 150 : normalPanelHeight, available.height)
         let x = (anchor?.midX ?? pointer.x) - width / 2
         let below = (anchor?.minY ?? pointer.y) - height - 8
         let y = anchor.flatMap { below < available.minY ? $0.maxY + 8 : nil } ?? below
         return CGRect(x: min(max(x, available.minX), available.maxX - width),
                       y: min(max(y, available.minY), available.maxY - height), width: width, height: height)
+    }
+
+    static func resultFrame(for current: CGRect, visible: CGRect, dictionary: Bool) -> CGRect {
+        let available = visible.insetBy(dx: 8, dy: 8)
+        let height = min(dictionary ? dictionaryPanelHeight : normalPanelHeight, available.height)
+        let y = min(max(current.maxY - height, available.minY), available.maxY - height)
+        return CGRect(x: current.minX, y: y, width: current.width, height: height)
     }
 
     static func openAccessibilitySettings() {
@@ -262,6 +296,7 @@ private struct TranslationPanelView: View {
             }
         }
         .task { languages = await TranslationLanguages.supported() }
+        .onChange(of: model.result) { _, result in controller.resultDidChange(result) }
         .sheet(isPresented: $showEngineSettings) { TranslationEngineSettings(settings: controller.settings) }
     }
 
@@ -270,7 +305,7 @@ private struct TranslationPanelView: View {
             guard !Task.isCancelled, await model.job == job else { return }
             do {
                 let response = try await session.translate(job.text)
-                await model.complete(job, text: response.targetText)
+                await model.complete(job, output: TranslationOutput(text: response.targetText))
             } catch {
                 await model.fail(job, error: error)
             }
@@ -293,7 +328,7 @@ private struct TranslationPanelView: View {
                             if controller.model.engine == engine {
                                 Label(engine.title + " · " + engine.location, systemImage: "checkmark")
                             } else { Text(engine.title + " · " + engine.location) }
-                        }.disabled(engine == .online && controller.settings.onlineTranslationService == nil)
+                        }.disabled(!controller.settings.isTranslationEngineAvailable(engine))
                     }
                     Divider()
                     Button("管理翻译引擎…") { showEngineSettings = true }
@@ -315,13 +350,15 @@ private struct TranslationPanelView: View {
             HStack(spacing: 10) {
                 Picker("源语言", selection: $model.source) {
                     Text("自动识别").tag(nil as Locale.Language?)
-                    ForEach(TranslationLanguages.options(languages, including: model.source), id: \.self) { language in
+                    ForEach(TranslationLanguages.options(TranslationLanguages.choices(for: model.engine, system: languages, isTarget: false),
+                                                        including: model.source), id: \.self) { language in
                         Text(TranslationLanguages.label(language)).tag(Optional(language))
                     }
                 }.labelsHidden().accessibilityLabel("源语言")
                 Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
                 TranslationTargetPicker(target: Binding(get: { TranslationLanguages.identifier(model.target) },
-                                                        set: { model.target = .init(identifier: $0) }), languages: languages)
+                                                        set: { model.target = .init(identifier: $0) }),
+                                        languages: TranslationLanguages.choices(for: model.engine, system: languages))
                 Spacer(minLength: 0)
             }.pickerStyle(.menu).padding(.bottom, 10)
             Text(model.origin.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -333,15 +370,25 @@ private struct TranslationPanelView: View {
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(inputFocused ? Color.accentColor : .clear).allowsHitTesting(false) }
                 .padding(.top, 5)
             Divider().padding(.vertical, 10)
-            Text("译文").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if model.result?.dictionary == nil {
+                Text(model.result?.label ?? (model.engine == .youdao ? "结果" : "译文"))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
             ScrollView {
-                if let result = model.result {
-                    Text(result).font(.system(size: 16, weight: .medium)).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("译文，\(result)")
+                if let entry = model.result?.dictionary {
+                    TranslationDictionaryView(entry: entry, pronounce: controller.pronounce, lookUp: controller.lookUp)
+                        .padding(.bottom, 8)
+                        .id(entry.word)
+                } else if let result = model.result {
+                    Text(result.text).font(.system(size: 16, weight: .medium)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("\(result.label)，\(result.text)")
                 } else if let error = model.error {
                     Text(error).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 } else if model.job != nil {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在翻译…") }.font(.callout)
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(model.engine == .youdao ? "正在查询…" : "正在翻译…")
+                    }.font(.callout)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else if model.text.isEmpty && (controller.issue == .clipboardEmpty || controller.issue == .clipboardDenied) {
                     Text(controller.issue == .clipboardDenied ? "剪贴板读取被拒绝。可按 ⌘V 手动粘贴。" : "没有可读的剪贴板文本。可按 ⌘V 或直接输入。")
@@ -360,7 +407,7 @@ private struct TranslationPanelView: View {
             HStack {
                 if let error = model.error, model.result != nil {
                     Text(error).foregroundStyle(.secondary)
-                } else if model.engine == .online {
+                } else if model.engine.isOnline {
                     Label("在线 · 提交后发送", systemImage: "network").foregroundStyle(.secondary)
                 } else if model.result != nil {
                     Label(model.engine.location, systemImage: "lock").foregroundStyle(.secondary)
@@ -368,11 +415,11 @@ private struct TranslationPanelView: View {
                     Text("⌘↩ 翻译").foregroundStyle(.secondary)
                 }
                 Spacer()
-                if model.result != nil {
-                    Button(model.copied ? "已复制" : "复制译文", systemImage: model.copied ? "checkmark" : "doc.on.doc") { controller.copy() }
+                if let result = model.result {
+                    Button(model.copied ? "已复制" : "复制\(result.label)", systemImage: model.copied ? "checkmark" : "doc.on.doc") { controller.copy() }
                         .buttonStyle(.borderless).modifier(PanelHover())
                 } else {
-                    Button(model.error == nil ? "翻译" : "重试") { controller.submit() }
+                    Button(model.error != nil ? "重试" : model.engine == .youdao ? "查询" : "翻译") { controller.submit() }
                         .controlSize(.small).disabled(!model.canSubmit)
                 }
             }.font(.caption).padding(.horizontal, 18).frame(height: 42)

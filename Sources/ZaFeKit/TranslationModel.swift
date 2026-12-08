@@ -4,11 +4,19 @@ import Security
 import Translation
 
 enum TranslationEngine: String, CaseIterable, Identifiable {
-    case apple, online
+    case apple, online, youdao, deepL
 
     var id: Self { self }
-    var title: String { self == .apple ? "Apple 翻译" : "OpenAI 兼容服务" }
-    var location: String { self == .apple ? "设备端翻译" : "在线翻译" }
+    var title: String {
+        switch self {
+        case .apple: "Apple 翻译"
+        case .online: "OpenAI 兼容服务"
+        case .youdao: "有道"
+        case .deepL: "DeepL"
+        }
+    }
+    var isOnline: Bool { self != .apple }
+    var location: String { isOnline ? "在线翻译" : "设备端翻译" }
 }
 
 enum TranslationOrigin {
@@ -31,6 +39,80 @@ struct TranslationJob: Equatable, Sendable {
     let engine: TranslationEngine
 }
 
+struct TranslationOutput: Equatable, Sendable {
+    let text: String
+    var dictionary: TranslationDictionaryEntry?
+    var label: String { dictionary == nil ? "译文" : "词条" }
+
+    init(text: String) { self.text = text }
+
+    init(dictionary: TranslationDictionaryEntry) {
+        self.dictionary = dictionary
+        text = dictionary.plainText
+    }
+}
+
+struct TranslationDictionaryEntry: Equatable, Sendable {
+    struct Pronunciation: Equatable, Sendable {
+        let label: String
+        let phonetic: String
+        let language: String
+    }
+
+    struct Detail: Equatable, Sendable {
+        let label: String
+        let text: String
+    }
+
+    let word: String
+    let language: String
+    let definitions: [String]
+    var pronunciation: [Pronunciation] = []
+    var tags: [String] = []
+    var forms: [Detail] = []
+    var phrases: [Detail] = []
+    var sourceURL: URL?
+
+    var summary: String? {
+        guard let first = definitions.first else { return nil }
+        let stripped = first.replacingOccurrences(of: #"^[a-z]+\.\s+"#, with: "", options: .regularExpression)
+        let end = stripped.firstIndex(where: { "；;，,".contains($0) }) ?? stripped.endIndex
+        let short = stripped[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+        return !short.isEmpty && short.count <= 24 && short.count < stripped.count ? short : nil
+    }
+
+    var plainText: String {
+        ([word] + pronunciation.map { "\($0.label) \($0.phonetic)" } + definitions +
+         forms.map { "\($0.label) \($0.text)" } + phrases.map { "\($0.label) \($0.text)" })
+            .joined(separator: "\n")
+    }
+
+    static func voiceLanguage(_ source: String) -> String {
+        switch source {
+        case "en": "en-US"
+        case "zh-CHS": "zh-CN"
+        case "zh-CHT": "zh-TW"
+        default: source
+        }
+    }
+}
+
+enum RemoteTranslationService: Equatable, Sendable {
+    case openAI(OnlineTranslationService), youdao(useOfficialAPI: Bool), deepL(useOfficialAPI: Bool)
+
+    func translate(_ job: TranslationJob) async throws -> TranslationOutput {
+        switch self {
+        case .openAI(let service): TranslationOutput(text: try await service.translate(job))
+        case .youdao(let useOfficialAPI):
+            if useOfficialAPI { try await YoudaoTranslation.translate(job) }
+            else { try await YoudaoWebTranslation.translate(job) }
+        case .deepL(let useOfficialAPI):
+            if useOfficialAPI { TranslationOutput(text: try await DeepLTranslation.translate(job)) }
+            else { TranslationOutput(text: try await TranslationWebReader.translate(DeepLTranslation.webPage(for: job))) }
+        }
+    }
+}
+
 @MainActor @Observable
 final class TranslationModel {
     var text = "" { didSet { if text != oldValue { invalidate() } } }
@@ -41,13 +123,13 @@ final class TranslationModel {
     private(set) var entryID = UUID()
     private(set) var focusOnOpen = false
     private(set) var job: TranslationJob?
-    private(set) var result: String?
+    private(set) var result: TranslationOutput?
     private(set) var error: String?
     private(set) var copied = false
     @ObservationIgnored private var onlineTask: Task<Void, Never>?
-    @ObservationIgnored private let translateOnline: @Sendable (TranslationJob, OnlineTranslationService) async throws -> String
+    @ObservationIgnored private let translateOnline: @Sendable (TranslationJob, RemoteTranslationService) async throws -> TranslationOutput
 
-    init(translateOnline: @escaping @Sendable (TranslationJob, OnlineTranslationService) async throws -> String = { job, service in
+    init(translateOnline: @escaping @Sendable (TranslationJob, RemoteTranslationService) async throws -> TranslationOutput = { job, service in
         try await service.translate(job)
     }) {
         self.translateOnline = translateOnline
@@ -67,21 +149,21 @@ final class TranslationModel {
         if origin != .input && engine == .apple { submit(onlineService: nil) }
     }
 
-    func submit(onlineService: OnlineTranslationService?) {
+    func submit(onlineService: RemoteTranslationService?) {
         guard canSubmit else { return }
         invalidate()
         let request = TranslationJob(text: text, source: source, target: target, engine: engine)
-        if engine == .online && onlineService == nil {
-            error = "请先在设置中填写在线服务地址、模型和 API Key。"
+        if engine.isOnline && onlineService == nil {
+            error = "请先在设置中配置\(engine.title)。"
             return
         }
         job = request
-        if request.engine == .online, let onlineService {
+        if request.engine.isOnline, let onlineService {
             let translateOnline = self.translateOnline
             onlineTask = Task { [weak self] in
                 do {
                     let result = try await translateOnline(request, onlineService)
-                    self?.complete(request, text: result)
+                    self?.complete(request, output: result)
                 }
                 catch { self?.fail(request, error: error) }
             }
@@ -91,10 +173,10 @@ final class TranslationModel {
     func copy(using clipboard: ClipboardMonitor) {
         guard let result else { return }
         do {
-            try clipboard.copyTranslation(result)
+            try clipboard.copyTranslation(result.text)
             error = nil
             copied = true
-        } catch { self.error = "无法复制译文，请重试。" }
+        } catch { self.error = "无法复制\(result.label)，请重试。" }
     }
 
     func reset() {
@@ -104,15 +186,15 @@ final class TranslationModel {
         entryID = UUID()
     }
 
-    func complete(_ request: TranslationJob, text: String) {
+    func complete(_ request: TranslationJob, output: TranslationOutput) {
         guard job == request else { return }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !output.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             fail(request, error: OnlineTranslationError.emptyResult)
             return
         }
         job = nil
         onlineTask = nil
-        result = text
+        result = output
     }
 
     private func invalidate() {
@@ -179,21 +261,12 @@ struct OnlineTranslationService: Equatable, Sendable {
         let choices: [Choice]
     }
 
-    // Redirects could disclose the submitted text to a different endpoint.
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest) async -> URLRequest? { nil }
-    }
-
-    private static let session = URLSession(configuration: .ephemeral)
-
     func translate(_ job: TranslationJob) async throws -> String {
         try Task.checkCancellation()
         let key = try TranslationKeychain.read(for: endpoint)
         let request = try request(for: job, key: key)
-        try Task.checkCancellation()
-        let (data, response) = try await Self.session.data(for: request, delegate: NoRedirects())
-        return try Self.result(from: data, status: (response as? HTTPURLResponse)?.statusCode)
+        let (data, status) = try await TranslationHTTP.send(request)
+        return try Self.result(from: data, status: status)
     }
 
     func request(for job: TranslationJob, key: String) throws -> URLRequest {
@@ -218,29 +291,53 @@ struct OnlineTranslationService: Equatable, Sendable {
     }
 
     static func result(from data: Data, status: Int?) throws -> String {
-        switch status ?? 0 {
-        case 401, 403: throw OnlineTranslationError.authentication
-        case 429: throw OnlineTranslationError.rateLimited
-        case 200 ... 299: break
-        default: throw OnlineTranslationError.server
-        }
+        try TranslationHTTP.validate(status)
         guard let text = (try? JSONDecoder().decode(ChatResponse.self, from: data))?.choices.first?.message.content,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OnlineTranslationError.emptyResult }
         return text
     }
 }
 
+enum TranslationHTTP {
+    // A redirect could disclose submitted text or credentials to a different endpoint.
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+
+    private static let session = URLSession(configuration: .ephemeral)
+
+    static func send(_ request: URLRequest) async throws -> (Data, Int?) {
+        try Task.checkCancellation()
+        let (data, response) = try await session.data(for: request, delegate: NoRedirects())
+        return (data, (response as? HTTPURLResponse)?.statusCode)
+    }
+
+    static func validate(_ status: Int?) throws {
+        switch status ?? 0 {
+        case 401, 403: throw OnlineTranslationError.authentication
+        case 429: throw OnlineTranslationError.rateLimited
+        case 200 ... 299: break
+        default: throw OnlineTranslationError.server
+        }
+    }
+}
+
 enum OnlineTranslationError: LocalizedError, Equatable {
-    case missingKey, keychain, authentication, rateLimited, server, emptyResult
+    case missingKey, keychain, authentication, rateLimited, server, emptyResult, unsupportedLanguages, textTooLong, quota, webUnavailable
 
     var errorDescription: String? {
         switch self {
         case .missingKey: "请先在设置中保存此服务的 API Key。"
         case .keychain: "无法访问钥匙串，请检查授权后重试。"
-        case .authentication: "在线服务拒绝了请求，请检查 API Key 和模型权限。"
+        case .authentication: "在线服务拒绝了请求，请检查凭据和服务权限。"
         case .rateLimited: "在线服务已限流，请稍后重试。"
-        case .server: "在线服务未能完成翻译，请检查服务地址和模型后重试。"
+        case .server: "在线服务未能完成翻译，请检查服务配置后重试。"
         case .emptyResult: "没有收到译文，请重试。"
+        case .unsupportedLanguages: "此引擎无法翻译这组语言，请更换源语言或目标语言。"
+        case .textTooLong: "原文超过此引擎的单次长度限制，请分段翻译。"
+        case .quota: "在线服务账号额度不足，请检查服务账户。"
+        case .webUnavailable: "免密钥服务未返回译文。可以重试，或在设置中使用官方 API。"
         }
     }
 }
