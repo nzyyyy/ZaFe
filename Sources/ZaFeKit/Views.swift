@@ -424,7 +424,7 @@ struct QuickPanelView: View {
         .frame(minWidth: QuickPanel.minimumSize.width, maxWidth: .infinity,
                minHeight: QuickPanel.minimumSize.height, maxHeight: .infinity)
         .environment(\.quickPanelHover, true)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 1 - controller.settings.quickPanelTransparency))
+        .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : controller.settings.quickPanelScrimOpacity))
         .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 2).padding(6).allowsHitTesting(false) } }
         .fileDropDestination(controller: controller, origin: .quickPanel, isTargeted: $dropTargeted)
         .deletionConfirmation(controller: controller, origin: .quickPanel)

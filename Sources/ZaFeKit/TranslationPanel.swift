@@ -226,16 +226,21 @@ final class TranslationController {
             window.isReleasedWhenClosed = false
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
             let container = NSView(frame: window.contentView?.bounds ?? .zero)
+            // 与快捷面板一致：裁掉玻璃边缘的高光边。
+            container.wantsLayer = true
+            container.layer?.cornerRadius = QuickPanel.cornerRadius
+            container.layer?.masksToBounds = true
             let glass = NSGlassEffectView(frame: container.bounds)
+            // 与快捷面板一致：玻璃承担背景，内容作为玻璃的 contentView。
             glass.style = .clear
             glass.cornerRadius = QuickPanel.cornerRadius
             glass.autoresizingMask = [.width, .height]
             let content = NSHostingView(rootView: TranslationPanelView(controller: self))
             content.safeAreaRegions = []
-            content.frame = container.bounds
+            content.frame = glass.bounds
             content.autoresizingMask = [.width, .height]
+            glass.contentView = content
             container.addSubview(glass)
-            container.addSubview(content)
             window.contentView = container
             panel = window
         }
@@ -365,7 +370,7 @@ private struct TranslationPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.quickPanelHover, true)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 1 - controller.settings.quickPanelTransparency))
+        .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : controller.settings.quickPanelScrimOpacity))
         .clipShape(RoundedRectangle(cornerRadius: QuickPanel.cornerRadius))
         .background {
             if let run = model.run(for: .builtIn(.apple)), run.isRunning {

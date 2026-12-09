@@ -284,6 +284,19 @@ struct LibraryTests {
         #expect(AppSettings(defaults: defaults).quickPanelTransparency == 0.65)
     }
 
+    @Test func quickPanelScrimTracksTransparency() {
+        func scrim(_ value: Double) -> Double { AppSettings.quickPanelScrimOpacity(for: value) }
+        #expect(abs(scrim(0) - 0.90) < 0.001)
+        #expect(abs(scrim(0.65) - 0.087) < 0.001)
+        #expect(abs(scrim(AppSettings.maximumQuickPanelTransparency) - 0.053) < 0.001)
+        // 通透度越高，玻璃上的遮罩越薄；但始终保留一层保底。
+        #expect(scrim(0.2) > scrim(0.5))
+        #expect(scrim(0.5) > scrim(0.85))
+        #expect(scrim(1) == scrim(AppSettings.maximumQuickPanelTransparency))
+        #expect(scrim(1) > 0)
+        #expect(scrim(-1) == scrim(0))
+    }
+
     @Test func duplicateClipboardUpdatesExistingButNeverMergesNotes() throws {
         let library = try TestLibrary(); defer { library.clean() }
         let store = try library.store()
@@ -838,7 +851,7 @@ struct LibraryTests {
             let glass = try #require(panel.glassView)
             #expect(glass.style == .clear)
             #expect(glass.cornerRadius == QuickPanel.cornerRadius)
-            let content = try #require(panel.contentView?.subviews.compactMap { $0 as? NSHostingView<QuickPanelView> }.first)
+            let content = try #require(glass.contentView as? NSHostingView<QuickPanelView>)
             #expect(!content.isOpaque)
             #expect(content.alphaValue == 1)
             panel.setFrame(target, display: false)

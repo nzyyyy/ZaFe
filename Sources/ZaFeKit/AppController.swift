@@ -251,7 +251,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             window.nextResponder = self
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
             let container = NSView(frame: window.contentView?.bounds ?? .zero)
+            // 液态玻璃会在上下边缘绘制高光边；面板接近实色时它像一条突兀的亮线，裁掉玻璃边缘即可。
+            container.wantsLayer = true
+            container.layer?.cornerRadius = QuickPanel.cornerRadius
+            container.layer?.masksToBounds = true
             let glass = NSGlassEffectView(frame: container.bounds)
+            // 玻璃承担背景；文本靠内容层的薄遮罩保底，保持通透观感。
             glass.style = .clear
             glass.cornerRadius = QuickPanel.cornerRadius
             glass.autoresizingMask = [.width, .height]
@@ -259,10 +264,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             let content = NSHostingView(rootView: QuickPanelView(controller: self))
             // The panel draws its own header across the full glass surface.
             content.safeAreaRegions = []
-            content.frame = container.bounds
+            content.frame = glass.bounds
             content.autoresizingMask = [.width, .height]
+            // 只有 contentView 保证位于玻璃内部，兄弟视图的 z 序不受保证。
+            glass.contentView = content
             container.addSubview(glass)
-            container.addSubview(content)
             window.contentView = container
             panel = window
             if savedFrame == nil { positionPanel() }

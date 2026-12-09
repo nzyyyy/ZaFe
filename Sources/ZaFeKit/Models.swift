@@ -274,6 +274,11 @@ final class AppSettings {
     private static let translationEntriesKey = "translationEngineEntries"
     /// 面板背景保留的最低不透明度；再透明就会让文字直接压在壁纸上而失去可读性。
     static let maximumQuickPanelTransparency = 0.85
+    /// 玻璃之上那层保底遮罩的不透明度：通透度越高越薄，低通透度时接近实色。
+    static func quickPanelScrimOpacity(for transparency: Double) -> Double {
+        let thin = 1 - min(maximumQuickPanelTransparency, max(0, transparency))
+        return 0.05 + 0.85 * thin * thin * thin
+    }
     @ObservationIgnored let defaults: UserDefaults
     var historyDays: Int { didSet { defaults.set(historyDays, forKey: "historyDays") } }
     var historyCount: Int { didSet { defaults.set(historyCount, forKey: "historyCount") } }
@@ -282,6 +287,8 @@ final class AppSettings {
     var hotKeyModifiers: UInt32 { didSet { defaults.set(Int(hotKeyModifiers), forKey: "hotKeyModifiers") } }
     var hotKeyLabel: String { didSet { defaults.set(hotKeyLabel, forKey: "hotKeyLabel") } }
     var quickPanelTransparency: Double { didSet { defaults.set(quickPanelTransparency, forKey: "quickPanelTransparency") } }
+    /// 玻璃之上保底遮罩的不透明度。
+    var quickPanelScrimOpacity: Double { Self.quickPanelScrimOpacity(for: quickPanelTransparency) }
     var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
     var smartSelectionEnabled: Bool { didSet { defaults.set(smartSelectionEnabled, forKey: "smartSelectionEnabled") } }
     var translationTarget: String { didSet { defaults.set(translationTarget, forKey: "translationTarget") } }
