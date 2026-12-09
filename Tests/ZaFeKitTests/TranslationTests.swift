@@ -67,11 +67,12 @@ struct TranslationTests {
         }
         #expect(await probe.texts.isEmpty)
 
+        let modelID = TranslationEngineID.model(UUID())
         model.text = "Approved\ntranslation"
-        model.translate(.online, service: .openAI(service))
-        model.translate(.online, service: .openAI(service))
-        for _ in 0..<100 where model.output(for: .online) == nil { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(model.output(for: .online) == TranslationOutput(text: "译文"))
+        model.translate(modelID, service: .model(service))
+        model.translate(modelID, service: .model(service))
+        for _ in 0..<100 where model.output(for: modelID) == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.output(for: modelID) == TranslationOutput(text: "译文"))
         #expect(await probe.texts == ["Approved\ntranslation"])
     }
 
@@ -80,24 +81,24 @@ struct TranslationTests {
         model.begin(.input, text: "", target: .language(target), preferences: preferences)
         #expect(!model.canTranslate)
         model.begin(.clipboard, text: "First", target: .language(target), preferences: preferences)
-        model.translate(.apple, service: nil)
-        let first = try #require(model.run(for: .apple)?.job)
+        model.translate(.builtIn(.apple), service: nil)
+        let first = try #require(model.run(for: .builtIn(.apple))?.job)
         model.text = "Second"
-        #expect(model.run(for: .apple) == nil)
-        model.translate(.apple, service: nil)
-        let second = try #require(model.run(for: .apple)?.job)
+        #expect(model.run(for: .builtIn(.apple)) == nil)
+        model.translate(.builtIn(.apple), service: nil)
+        let second = try #require(model.run(for: .builtIn(.apple))?.job)
         model.complete(first, output: TranslationOutput(text: "过期"))
-        #expect(model.output(for: .apple) == nil)
-        #expect(model.run(for: .apple)?.job == second)
+        #expect(model.output(for: .builtIn(.apple)) == nil)
+        #expect(model.run(for: .builtIn(.apple))?.job == second)
         model.complete(second, output: TranslationOutput(text: "第二段"))
-        #expect(model.output(for: .apple) == TranslationOutput(text: "第二段"))
+        #expect(model.output(for: .builtIn(.apple)) == TranslationOutput(text: "第二段"))
         model.target = .language(Locale.Language(identifier: "ja"))
-        #expect(model.output(for: .apple) == nil)
-        model.translate(.apple, service: nil)
-        let third = try #require(model.run(for: .apple)?.job)
+        #expect(model.output(for: .builtIn(.apple)) == nil)
+        model.translate(.builtIn(.apple), service: nil)
+        let third = try #require(model.run(for: .builtIn(.apple))?.job)
         model.source = Locale.Language(identifier: "en")
         model.complete(third, output: TranslationOutput(text: "過去の結果"))
-        #expect(model.output(for: .apple) == nil)
+        #expect(model.output(for: .builtIn(.apple)) == nil)
         model.reset()
         #expect(model.text.isEmpty)
         #expect(model.runs.isEmpty)
@@ -105,19 +106,20 @@ struct TranslationTests {
 
     @Test func enginesTranslateIndependentlyAndKeepTheirOwnResults() async throws {
         let model = TranslationModel { job, _ in
-            if job.engine == .youdao { throw OnlineTranslationError.server }
-            return TranslationOutput(text: "译文-\(job.engine.rawValue)")
+            if job.engineID.engine == .youdao { throw OnlineTranslationError.server }
+            return TranslationOutput(text: "译文-\(job.engineID.engine.rawValue)")
         }
         model.begin(.input, text: "Parallel text", target: .language(target), preferences: preferences)
-        model.translate(.online, service: .openAI(try #require(OnlineTranslationService(baseURL: "https://example.test/v1", model: "test"))))
-        model.translate(.youdao, service: .youdao(useOfficialAPI: false))
-        model.translate(.deepL, service: .deepL(useOfficialAPI: false))
+        let modelID = TranslationEngineID.model(UUID())
+        model.translate(modelID, service: .model(try #require(OnlineTranslationService(baseURL: "https://example.test/v1", model: "test"))))
+        model.translate(.builtIn(.youdao), service: .youdao(useOfficialAPI: false))
+        model.translate(.builtIn(.deepL), service: .deepL(useOfficialAPI: false))
         for _ in 0..<100 where model.runs.filter({ $0.isRunning }).count > 0 {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(model.output(for: .online) == TranslationOutput(text: "译文-online"))
-        #expect(model.output(for: .deepL) == TranslationOutput(text: "译文-deepL"))
-        #expect(model.run(for: .youdao)?.failure != nil)
+        #expect(model.output(for: modelID) == TranslationOutput(text: "译文-online"))
+        #expect(model.output(for: .builtIn(.deepL)) == TranslationOutput(text: "译文-deepL"))
+        #expect(model.run(for: .builtIn(.youdao))?.failure != nil)
         #expect(model.runs.count == 3)
     }
 
@@ -158,7 +160,7 @@ struct TranslationTests {
         #expect(OnlineTranslationService(baseURL: "https://example.test?key=secret", model: "model") == nil)
         #expect(OnlineTranslationService(baseURL: "https://example.test", model: " ") == nil)
         let service = try #require(OnlineTranslationService(baseURL: "https://example.test/v1/", model: " model "))
-        let job = TranslationJob(text: "first line\nsecond line", source: nil, target: target, engine: .online)
+        let job = TranslationJob(text: "first line\nsecond line", source: nil, target: target, engineID: .model(UUID()))
         let request = try service.request(for: job, key: "fake-key")
         #expect(request.url?.absoluteString == "https://example.test/v1/chat/completions")
         #expect(request.httpMethod == "POST")
@@ -176,13 +178,80 @@ struct TranslationTests {
         #expect(throws: OnlineTranslationError.emptyResult) { try OnlineTranslationService.result(from: Data(), status: 200) }
     }
 
+    @Test func compatibleEndpointsKeepTheirBasePathAndMatchTheSelectedProtocol() {
+        let base = "https://example.test/gateway/v1"
+        for apiProtocol in ModelTranslationProtocol.allCases {
+            let full = base + apiProtocol.path
+            #expect(OnlineTranslationService.endpoint(for: base + "/", apiProtocol: apiProtocol)?.absoluteString == full)
+            #expect(OnlineTranslationService.endpoint(for: full + "/", apiProtocol: apiProtocol)?.absoluteString == full)
+            for other in ModelTranslationProtocol.allCases where other != apiProtocol {
+                #expect(OnlineTranslationService.endpoint(for: full, apiProtocol: other) == nil)
+            }
+        }
+    }
+
+    @Test func responsesAndMessagesUseTheirOwnRequestAndTextFormats() throws {
+        let job = TranslationJob(text: "first line\nsecond line", source: .init(identifier: "en"), target: target, engineID: .model(UUID()))
+        for apiProtocol in [ModelTranslationProtocol.responses, .messages] {
+            let service = try #require(OnlineTranslationService(baseURL: "https://example.test/v1", model: "test-model", apiProtocol: apiProtocol))
+            let request = try service.request(for: job, key: "fixture-key")
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/v1" + apiProtocol.path)
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            let bodyData = try #require(request.httpBody)
+            let body = try #require(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+            #expect(body["model"] as? String == "test-model")
+            #expect(body["stream"] as? Bool == false)
+            if apiProtocol == .responses {
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
+                #expect(request.value(forHTTPHeaderField: "x-api-key") == nil)
+                #expect(body["store"] as? Bool == false)
+                #expect(body["input"] as? String == job.text)
+                #expect((body["instructions"] as? String)?.contains("Translate from English") == true)
+                let reply = Data(#"{"status":"completed","output":[{"type":"reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"第一行\n"},{"type":"output_text","text":"第二行"}]}]}"#.utf8)
+                #expect(try OnlineTranslationService.result(from: reply, status: 200, apiProtocol: apiProtocol) == "第一行\n第二行")
+            } else {
+                #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+                #expect(request.value(forHTTPHeaderField: "x-api-key") == "fixture-key")
+                #expect(request.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
+                #expect(body["max_tokens"] as? Int == 4096)
+                #expect(body["messages"] as? [[String: String]] == [["role": "user", "content": job.text]])
+                #expect((body["system"] as? String)?.contains("Translate from English") == true)
+                let reply = Data(#"{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":"私有内容"},{"type":"text","text":"第一行\n"},{"type":"text","text":"第二行"}]}"#.utf8)
+                #expect(try OnlineTranslationService.result(from: reply, status: 200, apiProtocol: apiProtocol) == "第一行\n第二行")
+            }
+        }
+    }
+
+    @Test func incompleteOrRefusedModelRepliesAreNotShownAsTranslations() {
+        let fixtures: [(ModelTranslationProtocol, String, String)] = [
+            (.chatCompletions, #"{"choices":[{"finish_reason":"length","message":{"content":"部分译文"}}]}"#,
+             #"{"choices":[{"message":{"refusal":"拒绝"}}]}"#),
+            (.responses, #"{"status":"incomplete","output":[]}"#,
+             #"{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"拒绝"}]}]}"#),
+            (.messages, #"{"stop_reason":"max_tokens","content":[{"type":"text","text":"部分译文"}]}"#,
+             #"{"stop_reason":"refusal","content":[{"type":"text","text":"拒绝"}]}"#),
+        ]
+        for (apiProtocol, incomplete, refused) in fixtures {
+            #expect(throws: OnlineTranslationError.incomplete) {
+                try OnlineTranslationService.result(from: Data(incomplete.utf8), status: 200, apiProtocol: apiProtocol)
+            }
+            #expect(throws: OnlineTranslationError.refused) {
+                try OnlineTranslationService.result(from: Data(refused.utf8), status: 200, apiProtocol: apiProtocol)
+            }
+            #expect(throws: OnlineTranslationError.emptyResult) {
+                try OnlineTranslationService.result(from: Data("{}".utf8), status: 200, apiProtocol: apiProtocol)
+            }
+        }
+    }
+
     @Test func ChineseLanguageChoicesPreserveTheWritingSystem() {
         #expect(TranslationLanguages.identifier(target) == "zh-Hans")
         #expect(TranslationLanguages.identifier(.init(identifier: "zh-TW")) == "zh-Hant")
     }
 
     @Test func deepLUsesTheKeyTierAndRoleSpecificLanguageVariants() throws {
-        let auto = TranslationJob(text: "Translate this", source: nil, target: .init(identifier: "zh-Hant"), engine: .deepL)
+        let auto = TranslationJob(text: "Translate this", source: nil, target: .init(identifier: "zh-Hant"), engineID: .builtIn(.deepL))
         let free = try DeepLTranslation.request(for: auto, key: "mock:fx")
         #expect(free.url?.host == "api-free.deepl.com")
         #expect(free.value(forHTTPHeaderField: "Authorization") == "DeepL-Auth-Key mock:fx")
@@ -193,7 +262,7 @@ struct TranslationTests {
         #expect(autoBody["target_lang"] as? String == "ZH-HANT")
 
         let explicit = TranslationJob(text: "您好", source: .init(identifier: "zh-Hant"),
-                                      target: .init(identifier: "en-GB"), engine: .deepL)
+                                      target: .init(identifier: "en-GB"), engineID: .builtIn(.deepL))
         let pro = try DeepLTranslation.request(for: explicit, key: "mock")
         #expect(pro.url?.host == "api.deepl.com")
         let proData = try #require(pro.httpBody)
@@ -206,7 +275,7 @@ struct TranslationTests {
 
     @Test func deepLWithoutCredentialsUsesTheOneshotEndpoint() throws {
         let job = TranslationJob(text: "您好", source: .init(identifier: "zh-Hant"),
-                                 target: .init(identifier: "en-GB"), engine: .deepL)
+                                 target: .init(identifier: "en-GB"), engineID: .builtIn(.deepL))
         let request = DeepLWebTranslation.request(for: job, appVersion: "26.60",
                                                   instanceID: "instance", sessionID: "session")
         #expect(request.url?.absoluteString == "https://oneshot-free.www.deepl.com/v1/translate")
@@ -225,7 +294,7 @@ struct TranslationTests {
         #expect(application["app_version"] as? String == "26.60")
         #expect(application["instance_id"] as? String == "instance")
 
-        let automatic = TranslationJob(text: "apple", source: nil, target: target, engine: .deepL)
+        let automatic = TranslationJob(text: "apple", source: nil, target: target, engineID: .builtIn(.deepL))
         let automaticRequest = DeepLWebTranslation.request(for: automatic, appVersion: "26.60",
                                                            instanceID: "instance", sessionID: "session")
         let automaticData = try #require(automaticRequest.httpBody)
@@ -246,7 +315,7 @@ struct TranslationTests {
             "web_trans":{"web-translation":[{"key":"run into trouble","trans":[{"value":"遇到麻烦"}]},
             {"key":"Run Into","trans":[{"value":"重复词条"}]}]}}
             """#.utf8)
-        let word = TranslationJob(text: "run into", source: .init(identifier: "en"), target: target, engine: .youdao)
+        let word = TranslationJob(text: "run into", source: .init(identifier: "en"), target: target, engineID: .builtIn(.youdao))
         let probe = YoudaoWebProbe(dictionaryReply: entry)
         let output = try await YoudaoWebTranslation.translate(word, send: probe.send, key: key)
         let dictionary = try #require(output.dictionary)
@@ -270,7 +339,7 @@ struct TranslationTests {
         #expect(await Set(missing.paths) == ["/jsonapi_s", "/webtranslate"])
 
         let sentence = TranslationJob(text: "This is a test? a+b&c=d", source: .init(identifier: "en"),
-                                      target: .init(identifier: "ja"), engine: .youdao)
+                                      target: .init(identifier: "ja"), engineID: .builtIn(.youdao))
         let direct = YoudaoWebProbe(dictionaryReply: Data())
         let result = try await YoudaoWebTranslation.translate(sentence, send: direct.send, key: key)
         #expect(result == TranslationOutput(text: "你好"))
@@ -305,7 +374,7 @@ struct TranslationTests {
         #expect(YoudaoTranslation.signature(text: "12345678901234567890123", application: application,
                                             salt: "salt", timestamp: "1700000000") ==
                 "089c5351405f3363143d73f6c0e5566d1e6e5e328aa6dec155a68edddd264d41")
-        let job = TranslationJob(text: "a+b & 中文", source: nil, target: target, engine: .youdao)
+        let job = TranslationJob(text: "a+b & 中文", source: nil, target: target, engineID: .builtIn(.youdao))
         let request = try YoudaoTranslation.translationRequest(for: job, application: application)
         let form = String(decoding: try #require(request.httpBody), as: UTF8.self)
         #expect(form.contains("q=a%2Bb%20%26%20"))
@@ -319,7 +388,7 @@ struct TranslationTests {
         let translation = YoudaoTranslation.Application(id: "translator", secret: "mock")
         let dictionary = YoudaoTranslation.Application(id: "dictionary", secret: "mock")
         let credentials = YoudaoTranslation.Credentials(translation: translation, dictionary: dictionary)
-        let word = TranslationJob(text: "apple", source: nil, target: target, engine: .youdao)
+        let word = TranslationJob(text: "apple", source: nil, target: target, engineID: .builtIn(.youdao))
         let probe = YoudaoProbe(dictionaryReply: #"{"errorCode":"0","result":[{"ec":{"isWord":true,"basic":{"usPhonetic":"æpəl","ukPhonetic":"æp(ə)l","explains":[{"pos":"n.","trans":"苹果"}],"examType":["CET4"],"wordFormats":[{"name":"复数","value":"apples"}]},"phrases":[{"phrase":"apple pie","meanings":["苹果派"]}]}}]}"#)
         let item = try await YoudaoTranslation.translate(word, credentials: credentials, send: probe.send)
         let entry = try #require(item.dictionary)
@@ -331,7 +400,7 @@ struct TranslationTests {
         #expect(entry.phrases == [.init(label: "apple pie", text: "苹果派")])
         #expect(await probe.paths == ["/v2/dict"])
 
-        let phrase = TranslationJob(text: "run into", source: nil, target: target, engine: .youdao)
+        let phrase = TranslationJob(text: "run into", source: nil, target: target, engineID: .builtIn(.youdao))
         let found = YoudaoProbe(dictionaryReply: #"{"errorCode":"0","result":[{"ec":{"isWord":true,"basic":{"explains":[{"pos":"","text":null,"trans":"遇到"}]}}}]}"#)
         let phraseResult = try await YoudaoTranslation.translate(phrase, credentials: credentials, send: found.send)
         #expect(phraseResult.dictionary?.definitions == ["遇到"])
@@ -339,7 +408,7 @@ struct TranslationTests {
         #expect(try await YoudaoTranslation.translate(phrase, credentials: credentials, send: missed.send) == TranslationOutput(text: "译文"))
         #expect(await missed.paths == ["/v2/dict", "/api"])
 
-        let sentence = TranslationJob(text: "I ran into a problem.", source: nil, target: target, engine: .youdao)
+        let sentence = TranslationJob(text: "I ran into a problem.", source: nil, target: target, engineID: .builtIn(.youdao))
         let direct = YoudaoProbe(dictionaryReply: "")
         #expect(try await YoudaoTranslation.translate(sentence, credentials: credentials, send: direct.send) == TranslationOutput(text: "译文"))
         #expect(await direct.paths == ["/api"])

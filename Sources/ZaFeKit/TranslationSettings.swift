@@ -160,7 +160,7 @@ struct TranslationSettingsSections: View {
             }
         }
         .task { languages = await TranslationLanguages.supported() }
-        .sheet(isPresented: $showEngineSettings) { TranslationEngineSettings(settings: settings) }
+        .sheet(isPresented: $showEngineSettings) { TranslationEngineSettings(controller: controller.translation) }
 
         Section("翻译快捷键") {
             ForEach(HotKeyAction.translationActions) { action in
@@ -184,52 +184,86 @@ struct TranslationSettingsSections: View {
     }
 
     private var engineSummary: String {
-        let engines = controller.settings.enabledTranslationEngines
+        let engines = controller.settings.enabledTranslationEntries
         return engines.isEmpty ? "未启用" : engines.map(\.shortTitle).joined(separator: "、")
     }
 }
 
 struct TranslationEngineSettings: View {
     @Environment(\.dismiss) private var dismiss
-    @Bindable var settings: AppSettings
-    @State private var selection: TranslationEngine = .apple
+    let controller: TranslationController
+    @State private var selection: TranslationEngineID? = .builtIn(.apple)
+    @State private var newModel: ModelTranslationConfiguration?
+
+    private var settings: AppSettings { controller.settings }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("翻译引擎").font(.headline)
-                Text("拖动排序；第一个引擎由 ⌘↩ 触发，开关控制面板中是否显示")
+                Text("⌘↩ 使用排在最前的可用引擎")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                Button("添加模型…") {
+                    selection = nil
+                    newModel = ModelTranslationConfiguration()
+                }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             List(selection: $selection) {
-                ForEach($settings.translationEnginePreferences) { $preference in
+                ForEach(settings.translationEnginePreferences) { entry in
                     HStack(spacing: 8) {
-                        Toggle("", isOn: $preference.enabled).labelsHidden()
-                        Label(preference.engine.title, systemImage: preference.engine.symbol)
+                        Toggle("启用\(entry.title)", isOn: Binding(
+                            get: { settings.translationEnginePreferences.first { $0.id == entry.id }?.enabled == true },
+                            set: { controller.setEntry(entry.id, enabled: $0) }
+                        )).labelsHidden()
+                        Label(entry.title, systemImage: entry.engine.symbol).lineLimit(1)
                         Spacer()
-                        Text(status(for: preference.engine)).font(.caption).foregroundStyle(.secondary)
+                        Text(status(for: entry)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    .tag(preference.engine)
+                    .tag(entry.id)
                 }
                 .onMove { settings.moveTranslationEngines(from: $0, to: $1) }
             }
             .frame(height: 168)
             Divider()
-            TranslationEngineDetail(engine: selection, settings: settings)
-                .id(selection)
+            if let entry = settings.translationEnginePreferences.first(where: { $0.id == selection }) {
+                if let model = entry.configuration {
+                    modelEditor(model, isNew: false).id(model.id)
+                } else {
+                    TranslationEngineDetail(engine: entry.engine, settings: settings).id(entry.id)
+                }
+            } else if let newModel {
+                modelEditor(newModel, isNew: true).id(newModel.id)
+            }
         }
         .padding(18)
         .frame(width: 520, height: 620)
+        .onChange(of: selection) { if selection != nil { newModel = nil } }
     }
 
-    private func status(for engine: TranslationEngine) -> String {
-        switch engine {
+    private func modelEditor(_ model: ModelTranslationConfiguration, isNew: Bool) -> some View {
+        TranslationModelEditor(configuration: model, isNew: isNew) { draft, key in
+            try controller.saveModel(draft, key: key)
+            if isNew {
+                newModel = nil
+                selection = .model(draft.id)
+            }
+        } delete: {
+            try controller.deleteModel(model.id)
+            selection = settings.translationEnginePreferences.first?.id
+        } cancelNew: {
+            newModel = nil
+            selection = settings.translationEnginePreferences.first?.id
+        }
+    }
+
+    private func status(for entry: TranslationEnginePreference) -> String {
+        switch entry.engine {
         case .apple:
             "设备端"
         case .online:
-            settings.onlineTranslationService == nil ? "未配置" : "已配置"
+            entry.configuration?.apiProtocol.title ?? "未配置"
         case .youdao:
             settings.youdaoUsesOfficialAPI
                 ? (settings.youdaoTranslationConfigured ? "官方 API" : "缺少密钥")
@@ -242,12 +276,110 @@ struct TranslationEngineSettings: View {
     }
 }
 
+private struct TranslationModelEditor: View {
+    let configuration: ModelTranslationConfiguration
+    let isNew: Bool
+    let save: (ModelTranslationConfiguration, String) throws -> Void
+    let delete: () throws -> Void
+    let cancelNew: () -> Void
+    @State private var draft: ModelTranslationConfiguration
+    @State private var key = ""
+    @State private var error: String?
+    @State private var saved = false
+    @State private var confirmsDeletion = false
+
+    init(configuration: ModelTranslationConfiguration, isNew: Bool,
+         save: @escaping (ModelTranslationConfiguration, String) throws -> Void,
+         delete: @escaping () throws -> Void, cancelNew: @escaping () -> Void) {
+        self.configuration = configuration
+        self.isNew = isNew
+        self.save = save
+        self.delete = delete
+        self.cancelNew = cancelNew
+        _draft = State(initialValue: configuration)
+    }
+
+    private var endpoint: URL? {
+        OnlineTranslationService.endpoint(for: draft.address, apiProtocol: draft.apiProtocol)
+    }
+
+    private var canKeepKey: Bool {
+        !isNew && draft.apiProtocol == configuration.apiProtocol && endpoint == configuration.service?.endpoint && endpoint != nil
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(TranslationEngine.online.title, systemImage: TranslationEngine.online.symbol).font(.headline)
+                LabeledContent("显示名称") {
+                    TextField("显示名称", text: $draft.name, prompt: Text("默认使用模型 ID")).labelsHidden()
+                }
+                Picker("协议", selection: $draft.apiProtocol) {
+                    ForEach(ModelTranslationProtocol.allCases) { Text($0.title).tag($0) }
+                }
+                LabeledContent("服务地址") {
+                    TextField("服务地址", text: $draft.address, prompt: Text(draft.apiProtocol.exampleAddress)).labelsHidden()
+                }
+                if let endpoint {
+                    Text(endpoint.absoluteString).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        .accessibilityLabel("请求地址 \(endpoint.absoluteString)")
+                } else if !draft.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("请输入与所选协议匹配的 HTTPS 地址。").font(.caption).foregroundStyle(.red)
+                }
+                LabeledContent("模型 ID") {
+                    TextField("模型 ID", text: $draft.model).labelsHidden()
+                }
+                LabeledContent("API Key") {
+                    SecureField("API Key", text: $key, prompt: Text(canKeepKey ? "留空以保留已保存的密钥" : "输入密钥"))
+                        .labelsHidden()
+                }
+                if let error { Text(error).font(.callout).foregroundStyle(.red) }
+                HStack {
+                    if !isNew {
+                        Button("删除…", role: .destructive) { confirmsDeletion = true }
+                    }
+                    Spacer()
+                    if saved { Label("已保存", systemImage: "checkmark.circle").foregroundStyle(.secondary) }
+                    Button("取消") {
+                        if isNew { cancelNew() }
+                        else { draft = configuration; key = ""; error = nil; saved = false }
+                    }
+                    Button("保存") {
+                        perform {
+                            try save(draft, key)
+                            key = ""
+                            saved = true
+                        }
+                    }
+                    .disabled(endpoint == nil || draft.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onChange(of: draft) { error = nil; saved = false }
+        .onChange(of: key) { _, value in if !value.isEmpty { error = nil; saved = false } }
+        .alert("删除「\(configuration.title)」？", isPresented: $confirmsDeletion) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { perform(delete) }
+        }
+    }
+
+    private func perform(_ action: () throws -> Void) {
+        do {
+            try action()
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+            saved = false
+        }
+    }
+}
+
 private struct TranslationEngineDetail: View {
     let engine: TranslationEngine
     let settings: AppSettings
-    @State private var baseURL: String
-    @State private var model: String
-    @State private var key = ""
     @State private var deepLOfficial: Bool
     @State private var youdaoOfficial: Bool
     @State private var deepLKey = ""
@@ -263,8 +395,6 @@ private struct TranslationEngineDetail: View {
     init(engine: TranslationEngine, settings: AppSettings) {
         self.engine = engine
         self.settings = settings
-        _baseURL = State(initialValue: settings.translationBaseURL)
-        _model = State(initialValue: settings.translationModel)
         _deepLOfficial = State(initialValue: settings.deepLUsesOfficialAPI)
         _youdaoOfficial = State(initialValue: settings.youdaoUsesOfficialAPI)
     }
@@ -281,7 +411,7 @@ private struct TranslationEngineDetail: View {
                     Text("Apple 翻译在设备端运行，不需要 API 配置。")
                         .font(.callout).foregroundStyle(.secondary)
                 case .online:
-                    onlineForm
+                    EmptyView()
                 case .deepL:
                     deepLForm
                 case .youdao:
@@ -305,25 +435,6 @@ private struct TranslationEngineDetail: View {
             error = nil
             saved = false
             if youdaoOfficial { loadYoudaoIfNeeded() }
-        }
-    }
-
-    private var onlineForm: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("OpenAI 兼容服务").font(.subheadline.weight(.semibold))
-            LabeledContent("服务地址") {
-                TextField("", text: $baseURL, prompt: Text("https://api.openai.com/v1"))
-                    .labelsHidden().textFieldStyle(.roundedBorder)
-            }
-            LabeledContent("模型") {
-                TextField("", text: $model).labelsHidden().textFieldStyle(.roundedBorder)
-            }
-            LabeledContent("API Key") {
-                SecureField("", text: $key, prompt: secretPrompt(settings.onlineTranslationService != nil))
-                    .labelsHidden().textFieldStyle(.roundedBorder)
-            }
-            Text("用于所有 OpenAI 兼容接口，例如 DeepSeek、Ollama 或自建服务。")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -375,24 +486,8 @@ private struct TranslationEngineDetail: View {
         saved = false
         do {
             switch engine {
-            case .apple:
+            case .apple, .online:
                 break
-            case .online:
-                guard let service = OnlineTranslationService(baseURL: baseURL, model: model) else {
-                    error = "请填写 HTTPS 服务地址和模型。"
-                    return
-                }
-                let enteredKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-                if enteredKey.isEmpty {
-                    guard settings.onlineTranslationService?.endpoint == service.endpoint else {
-                        throw OnlineTranslationError.missingKey
-                    }
-                    _ = try TranslationKeychain.read(for: service.endpoint)
-                } else {
-                    try TranslationKeychain.save(enteredKey, for: service.endpoint)
-                }
-                settings.translationBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                settings.translationModel = service.model
             case .deepL:
                 if deepLOfficial {
                     let enteredKey = deepLKey.trimmingCharacters(in: .whitespacesAndNewlines)

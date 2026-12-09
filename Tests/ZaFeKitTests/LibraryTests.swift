@@ -69,14 +69,12 @@ struct LibraryTests {
         let translation = HotKeyCombination(code: 25, modifiers: 4608, label: "⌃⇧9")
         settings.setShortcut(capture, for: .screenshot)
         settings.setShortcut(translation, for: .translateSelection)
-        settings.translationEngine = .online
         settings.translationTarget = "ja"
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.shortcut(for: .screenshot) == capture)
         #expect(reloaded.shortcut(for: .translateSelection) == translation)
         let defaultClipboard = HotKeyCombination(code: UInt32(kVK_ANSI_5), modifiers: UInt32(optionKey), label: "⌥5")
         #expect(reloaded.shortcut(for: .translateClipboard) == defaultClipboard)
-        #expect(reloaded.translationEngine == .online)
         #expect(reloaded.translationTarget == "ja")
     }
 
@@ -84,14 +82,10 @@ struct LibraryTests {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
         #expect(settings.enabledTranslationEngines == [.apple, .youdao, .deepL])
-        settings.translationEnginePreferences = [
-            .init(engine: .deepL, enabled: true),
-            .init(engine: .apple, enabled: false),
-            .init(engine: .youdao, enabled: true),
-            .init(engine: .online, enabled: false),
-        ]
+        settings.moveTranslationEngines(from: [2], to: 0)
+        settings.setTranslationEntry(.builtIn(.apple), enabled: false)
         let reloaded = AppSettings(defaults: defaults)
-        #expect(reloaded.translationEnginePreferences.map(\.engine) == [.deepL, .apple, .youdao, .online])
+        #expect(reloaded.translationEnginePreferences.map(\.engine) == [.deepL, .apple, .youdao])
         #expect(reloaded.enabledTranslationEngines == [.deepL, .youdao])
     }
 
@@ -99,33 +93,168 @@ struct LibraryTests {
         let defaults = MemoryDefaults()
         defaults.set("deepL", forKey: "translationEngine")
         let settings = AppSettings(defaults: defaults)
-        #expect(settings.translationEnginePreferences.map(\.engine) == TranslationEngine.allCases)
+        #expect(settings.translationEnginePreferences.map(\.engine) == [.apple, .youdao, .deepL])
         #expect(settings.enabledTranslationEngines == [.apple, .youdao, .deepL])
     }
 
-    @Test func translationProviderSetupIsIndependentOfTheSavedOpenAIConfiguration() {
+    @Test func translationProviderSetupIsIndependentOfModelConfiguration() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
-        settings.translationBaseURL = "https://example.test/v1"
-        settings.translationModel = "configured-model"
-        #expect(settings.isTranslationEngineAvailable(.apple))
-        #expect(settings.isTranslationEngineAvailable(.online))
-        #expect(settings.isTranslationEngineAvailable(.youdao))
-        #expect(settings.isTranslationEngineAvailable(.deepL))
-        #expect(settings.remoteTranslationService(for: .youdao) == .youdao(useOfficialAPI: false))
-        #expect(settings.remoteTranslationService(for: .deepL) == .deepL(useOfficialAPI: false))
+        let youdao = TranslationEnginePreference(engine: .youdao, enabled: true)
+        let deepL = TranslationEnginePreference(engine: .deepL, enabled: true)
+        #expect(settings.translationEnginePreferences.allSatisfy(settings.isTranslationEngineAvailable))
+        #expect(settings.remoteTranslationService(for: youdao) == .youdao(useOfficialAPI: false))
+        #expect(settings.remoteTranslationService(for: deepL) == .deepL(useOfficialAPI: false))
 
         settings.youdaoTranslationConfigured = true
         settings.deepLTranslationConfigured = true
         settings.deepLUsesOfficialAPI = true
-        settings.translationEngine = .youdao
         let reloaded = AppSettings(defaults: defaults)
-        #expect(reloaded.translationEngine == .youdao)
-        #expect(reloaded.isTranslationEngineAvailable(.youdao))
-        #expect(reloaded.isTranslationEngineAvailable(.deepL))
-        #expect(reloaded.remoteTranslationService(for: .youdao) == .youdao(useOfficialAPI: false))
-        #expect(reloaded.remoteTranslationService(for: .deepL) == .deepL(useOfficialAPI: true))
-        #expect(reloaded.onlineTranslationService?.model == "configured-model")
+        #expect(reloaded.isTranslationEngineAvailable(youdao))
+        #expect(reloaded.isTranslationEngineAvailable(deepL))
+        #expect(reloaded.remoteTranslationService(for: youdao) == .youdao(useOfficialAPI: false))
+        #expect(reloaded.remoteTranslationService(for: deepL) == .deepL(useOfficialAPI: true))
+    }
+
+    @Test func legacyModelMigratesOnceWithItsOriginalOrderAndCredential() throws {
+        let defaults = MemoryDefaults()
+        let address = "https://example.test/\(UUID())/v1/"
+        let endpoint = try #require(URL(string: address + "chat/completions"))
+        try TranslationKeychain.save("legacy-test-key", for: endpoint)
+        defer { try? TranslationKeychain.delete(account: endpoint.absoluteString) }
+        defaults.set(address, forKey: "translationBaseURL")
+        defaults.set("legacy-model", forKey: "translationModel")
+        defaults.set(Data(#"[{"engine":"deepL","enabled":true},{"engine":"online","enabled":false},{"engine":"apple","enabled":true}]"#.utf8),
+                     forKey: "translationEnginePreferences")
+
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.translationEnginePreferences.map(\.engine) == [.deepL, .online, .apple, .youdao])
+        let entry = settings.translationEnginePreferences[1]
+        let configuration = try #require(entry.configuration)
+        let service = try #require(configuration.service)
+        #expect(!entry.enabled)
+        #expect(configuration.model == "legacy-model")
+        #expect(configuration.address == address)
+        #expect(configuration.apiProtocol == .chatCompletions)
+        #expect(service.endpoint == endpoint)
+        #expect(try service.readKey() == "legacy-test-key")
+        #expect(AppSettings(defaults: defaults).translationEnginePreferences[1].id == entry.id)
+
+        try settings.deleteTranslationModel(configuration.id)
+        #expect(!AppSettings(defaults: defaults).translationEnginePreferences.contains { $0.engine == .online })
+        #expect(try TranslationKeychain.read(for: endpoint) == "legacy-test-key")
+    }
+
+    @Test func modelsKeepSeparateCredentialsAndPersistInTheSharedOrder() throws {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        let first = ModelTranslationConfiguration(name: "First", address: "https://example.test/v1", model: "model", apiProtocol: .responses)
+        var second = ModelTranslationConfiguration(name: "Second", address: first.address, model: first.model, apiProtocol: .responses)
+        let firstService = try #require(first.service)
+        let oldSecondService = try #require(second.service)
+        #expect(try settings.saveTranslationModel(first, key: "first-test-key"))
+        defer { try? settings.deleteTranslationModel(first.id) }
+        #expect(try settings.saveTranslationModel(second, key: "second-test-key"))
+        defer { try? settings.deleteTranslationModel(second.id) }
+        #expect(firstService.endpoint == oldSecondService.endpoint)
+        #expect(try firstService.readKey() == "first-test-key")
+        #expect(try oldSecondService.readKey() == "second-test-key")
+
+        settings.moveTranslationEngines(from: [4], to: 0)
+        settings.moveTranslationEngines(from: [4], to: 2)
+        #expect(settings.firstAvailableTranslationEntry?.id == .model(second.id))
+        settings.setTranslationEntry(.model(second.id), enabled: false)
+        #expect(settings.firstAvailableTranslationEntry?.id == .builtIn(.apple))
+        second.apiProtocol = .messages
+        #expect(throws: OnlineTranslationError.missingKey) { try settings.saveTranslationModel(second, key: "") }
+        #expect(try oldSecondService.readKey() == "second-test-key")
+        #expect(settings.translationEnginePreferences[0].configuration?.apiProtocol == .responses)
+        #expect(try settings.saveTranslationModel(second, key: "messages-test-key"))
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.translationEnginePreferences.map(\.id) == [
+            .model(second.id), .builtIn(.apple), .model(first.id), .builtIn(.youdao), .builtIn(.deepL),
+        ])
+        #expect(!reloaded.translationEnginePreferences[0].enabled)
+        let messagesService = try #require(reloaded.translationEnginePreferences[0].configuration?.service)
+        #expect(messagesService.apiProtocol == .messages)
+        #expect(try messagesService.readKey() == "messages-test-key")
+        #expect(try firstService.readKey() == "first-test-key")
+        #expect(throws: OnlineTranslationError.missingKey) { try oldSecondService.readKey() }
+    }
+
+    @Test func translationCardsSubmitRetryAndCopyWithIndependentState() async throws {
+        actor Attempts {
+            private var counts: [TranslationEngineID: Int] = [:]
+
+            func next(for id: TranslationEngineID) -> Int {
+                counts[id, default: 0] += 1
+                return counts[id, default: 0]
+            }
+        }
+        let attempts = Attempts()
+        let library = try TestLibrary(); defer { library.clean() }
+        let settings = library.settings
+        let first = ModelTranslationConfiguration(address: "https://example.test/v1", model: "responses", apiProtocol: .responses)
+        let second = ModelTranslationConfiguration(address: first.address, model: "messages", apiProtocol: .messages)
+        #expect(try settings.saveTranslationModel(first, key: "responses-test-key"))
+        defer { try? settings.deleteTranslationModel(first.id) }
+        #expect(try settings.saveTranslationModel(second, key: "messages-test-key"))
+        defer { try? settings.deleteTranslationModel(second.id) }
+        settings.moveTranslationEngines(from: [4], to: 0)
+
+        let firstID = TranslationEngineID.model(first.id)
+        let secondID = TranslationEngineID.model(second.id)
+        let model = TranslationModel { job, remote in
+            guard case .model(let service) = remote else { throw OnlineTranslationError.invalidModelConfiguration }
+            let request = try service.request(for: job, key: service.readKey())
+            let count = await attempts.next(for: job.engineID)
+            if job.engineID == firstID {
+                guard request.value(forHTTPHeaderField: "Authorization") == "Bearer responses-test-key" else {
+                    throw OnlineTranslationError.authentication
+                }
+                if count == 1 { throw OnlineTranslationError.rateLimited }
+                let data = Data(#"{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Responses 译文"}]}]}"#.utf8)
+                return TranslationOutput(text: try OnlineTranslationService.result(from: data, status: 200, apiProtocol: service.apiProtocol))
+            }
+            guard request.value(forHTTPHeaderField: "x-api-key") == "messages-test-key" else {
+                throw OnlineTranslationError.authentication
+            }
+            let data = Data(#"{"stop_reason":"end_turn","content":[{"type":"text","text":"Messages 译文"}]}"#.utf8)
+            return TranslationOutput(text: try OnlineTranslationService.result(from: data, status: 200, apiProtocol: service.apiProtocol))
+        }
+        let pasteboard = NSPasteboard(name: .init("ZaFeModelTranslationTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let clipboard = ClipboardMonitor(store: try library.store(), pasteboard: pasteboard)
+        let controller = TranslationController(settings: settings, clipboard: clipboard, model: model)
+        model.begin(.input, text: "Compare this", target: .language(.init(identifier: "zh-Hans")),
+                    preferences: settings.translationLanguagePreferences)
+        #expect(model.runs.isEmpty)
+        controller.submit()
+        #expect(model.runs.map(\.id) == [secondID])
+        controller.translate(firstID)
+        for _ in 0..<100 where model.runs.contains(where: \.isRunning) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.run(for: firstID)?.failure == OnlineTranslationError.rateLimited.errorDescription)
+        #expect(model.output(for: secondID)?.text == "Messages 译文")
+
+        controller.copy(secondID)
+        #expect(pasteboard.string(forType: .string) == "Messages 译文")
+        controller.translate(firstID)
+        for _ in 0..<100 where model.isRunning(firstID) { try await Task.sleep(for: .milliseconds(5)) }
+        controller.copy(firstID)
+        #expect(pasteboard.string(forType: .string) == "Responses 译文")
+        #expect(model.copiedEngines == [firstID, secondID])
+        controller.translate(firstID)
+        let stale = try #require(model.run(for: firstID)?.job)
+        var edited = first
+        edited.model = "updated-model"
+        try controller.saveModel(edited, key: "")
+        model.complete(stale, output: TranslationOutput(text: "已过期"))
+        #expect(model.run(for: firstID) == nil)
+        #expect(model.output(for: secondID)?.text == "Messages 译文")
+        #expect(model.copiedEngines == [secondID])
+        controller.setEntry(secondID, enabled: false)
+        #expect(model.run(for: secondID) == nil)
+        #expect(model.copiedEngines.isEmpty)
     }
 
     @Test func smartSelectionDefaultsOnAndPersistsWhenTurnedOff() {
@@ -499,9 +628,9 @@ struct LibraryTests {
         let pasteboard = NSPasteboard(name: .init("ZaFeTranslationTests-" + UUID().uuidString))
         defer { pasteboard.releaseGlobally() }
         #expect(pasteboard.setString("Original text", forType: .string))
-        library.settings.translationBaseURL = "https://example.test"
-        library.settings.translationModel = "test-model"
-        library.settings.translationEngine = .online
+        let model = ModelTranslationConfiguration(address: "https://example.test", model: "test-model")
+        #expect(try library.settings.saveTranslationModel(model, key: "shortcut-test-key"))
+        defer { try? library.settings.deleteTranslationModel(model.id) }
         let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard)
         controller.clipboard.stop()
         defer { controller.stop() }

@@ -245,14 +245,33 @@ enum RetentionPolicy {
 }
 
 struct TranslationEnginePreference: Codable, Identifiable, Equatable {
-    var engine: TranslationEngine
+    let engine: TranslationEngine
     var enabled: Bool
+    var configuration: ModelTranslationConfiguration? = nil
 
-    var id: TranslationEngine { engine }
+    var id: TranslationEngineID { configuration.map { .model($0.id) } ?? .builtIn(engine) }
+    var title: String { configuration?.title ?? engine.title }
+    var shortTitle: String { configuration?.title ?? engine.shortTitle }
+}
+
+struct ModelTranslationConfiguration: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name = ""
+    var address = ""
+    var model = ""
+    var apiProtocol: ModelTranslationProtocol = .chatCompletions
+    var legacyEndpoint: URL?
+
+    var title: String { name.isEmpty ? model : name }
+    var service: OnlineTranslationService? {
+        OnlineTranslationService(baseURL: address, model: model, apiProtocol: apiProtocol,
+                                 configurationID: id, legacyEndpoint: legacyEndpoint)
+    }
 }
 
 @MainActor @Observable
 final class AppSettings {
+    private static let translationEntriesKey = "translationEngineEntries"
     @ObservationIgnored let defaults: UserDefaults
     var historyDays: Int { didSet { defaults.set(historyDays, forKey: "historyDays") } }
     var historyCount: Int { didSet { defaults.set(historyCount, forKey: "historyCount") } }
@@ -264,12 +283,9 @@ final class AppSettings {
     var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
     var smartSelectionEnabled: Bool { didSet { defaults.set(smartSelectionEnabled, forKey: "smartSelectionEnabled") } }
     var translationTarget: String { didSet { defaults.set(translationTarget, forKey: "translationTarget") } }
-    var translationEngine: TranslationEngine { didSet { defaults.set(translationEngine.rawValue, forKey: "translationEngine") } }
-    var translationEnginePreferences: [TranslationEnginePreference] {
-        didSet { defaults.set(try? JSONEncoder().encode(translationEnginePreferences), forKey: "translationEnginePreferences") }
+    private(set) var translationEnginePreferences: [TranslationEnginePreference] {
+        didSet { defaults.set(try? JSONEncoder().encode(translationEnginePreferences), forKey: Self.translationEntriesKey) }
     }
-    var translationBaseURL: String { didSet { defaults.set(translationBaseURL, forKey: "translationBaseURL") } }
-    var translationModel: String { didSet { defaults.set(translationModel, forKey: "translationModel") } }
     var youdaoTranslationConfigured: Bool { didSet { defaults.set(youdaoTranslationConfigured, forKey: "youdaoTranslationConfigured") } }
     var deepLTranslationConfigured: Bool { didSet { defaults.set(deepLTranslationConfigured, forKey: "deepLTranslationConfigured") } }
     var youdaoUsesOfficialAPI: Bool { didSet { defaults.set(youdaoUsesOfficialAPI, forKey: "youdaoUsesOfficialAPI") } }
@@ -286,10 +302,7 @@ final class AppSettings {
         desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")
         smartSelectionEnabled = defaults.object(forKey: "smartSelectionEnabled") as? Bool ?? true
         translationTarget = defaults.string(forKey: "translationTarget") ?? "auto"
-        translationEngine = defaults.string(forKey: "translationEngine").flatMap(TranslationEngine.init(rawValue:)) ?? .apple
         translationEnginePreferences = Self.loadTranslationEnginePreferences(defaults)
-        translationBaseURL = defaults.string(forKey: "translationBaseURL") ?? ""
-        translationModel = defaults.string(forKey: "translationModel") ?? ""
         youdaoTranslationConfigured = defaults.bool(forKey: "youdaoTranslationConfigured")
         deepLTranslationConfigured = defaults.bool(forKey: "deepLTranslationConfigured")
         youdaoUsesOfficialAPI = defaults.bool(forKey: "youdaoUsesOfficialAPI")
@@ -306,14 +319,22 @@ final class AppSettings {
             .flatMap { try? JSONDecoder().decode([UInt32: HotKeyCombination].self, from: $0) } ?? [:]
         let transparency = defaults.object(forKey: "quickPanelTransparency") as? Double ?? 0.65
         quickPanelTransparency = transparency.isFinite ? min(1, max(0, transparency)) : 0.65
+        if defaults.object(forKey: Self.translationEntriesKey) == nil {
+            defaults.set(try? JSONEncoder().encode(translationEnginePreferences), forKey: Self.translationEntriesKey)
+        }
     }
     var limits: HistoryLimits { HistoryLimits(days: historyDays, count: historyCount, bytes: historyMegabytes * 1_000_000) }
-    var onlineTranslationService: OnlineTranslationService? {
-        OnlineTranslationService(baseURL: translationBaseURL, model: translationModel)
-    }
 
     var enabledTranslationEngines: [TranslationEngine] {
-        translationEnginePreferences.filter(\.enabled).map(\.engine)
+        enabledTranslationEntries.map(\.engine)
+    }
+
+    var enabledTranslationEntries: [TranslationEnginePreference] {
+        translationEnginePreferences.filter(\.enabled)
+    }
+
+    var firstAvailableTranslationEntry: TranslationEnginePreference? {
+        enabledTranslationEntries.first(where: isTranslationEngineAvailable)
     }
 
     var translationLanguagePreferences: TranslationLanguagePreferences {
@@ -331,34 +352,104 @@ final class AppSettings {
     }
 
     private static func loadTranslationEnginePreferences(_ defaults: UserDefaults) -> [TranslationEnginePreference] {
-        let legacy = defaults.string(forKey: "translationEngine").flatMap(TranslationEngine.init(rawValue:))
-        guard let data = defaults.data(forKey: "translationEnginePreferences"),
-              let stored = try? JSONDecoder().decode([TranslationEnginePreference].self, from: data) else {
-            return TranslationEngine.allCases.map {
-                TranslationEnginePreference(engine: $0, enabled: $0 != .online || $0 == legacy)
+        let decoder = JSONDecoder()
+        let builtIns = TranslationEngine.allCases.filter { $0 != .online }
+        let stored: [TranslationEnginePreference]
+        if defaults.object(forKey: translationEntriesKey) != nil {
+            stored = defaults.data(forKey: translationEntriesKey)
+                .flatMap { try? decoder.decode([TranslationEnginePreference].self, from: $0) }
+                ?? builtIns.map { TranslationEnginePreference(engine: $0, enabled: true) }
+        } else {
+            let legacyEngine = defaults.string(forKey: "translationEngine").flatMap(TranslationEngine.init(rawValue:))
+            var legacyOrder = defaults.data(forKey: "translationEnginePreferences")
+                .flatMap { try? decoder.decode([TranslationEnginePreference].self, from: $0) }
+                ?? TranslationEngine.allCases.map { TranslationEnginePreference(engine: $0, enabled: $0 != .online || $0 == legacyEngine) }
+            let model = (defaults.string(forKey: "translationModel") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let address = defaults.string(forKey: "translationBaseURL") ?? ""
+            let legacyEndpoint = OnlineTranslationService.legacyChatEndpoint(for: address)
+            if !legacyOrder.contains(where: { $0.engine == .online }) {
+                legacyOrder.append(.init(engine: .online, enabled: false))
+            }
+            let configuration = legacyEndpoint.flatMap { endpoint -> ModelTranslationConfiguration? in
+                guard !model.isEmpty else { return nil }
+                let migratedAddress = OnlineTranslationService.endpoint(for: address, apiProtocol: .chatCompletions) == endpoint
+                    ? address : endpoint.absoluteString
+                return ModelTranslationConfiguration(address: migratedAddress, model: model, legacyEndpoint: endpoint)
+            }
+            stored = legacyOrder.map { entry in
+                guard entry.engine == .online else { return entry }
+                return TranslationEnginePreference(engine: .online, enabled: entry.enabled, configuration: configuration)
             }
         }
-        var preferences: [TranslationEnginePreference] = []
-        for preference in stored where !preferences.contains(where: { $0.engine == preference.engine }) {
-            preferences.append(preference)
-        }
-        for engine in TranslationEngine.allCases where !preferences.contains(where: { $0.engine == engine }) {
+        var seen: Set<TranslationEngineID> = []
+        var preferences = stored.filter { ($0.engine == .online) == ($0.configuration != nil) && seen.insert($0.id).inserted }
+        for engine in builtIns where !seen.contains(.builtIn(engine)) {
             preferences.append(TranslationEnginePreference(engine: engine, enabled: false))
         }
         return preferences
     }
 
-    func remoteTranslationService(for engine: TranslationEngine) -> RemoteTranslationService? {
-        switch engine {
+    func setTranslationEntry(_ id: TranslationEngineID, enabled: Bool) {
+        guard let index = translationEnginePreferences.firstIndex(where: { $0.id == id }) else { return }
+        translationEnginePreferences[index].enabled = enabled
+    }
+
+    func saveTranslationModel(_ draft: ModelTranslationConfiguration, key: String) throws -> Bool {
+        let index = translationEnginePreferences.firstIndex { $0.id == .model(draft.id) }
+        let previous = index.flatMap { translationEnginePreferences[$0].configuration?.service }
+        var configuration = draft
+        configuration.address = draft.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        configuration.model = draft.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        configuration.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        configuration.legacyEndpoint = nil
+        guard let service = configuration.service, let account = service.keychainAccount else {
+            throw OnlineTranslationError.invalidModelConfiguration
+        }
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard key.rangeOfCharacter(from: .newlines) == nil else { throw OnlineTranslationError.invalidAPIKey }
+        if key.isEmpty {
+            guard let previous, previous.keychainAccount == account else { throw OnlineTranslationError.missingKey }
+            _ = try previous.readKey()
+            configuration.legacyEndpoint = previous.legacyEndpoint
+        } else {
+            try TranslationKeychain.save(key, account: account)
+        }
+
+        if let index {
+            translationEnginePreferences[index].configuration = configuration
+        } else {
+            translationEnginePreferences.append(.init(engine: .online, enabled: true, configuration: configuration))
+        }
+        if let previousAccount = previous?.keychainAccount, previousAccount != account {
+            try? TranslationKeychain.delete(account: previousAccount)
+        }
+        return !key.isEmpty || previous?.model != service.model
+    }
+
+    func deleteTranslationModel(_ id: UUID) throws {
+        guard let index = translationEnginePreferences.firstIndex(where: { $0.id == .model(id) }) else { return }
+        if let account = translationEnginePreferences[index].configuration?.service?.keychainAccount {
+            try TranslationKeychain.delete(account: account)
+        }
+        translationEnginePreferences.remove(at: index)
+    }
+
+    func remoteTranslationService(for entry: TranslationEnginePreference) -> RemoteTranslationService? {
+        switch entry.engine {
         case .apple: nil
-        case .online: onlineTranslationService.map(RemoteTranslationService.openAI)
+        case .online: entry.configuration?.service.map(RemoteTranslationService.model)
         case .youdao: .youdao(useOfficialAPI: youdaoUsesOfficialAPI)
         case .deepL: .deepL(useOfficialAPI: deepLUsesOfficialAPI)
         }
     }
 
-    func isTranslationEngineAvailable(_ engine: TranslationEngine) -> Bool {
-        !engine.isOnline || remoteTranslationService(for: engine) != nil
+    func isTranslationEngineAvailable(_ entry: TranslationEnginePreference) -> Bool {
+        switch entry.engine {
+        case .apple: true
+        case .online: entry.configuration?.service != nil
+        case .youdao: !youdaoUsesOfficialAPI || youdaoTranslationConfigured
+        case .deepL: !deepLUsesOfficialAPI || deepLTranslationConfigured
+        }
     }
 
     func shortcut(for action: HotKeyAction) -> HotKeyCombination {
