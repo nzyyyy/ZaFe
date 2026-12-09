@@ -25,6 +25,7 @@ final class ClipboardMonitor {
     @ObservationIgnored private let accessPolicy: () -> AccessPolicy
     @ObservationIgnored private var tracker: ClipboardChangeTracker
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var captureSuspensions = 0
 
     init(store: LibraryStore, pasteboard: NSPasteboard = .general, accessPolicy: (() -> AccessPolicy)? = nil) {
         self.store = store
@@ -73,8 +74,19 @@ final class ClipboardMonitor {
 
     func poll() {
         updateAccessState()
-        guard state == .running, tracker.shouldCapture(changeCount: pasteboard.changeCount) else { return }
+        guard captureSuspensions == 0, state == .running,
+              tracker.shouldCapture(changeCount: pasteboard.changeCount) else { return }
         captureCurrent()
+    }
+
+    /// Ignore pasteboard changes made by a temporary operation such as reading a
+    /// selection through the app's own Copy command.
+    func suspendCapture() { captureSuspensions += 1 }
+
+    func resumeCapture() {
+        captureSuspensions = max(0, captureSuspensions - 1)
+        guard captureSuspensions == 0 else { return }
+        tracker = ClipboardChangeTracker(initialCount: pasteboard.changeCount)
     }
 
     private func captureCurrent() {

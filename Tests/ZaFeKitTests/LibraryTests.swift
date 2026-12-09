@@ -598,6 +598,28 @@ struct LibraryTests {
         #expect(tracker.shouldCapture(changeCount: 4) == false)
     }
 
+    @Test func suspendedClipboardCaptureIgnoresTemporaryCopies() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let pasteboard = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let monitor = ClipboardMonitor(store: store, pasteboard: pasteboard, accessPolicy: { .allowed })
+
+        monitor.suspendCapture()
+        pasteboard.clearContents()
+        #expect(pasteboard.setString("forced copy", forType: .string))
+        monitor.poll()
+        #expect(store.records.isEmpty)
+        monitor.resumeCapture()
+        monitor.poll()
+        #expect(store.records.isEmpty)
+
+        pasteboard.clearContents()
+        #expect(pasteboard.setString("user copy", forType: .string))
+        monitor.poll()
+        #expect(store.records.count == 1)
+    }
+
     @Test func clipboardRoundTripSupportsTextImageAndFileGroups() throws {
         let library = try TestLibrary(); defer { library.clean() }
         let store = try library.store()
@@ -685,6 +707,7 @@ struct LibraryTests {
 
         controller.translation.open(.selection, from: nil, menuAnchor: nil)
         try await Task.sleep(for: .milliseconds(50))
+        #expect(controller.translation.issue == .accessibility)
         #expect(panel.isKeyWindow)
         #expect(panel.firstResponder === panel)
     }

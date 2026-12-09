@@ -27,7 +27,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     @ObservationIgnored private var hasPresented = false
 
     enum Issue {
-        case clipboardEmpty, clipboardDenied, accessibility, selectionUnavailable
+        case clipboardEmpty, clipboardDenied, accessibility
     }
 
     init(settings: AppSettings, clipboard: ClipboardMonitor, model: TranslationModel = TranslationModel()) {
@@ -68,39 +68,29 @@ final class TranslationController: NSObject, NSWindowDelegate {
                 return
             }
             guard let application, !application.isTerminated else {
-                present(origin, issue: .selectionUnavailable, pointer: pointer)
+                present(.input, menuAnchor: menuAnchor, pointer: pointer)
                 return
             }
-            // Stop the previous translation while the source application answers Accessibility requests.
-            model.reset()
             let pid = application.processIdentifier
+            let clipboard = self.clipboard
             selectionTask = Task.detached(priority: .userInitiated) { [weak self] in
                 guard !Task.isCancelled else { return }
-                let selection = TranslationSelection.read(pid: pid)
-                await self?.showSelection(selection, from: pid, pointer: pointer)
+                let selection = await TranslationSelection.read(pid: pid, clipboard: clipboard)
+                await self?.showSelection(selection, from: pid, menuAnchor: menuAnchor, pointer: pointer)
             }
         }
     }
 
-    private func showSelection(_ selection: TranslationSelection?, from pid: pid_t, pointer: CGPoint) {
+    private func showSelection(_ selection: TranslationSelection?, from pid: pid_t,
+                               menuAnchor: CGRect?, pointer: CGPoint) {
         guard !Task.isCancelled else { return }
         selectionTask = nil
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
         guard let selection else {
-            present(.selection, issue: .selectionUnavailable, pointer: pointer)
+            present(.input, menuAnchor: menuAnchor, pointer: pointer)
             return
         }
-        let bounds = selection.bounds.flatMap { bounds in
-            NSScreen.screens.first.map {
-                CGRect(x: bounds.minX, y: $0.frame.maxY - bounds.maxY, width: bounds.width, height: bounds.height)
-            }
-        }
-        present(.selection, text: selection.text, selection: bounds, pointer: pointer)
-    }
-
-    func openInputFromNotice() {
-        let pointer = NSEvent.mouseLocation
-        present(.input, pointer: pointer, keepPosition: true)
+        present(.selection, text: selection.text, menuAnchor: menuAnchor, pointer: pointer)
     }
 
     func translate(_ id: TranslationEngineID) {
@@ -227,7 +217,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     }
 
     private func present(_ origin: TranslationOrigin, text: String = "", issue: Issue? = nil,
-                         menuAnchor: CGRect? = nil, selection: CGRect? = nil, pointer: CGPoint, keepPosition: Bool = false) {
+                         menuAnchor: CGRect? = nil, pointer: CGPoint) {
         resizeTask?.cancel()
         resizeTask = nil
         self.issue = issue
@@ -275,12 +265,11 @@ final class TranslationController: NSObject, NSWindowDelegate {
             panel = window
         }
         guard let panel else { return }
-        let anchor = selection ?? menuAnchor
-        let point = keepPosition ? CGPoint(x: panel.frame.midX, y: panel.frame.maxY) : anchor.map { CGPoint(x: $0.midX, y: $0.midY) } ?? pointer
+        let point = menuAnchor.map { CGPoint(x: $0.midX, y: $0.midY) } ?? pointer
         let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         if let screen {
-            let compact = issue == .accessibility || issue == .selectionUnavailable
-            panel.setFrame(Self.frame(in: screen.visibleFrame, anchor: keepPosition ? CGRect(origin: point, size: .zero) : anchor,
+            let compact = issue == .accessibility
+            panel.setFrame(Self.frame(in: screen.visibleFrame, anchor: menuAnchor,
                                       pointer: point, compact: compact), display: true)
         } else { panel.center() }
         panel.makeKeyAndOrderFront(nil)
@@ -312,42 +301,6 @@ final class TranslationController: NSObject, NSWindowDelegate {
 
     static func openAccessibilitySettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-    }
-}
-
-private struct TranslationSelection: Sendable {
-    let text: String
-    let bounds: CGRect?
-
-    static func read(pid: pid_t) -> Self? {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.2)
-        guard let focused = attribute(kAXFocusedUIElementAttribute, of: app),
-              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
-        let element = focused as! AXUIElement
-        AXUIElementSetMessagingTimeout(element, 0.2)
-        guard attribute(kAXSubroleAttribute, of: element) as? String != (kAXSecureTextFieldSubrole as String),
-              let text = attribute(kAXSelectedTextAttribute, of: element) as? String,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-
-        var bounds: CGRect?
-        if let range = attribute(kAXSelectedTextRangeAttribute, of: element), CFGetTypeID(range) == AXValueGetTypeID() {
-            var value: CFTypeRef?
-            let status = AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, range, &value)
-            if status == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() {
-                var frame = CGRect.zero
-                if AXValueGetValue(value as! AXValue, .cgRect, &frame), !frame.isEmpty,
-                   [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite) {
-                    bounds = frame
-                }
-            }
-        }
-        return Self(text: text, bounds: bounds)
-    }
-
-    private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
-        var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
 }
 
@@ -385,8 +338,6 @@ private struct TranslationPanelView: View {
                     controller.dismiss(returnFocus: false)
                     TranslationController.openAccessibilitySettings()
                 }
-            case .selectionUnavailable:
-                notice("没有读到选中的文字", "在原应用按 ⌘C 后，使用剪贴板翻译。", "打开输入翻译", action: controller.openInputFromNotice)
             default:
                 editor
             }
@@ -428,7 +379,7 @@ private struct TranslationPanelView: View {
             Divider().frame(height: 16)
             Text("翻译").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
             Spacer()
-            if controller.issue != .accessibility && controller.issue != .selectionUnavailable {
+            if controller.issue != .accessibility {
                 Text(entries.isEmpty ? "未启用引擎" : "\(entries.count) 个引擎")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("管理翻译引擎", systemImage: "slider.horizontal.3") { showEngineSettings = true }
