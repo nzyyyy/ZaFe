@@ -160,8 +160,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func handleKey(_ event: NSEvent) -> NSEvent? {
         let responder = NSApp.keyWindow?.firstResponder
+        if (responder as? NSTextView)?.hasMarkedText() == true { return event }
         if translation.isKey {
-            if (responder as? NSTextView)?.hasMarkedText() == true { return event }
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
             if event.keyCode == 53, modifiers.isEmpty { translation.dismiss(); return nil }
             if [36, 76].contains(event.keyCode), modifiers == .command { translation.submit(); return nil }
@@ -171,7 +171,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         if NSApp.keyWindow === panel {
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
             if isAdjustingPanelAppearance {
-                if event.keyCode == 53 { isAdjustingPanelAppearance = false; return nil }
+                if event.keyCode == 53 { toggleQuickPanelAppearance(); return nil }
                 return event
             }
             if let detail = quickDetail {
@@ -188,17 +188,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             }
             switch event.keyCode {
             case 53: closeQuickPanel(); return nil
-            case 125: moveQuickSelection(1); return nil
-            case 126: moveQuickSelection(-1); return nil
             case 49:
                 if !isEditingText, let record = quickRecords.first(where: { $0.id == quickSelection }), canPreview(record) {
                     preview(record, origin: .quickPanel)
                     return nil
                 }
                 return event
-            case 36, 76:
-                if let record = quickRecords.first(where: { $0.id == quickSelection }) ?? quickRecords.first { activateFromQuick(record) }
-                return nil
             default: return event
             }
         }
@@ -210,16 +205,14 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         return event
     }
 
-    func moveQuickSelection(_ direction: Int) {
-        let records = quickRecords
-        guard !records.isEmpty else { quickSelection = nil; return }
-        let current = records.firstIndex { $0.id == quickSelection } ?? (direction > 0 ? -1 : records.count)
-        quickSelection = records[min(records.count - 1, max(0, current + direction))].id
-    }
-
     func toggleQuickPanel() {
         if panel?.isVisible == true { closeQuickPanel(); return }
         showQuickPanel()
+    }
+
+    func toggleQuickPanelAppearance() {
+        panel?.makeFirstResponder(nil)
+        isAdjustingPanelAppearance.toggle()
     }
 
     private func showQuickPanel() {
@@ -435,6 +428,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         }
         NSApp.activate()
         mainWindow?.makeKeyAndOrderFront(nil)
+        mainWindow?.makeFirstResponder(nil)
     }
 
     func showSettings() {
@@ -450,6 +444,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil)
+        settingsWindow?.makeFirstResponder(nil)
         NSApp.activate()
         // App activation can be pending while the existing window is still behind other apps.
         settingsWindow?.orderFrontRegardless()
@@ -659,6 +654,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         })
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
     }
 
     private func presentPreview(_ urls: [URL], origin: OperationOrigin) {
@@ -844,6 +840,12 @@ final class QuickPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        // Restore key status before AppKit can consume the click to focus the panel.
+        if event.type == .leftMouseDown, !isKeyWindow, attachedSheet == nil { makeKey() }
+        super.sendEvent(event)
+    }
 }
 
 @MainActor

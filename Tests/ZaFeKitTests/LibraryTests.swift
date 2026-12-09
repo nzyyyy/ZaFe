@@ -783,7 +783,7 @@ struct LibraryTests {
         #expect(pasteboard.string(forType: .string) == "保留剪贴板")
     }
 
-    @Test func fileAndClipboardDetailsStayInPanelAndListReturnCopies() throws {
+    @Test func fileAndClipboardDetailsStayInPanelAndCopyRequiresAnAction() throws {
         let application = NSApplication.shared
         let library = try TestLibrary(); defer { library.clean() }
         let store = try library.store()
@@ -834,7 +834,9 @@ struct LibraryTests {
         #expect(controller.quickFilter == .clipboard)
         #expect(controller.quickQuery == "完整正文")
         #expect(panel.isVisible)
-        #expect(controller.handleKey(enter) == nil)
+        #expect(controller.handleKey(enter) === enter)
+        #expect(pasteboard.changeCount == changeCount)
+        controller.activateFromQuick(text)
         #expect(pasteboard.string(forType: .string) == text.body)
 
         controller.showQuickDetail(text)
@@ -889,12 +891,6 @@ struct LibraryTests {
             defer { controller.stop() }
             controller.toggleQuickPanel()
             #expect(controller.quickSelection == nil)
-            controller.moveQuickSelection(1)
-            #expect(controller.quickSelection == controller.quickRecords.first?.id)
-            controller.moveQuickSelection(1)
-            #expect(controller.quickSelection == controller.quickRecords.last?.id)
-            controller.moveQuickSelection(-1)
-            #expect(controller.quickSelection == controller.quickRecords.first?.id)
             let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller } as? QuickPanel)
             #expect(panel.styleMask.contains(.resizable))
             #expect(!panel.isOpaque)
@@ -933,8 +929,8 @@ struct LibraryTests {
             #expect(panel.isVisible)
             let down = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                    windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 125))
-            #expect(controller.handleKey(down) == nil)
-            #expect(controller.quickSelection == controller.quickRecords.first?.id)
+            #expect(controller.handleKey(down) === down)
+            #expect(controller.quickSelection == selection)
             controller.isAdjustingPanelAppearance = true
             controller.closeQuickPanel(returnFocus: false)
             #expect(!controller.isAdjustingPanelAppearance)
@@ -969,6 +965,7 @@ struct LibraryTests {
         let library = try TestLibrary(); defer { library.clean() }
         let store = try library.store()
         _ = try store.capture(.text("first"))
+        let files = try store.capture(.files([library.file()]))
         let pasteboard = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
         defer { pasteboard.releaseGlobally() }
         let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard)
@@ -981,6 +978,27 @@ struct LibraryTests {
         let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller })
         controller.quickQuery = "first"
 
+        final class ClickProbe: NSView {
+            var receivedClick = false
+            override var mouseDownCanMoveWindow: Bool { false }
+            override func mouseDown(with event: NSEvent) { receivedClick = true }
+        }
+        let content = try #require(panel.contentView)
+        let probe = ClickProbe(frame: NSRect(x: 60, y: 60, width: 40, height: 40))
+        content.addSubview(probe)
+        controller.isPinned = true
+        panel.resignKey()
+        #expect(panel.isVisible)
+        #expect(!panel.isKeyWindow)
+        let location = probe.convert(NSPoint(x: 20, y: 20), to: nil)
+        let mouseDown = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0,
+                                                        windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        panel.sendEvent(mouseDown)
+        #expect(panel.isKeyWindow)
+        #expect(probe.receivedClick)
+        probe.removeFromSuperview()
+        controller.isPinned = false
+
         for _ in 0..<2 {
             controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
             #expect(!panel.isVisible)
@@ -992,6 +1010,24 @@ struct LibraryTests {
             #expect(!(panel.firstResponder is NSTextField))
             #expect(!(panel.firstResponder is NSButton))
         }
+
+        controller.quickFilter = .clipboard
+        controller.toggleQuickPanelAppearance()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(controller.isAdjustingPanelAppearance)
+        #expect(panel.firstResponder === panel)
+        controller.toggleQuickPanelAppearance()
+        #expect(!controller.isAdjustingPanelAppearance)
+        #expect(panel.firstResponder === panel)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(panel.firstResponder === panel)
+        #expect(controller.quickFilter == .clipboard)
+
+        controller.showQuickDetail(files)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(controller.quickDetail?.id == files.id)
+        #expect(panel.firstResponder === panel)
+        controller.closeQuickDetail()
 
         controller.newNote()
         try await Task.sleep(for: .milliseconds(50))

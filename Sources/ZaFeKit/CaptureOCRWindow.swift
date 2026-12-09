@@ -100,7 +100,6 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
             split.addSplitViewItem(item)
         }
         contentViewController = split
-        initialFirstResponder = textView
         update(result: nil, status: "")
     }
 
@@ -122,7 +121,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         }
         NSApp.activate()
         makeKeyAndOrderFront(nil)
-        makeFirstResponder(textView)
+        makeFirstResponder(nil)
     }
 
     @discardableResult

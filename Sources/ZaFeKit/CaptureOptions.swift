@@ -41,6 +41,9 @@ final class CaptureOptions: NSViewController {
     }
 
     func rebuild() {
+        if let window = view.window, let focused = window.firstResponder as? NSView, focused.isDescendant(of: rows) {
+            window.makeFirstResponder(nil)
+        }
         for row in rows.arrangedSubviews { row.removeFromSuperview() }
         actions.removeAll()
         (picker ?? build)(self)

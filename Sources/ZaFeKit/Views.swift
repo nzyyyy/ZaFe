@@ -365,8 +365,6 @@ struct QuickPanelView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
-    @FocusState private var appearanceFocused: Bool
-    @FocusState private var fileDetailFocused: Bool
     @State private var searchSelection: TextSelection?
     @State private var dropTargeted = false
     @State private var hoveredFilter: LibraryFilter?
@@ -408,11 +406,10 @@ struct QuickPanelView: View {
                 if let record {
                     VStack(spacing: 0) {
                         Divider()
-                        RecordDetailView(record: record, controller: controller, origin: .quickPanel, showsBackground: false,
-                                         fileDetailFocus: $fileDetailFocused).id(record.id)
+                        RecordDetailView(record: record, controller: controller, origin: .quickPanel, showsBackground: false)
+                            .id(record.id)
                         StatusArea(controller: controller)
                     }
-                    .defaultFocus($fileDetailFocused, record.kind == .files)
                     .transition(.opacity)
                 } else {
                     recordList
@@ -442,14 +439,10 @@ struct QuickPanelView: View {
         .onChange(of: controller.quickFilter) { _, _ in
             if controller.quickDetail == nil { controller.quickSelection = nil }
         }
-        .onChange(of: controller.isAdjustingPanelAppearance) { _, expanded in
-            searchFocused = false
-            appearanceFocused = expanded && !reduceTransparency
-        }
     }
 
     private var appearanceButton: some View {
-        Button { controller.isAdjustingPanelAppearance.toggle() } label: {
+        Button { controller.toggleQuickPanelAppearance() } label: {
             Image(systemName: "circle.lefthalf.filled")
                 .foregroundStyle(controller.isAdjustingPanelAppearance ? .primary : .secondary)
         }
@@ -466,7 +459,7 @@ struct QuickPanelView: View {
                 HStack(spacing: 12) {
                     Text("通透度").font(.system(size: 12))
                     Slider(value: $settings.quickPanelTransparency, in: 0...AppSettings.maximumQuickPanelTransparency)
-                        .focused($appearanceFocused).disabled(reduceTransparency)
+                        .disabled(reduceTransparency)
                         .accessibilityLabel("通透度")
                         .accessibilityValue(controller.settings.quickPanelTransparency.formatted(.percent.precision(.fractionLength(0))))
                     Text(controller.settings.quickPanelTransparency, format: .percent.precision(.fractionLength(0)))
@@ -874,20 +867,14 @@ struct RecordDetailView: View {
     let controller: AppController
     let origin: OperationOrigin
     var showsBackground = true
-    var fileDetailFocus: FocusState<Bool>.Binding?
     @State private var confirmPermanentDelete = false
     @State private var noteEditor = NoteEditorController()
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                let kindLabel = Label(record.kind.label, systemImage: record.kind.symbol)
+                Label(record.kind.label, systemImage: record.kind.symbol)
                     .font(.system(size: 11)).foregroundStyle(.secondary)
-                if record.kind == .files, let fileDetailFocus {
-                    kindLabel.focusable(interactions: .edit).focused(fileDetailFocus).focusEffectDisabled()
-                } else {
-                    kindLabel
-                }
                 Spacer()
                 if record.deletedAt != nil {
                     Button("恢复", systemImage: "arrow.uturn.backward") { controller.store.restore(record) }

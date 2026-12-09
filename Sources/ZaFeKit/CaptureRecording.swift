@@ -271,12 +271,14 @@ final class CaptureRecording {
         }
         self.panel = panel
         panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(nil)
     }
 
     func elapsed(at date: Date) -> TimeInterval { elapsedBeforeResume + (resumedAt.map { date.timeIntervalSince($0) } ?? 0) }
 
     func start() {
         guard phase == .ready else { return }
+        panel?.makeFirstResponder(nil)
         phase = .starting
         message = nil
         work = Task { [weak self] in
@@ -358,6 +360,7 @@ final class CaptureRecording {
         guard phase == .recording || phase == .paused, let writer else { return }
         elapsedBeforeResume = elapsed(at: .now)
         resumedAt = nil
+        panel?.makeFirstResponder(nil)
         phase = .finishing
         work = Task { [self] in
             try? await stream?.stopCapture()

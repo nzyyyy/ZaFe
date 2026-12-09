@@ -202,6 +202,7 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
         window.center()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
         self.window = window
         prepareTask = Task { [weak self] in
             guard let self, let item = player.currentItem else { return }

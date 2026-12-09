@@ -300,6 +300,7 @@ final class CaptureTools {
         }
         NSApp.activate()
         annotationSettingsWindow?.makeKeyAndOrderFront(nil)
+        annotationSettingsWindow?.makeFirstResponder(nil)
     }
 
     func openAccessibilitySettings() {

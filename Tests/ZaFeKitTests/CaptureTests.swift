@@ -412,6 +412,7 @@ struct CaptureTests {
     }
 
     @Test @MainActor func stylePickerShowsDistinctSamplesAndTracksTheCurrentStyle() throws {
+        _ = NSApplication.shared
         let frame = CGRect(x: 0, y: 0, width: 850, height: 620)
         let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame,
             snapshot: try Self.image(width: 850, height: 620), windowRects: [])
@@ -470,6 +471,17 @@ struct CaptureTests {
         #expect(rows[2].accessibilityValue() as? String == "已选择")
         rows[3].performClick(nil)
         #expect(chosen == 3)
+
+        let window = NSWindow(contentRect: options.view.frame, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentViewController = options
+        let editor = NSTextView(frame: rows[3].bounds)
+        rows[3].addSubview(editor)
+        #expect(window.makeFirstResponder(editor))
+        try #require(window.firstResponder === editor)
+        options.rebuild()
+        #expect(window.firstResponder === window)
     }
 
     @Test @MainActor func screenshotEffectPickerResizesThePopoverAndShowsAllOptions() throws {
@@ -866,6 +878,8 @@ struct CaptureTests {
         await oldRequest.value
         await newRequest.value
 
+        window.present(on: nil)
+        #expect(window.firstResponder === window)
         #expect(window.textView.string == "新结果🙂ZaFe")
         let split = try #require(window.contentViewController as? NSSplitViewController)
         split.view.layoutSubtreeIfNeeded()
