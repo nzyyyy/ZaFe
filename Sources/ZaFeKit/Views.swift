@@ -92,22 +92,6 @@ struct PanelHover: ViewModifier {
     }
 }
 
-private struct QuickRowHover: ViewModifier {
-    let isSelected: Bool
-    @State private var hovering = false
-
-    func body(content: Content) -> some View {
-        content
-            .listRowBackground(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.primary.opacity(hovering && !isSelected ? 0.05 : 0))
-                    .padding(.horizontal, 4)
-            )
-            .onHover { hovering = $0 }
-            .onDisappear { hovering = false }
-    }
-}
-
 private struct FileRowPresentation {
     let icon: NSImage
     let summary: String
@@ -145,16 +129,16 @@ struct RecordRow: View {
             recordIcon
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
-                    Text(record.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(record.displayTitle).font(.body.weight(.medium)).lineLimit(1)
                     if record.isFavorite { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.secondary) }
                 }
                 Text(subtitle)
-                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(compact ? 1 : 2)
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(compact ? 1 : 2)
             }
             Spacer(minLength: 3)
             if !compact {
                 Text(record.touchedAt, format: .dateTime.month(.twoDigits).day(.twoDigits))
-                    .font(.system(size: 10)).monospacedDigit().foregroundStyle(.tertiary)
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, compact ? 5 : 8)
@@ -379,12 +363,14 @@ struct AddFilesMenu: View {
 struct QuickPanelView: View {
     @Bindable var controller: AppController
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @FocusState private var appearanceFocused: Bool
     @FocusState private var fileDetailFocused: Bool
     @State private var searchSelection: TextSelection?
     @State private var dropTargeted = false
     @State private var hoveredFilter: LibraryFilter?
+    @State private var hoveredRowID: UUID?
 
     var body: some View {
         let record = controller.quickDetail
@@ -415,26 +401,31 @@ struct QuickPanelView: View {
                     .help("打开管理窗口").accessibilityLabel("打开管理窗口")
                     .modifier(PanelHover())
             }
-            .buttonStyle(.borderless).padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 9)
+            .buttonStyle(.borderless).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 9)
             appearanceControls
 
-            if let record {
-                VStack(spacing: 0) {
-                    Divider()
-                    RecordDetailView(record: record, controller: controller, origin: .quickPanel, showsBackground: false,
-                                     fileDetailFocus: $fileDetailFocused).id(record.id)
-                    StatusArea(controller: controller)
+            ZStack {
+                if let record {
+                    VStack(spacing: 0) {
+                        Divider()
+                        RecordDetailView(record: record, controller: controller, origin: .quickPanel, showsBackground: false,
+                                         fileDetailFocus: $fileDetailFocused).id(record.id)
+                        StatusArea(controller: controller)
+                    }
+                    .defaultFocus($fileDetailFocused, record.kind == .files)
+                    .transition(.opacity)
+                } else {
+                    recordList
+                        .transition(.opacity)
                 }
-                .defaultFocus($fileDetailFocused, record.kind == .files)
-            } else {
-                recordList
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: controller.quickDetail?.id)
         }
         .frame(minWidth: QuickPanel.minimumSize.width, maxWidth: .infinity,
                minHeight: QuickPanel.minimumSize.height, maxHeight: .infinity)
         .environment(\.quickPanelHover, true)
         .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 1 - controller.settings.quickPanelTransparency))
-        .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 2).padding(4).allowsHitTesting(false) } }
+        .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 2).padding(6).allowsHitTesting(false) } }
         .fileDropDestination(controller: controller, origin: .quickPanel, isTargeted: $dropTargeted)
         .deletionConfirmation(controller: controller, origin: .quickPanel)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
@@ -474,7 +465,7 @@ struct QuickPanelView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
                     Text("通透度").font(.system(size: 12))
-                    Slider(value: $settings.quickPanelTransparency, in: 0...1)
+                    Slider(value: $settings.quickPanelTransparency, in: 0...AppSettings.maximumQuickPanelTransparency)
                         .focused($appearanceFocused).disabled(reduceTransparency)
                         .accessibilityLabel("通透度")
                         .accessibilityValue(controller.settings.quickPanelTransparency.formatted(.percent.precision(.fractionLength(0))))
@@ -486,7 +477,7 @@ struct QuickPanelView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 18).padding(.bottom, 12)
+            .padding(.horizontal, 16).padding(.bottom, 12)
         }
     }
 
@@ -508,8 +499,43 @@ struct QuickPanelView: View {
         }
     }
 
+    @ViewBuilder private func quickRow(_ record: LibraryRecord) -> some View {
+        let isSelected = controller.quickSelection == record.id
+        let isCopied = controller.copiedRecordID == record.id
+        let showsCopy = record.kind != .note && (isSelected || hoveredRowID == record.id)
+        HStack(spacing: 6) {
+            rowContent(record)
+            if showsCopy {
+                Button { controller.activateFromQuick(record) } label: {
+                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(isCopied ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(isCopied ? "已复制" : "复制")
+                .accessibilityLabel(isCopied ? "已复制 \(record.displayTitle)" : "复制 \(record.displayTitle)")
+                .modifier(PanelHover())
+                .transition(.opacity)
+            }
+        }
+        .tag(record.id)
+        .contentShape(Rectangle())
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.primary.opacity(hoveredRowID == record.id && !isSelected ? 0.05 : 0))
+                .padding(.horizontal, 4)
+        )
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.12)) {
+                if hovering { hoveredRowID = record.id }
+                else if hoveredRowID == record.id { hoveredRowID = nil }
+            }
+        }
+        .contextMenu { RecordMenu(record: record, controller: controller, origin: .quickPanel) }
+    }
+
     private var recordList: some View {
         let records = controller.quickRecords
+        let counts = controller.quickFilterCounts
         return VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -521,17 +547,28 @@ struct QuickPanelView: View {
                         .modifier(PanelHover())
                 }
             }
-            .padding(11).background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+            .padding(11).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             .padding(.horizontal, 16)
 
             HStack(spacing: 4) {
                 ForEach(LibraryFilter.quickFilters) { filter in
+                    let selected = controller.quickFilter == filter
+                    let count = counts[filter] ?? 0
                     Button { controller.quickFilter = filter } label: {
-                        Text(filter.label).font(.system(size: 12, weight: controller.quickFilter == filter ? .semibold : .regular))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Color.primary.opacity(controller.quickFilter == filter ? 0.08 : hoveredFilter == filter ? 0.05 : 0), in: Capsule())
+                        HStack(spacing: 4) {
+                            Text(filter.label)
+                            Text(count > 999 ? "999+" : "\(count)").font(.system(size: 11)).monospacedDigit()
+                                .foregroundStyle(selected ? .primary : .secondary)
+                        }
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .background(selected
+                                    ? AnyShapeStyle(Color.accentColor.opacity(0.16))
+                                    : AnyShapeStyle(Color.primary.opacity(hoveredFilter == filter ? 0.06 : 0)),
+                                    in: Capsule())
                     }.buttonStyle(.plain)
-                        .accessibilityAddTraits(controller.quickFilter == filter ? [.isSelected] : [])
+                        .accessibilityLabel(count > 0 ? "\(filter.label)，\(count) 项" : filter.label)
+                        .accessibilityAddTraits(selected ? [.isSelected] : [])
                         .onHover { hovering in
                             if hovering { hoveredFilter = filter }
                             else if hoveredFilter == filter { hoveredFilter = nil }
@@ -539,6 +576,7 @@ struct QuickPanelView: View {
                 }
                 Spacer(minLength: 0)
             }.padding(.horizontal, 16).padding(.vertical, 12)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: controller.quickFilter)
                 .onDisappear { hoveredFilter = nil }
 
             Divider()
@@ -570,18 +608,7 @@ struct QuickPanelView: View {
                 ScrollViewReader { proxy in
                     List(selection: $controller.quickSelection) {
                         ForEach(records) { record in
-                            HStack(spacing: 6) {
-                                rowContent(record)
-                                if record.kind != .note {
-                                    Button { controller.activateFromQuick(record) } label: { Image(systemName: "doc.on.doc").foregroundStyle(.secondary) }
-                                        .buttonStyle(.borderless).help("复制").accessibilityLabel("复制 \(record.displayTitle)")
-                                        .modifier(PanelHover())
-                                }
-                            }
-                            .tag(record.id)
-                            .contentShape(Rectangle())
-                            .modifier(QuickRowHover(isSelected: controller.quickSelection == record.id))
-                            .contextMenu { RecordMenu(record: record, controller: controller, origin: .quickPanel) }
+                            quickRow(record)
                         }
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden)
@@ -596,7 +623,7 @@ struct QuickPanelView: View {
                     .modifier(PanelHover())
                 AddFilesMenu(controller: controller, origin: .quickPanel).labelStyle(.iconOnly).menuIndicator(.hidden)
                 Spacer()
-                Text("\(records.count) 项").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("\(records.count) 项").font(.subheadline).foregroundStyle(.secondary)
                 Text(controller.settings.hotKeyLabel).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 4))
@@ -604,13 +631,14 @@ struct QuickPanelView: View {
                     .help("设置").accessibilityLabel("设置")
                     .modifier(PanelHover())
             }
-            .buttonStyle(.borderless).padding(.horizontal, 18).padding(.vertical, 8)
+            .buttonStyle(.borderless).padding(.horizontal, 16).padding(.vertical, 8)
         }
     }
 }
 
 struct ManagerView: View {
     @Bindable var controller: AppController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dropTargeted = false
     @State private var trashDetailSelection: UUID?
     @State private var checkedTrashIDs = Set<UUID>()
@@ -638,7 +666,7 @@ struct ManagerView: View {
                 HStack {
                     Button { controller.showSettings() } label: { Image(systemName: "gearshape") }.help("设置").accessibilityLabel("设置")
                     Spacer()
-                    Text("仅在本机").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    Text("仅在本机").font(.subheadline).foregroundStyle(.secondary)
                 }.buttonStyle(.borderless).padding(16)
             }.navigationSplitViewColumnWidth(min: 166, ideal: 184, max: 220)
         } content: {
@@ -650,7 +678,7 @@ struct ManagerView: View {
                         Button { controller.mainQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(.tertiary).accessibilityLabel("清除搜索")
                     }
-                }.padding(11).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8)).padding(12)
+                }.padding(11).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8)).padding(12)
                 HStack {
                     Text((controller.mainFilter ?? .all).label).font(.system(size: 12, weight: .semibold))
                     Spacer()
@@ -659,7 +687,7 @@ struct ManagerView: View {
                             .toggleStyle(.checkbox)
                             .font(.system(size: 12))
                     }
-                    Text("\(records.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(.tertiary)
+                    Text("\(records.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }.padding(.horizontal, 16).padding(.bottom, 10)
                 Divider()
                 if records.isEmpty {
@@ -696,27 +724,7 @@ struct ManagerView: View {
             }
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 430)
         } detail: {
-            let inTrash = controller.mainFilter == .trash
-            let selected = (inTrash ? checkedTrashIDs : controller.mainSelectedIDs).intersection(visibleIDs)
-            if selected.count > 1 || (inTrash && !selected.isEmpty) {
-                ContentUnavailableView {
-                    Label("\(inTrash ? "已勾选" : "已选择") \(selected.count) 条记录", systemImage: inTrash ? "trash" : "checkmark.circle")
-                } actions: {
-                    if inTrash { trashActions(selected).buttonStyle(.bordered) }
-                    else { batchActions(records.filter { selected.contains($0.id) }).buttonStyle(.bordered) }
-                }
-            } else if let record = records.first(where: { $0.id == (inTrash ? trashDetailSelection : controller.mainSelection) }) {
-                RecordDetailView(record: record, controller: controller, origin: .manager).id(record.id)
-            } else if !records.isEmpty {
-                ContentUnavailableView("选择一条记录", systemImage: "sidebar.right", description: Text("在列表中选择记录以查看详情；可使用 Shift 或 Command 多选。"))
-            } else {
-                ContentUnavailableView {
-                    Label("随时取用", systemImage: "square.stack.3d.up")
-                } actions: {
-                    Button("新建便签") { controller.newNote(origin: .manager) }.buttonStyle(.bordered)
-                    Button("添加文件") { controller.chooseFiles(origin: .manager) }.buttonStyle(.borderless)
-                }
-            }
+            managerDetail(records: records, visibleIDs: visibleIDs)
         }
         .navigationTitle("ZaFe")
         .onAppear { controller.reconcileMainSelection() }
@@ -747,7 +755,7 @@ struct ManagerView: View {
                     .help("新建便签 ⌘N")
             }
         }
-        .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 3).padding(6).allowsHitTesting(false) } }
+        .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 2).padding(6).allowsHitTesting(false) } }
         .fileDropDestination(controller: controller, origin: .manager, isTargeted: $dropTargeted)
         .deletionConfirmation(controller: controller, origin: .manager)
     }
@@ -803,6 +811,58 @@ struct ManagerView: View {
         Button("彻底删除…", systemImage: "trash.slash", role: .destructive) { pendingTrashDeletion = ids }
     }
 
+    @ViewBuilder private func managerDetail(records: [LibraryRecord], visibleIDs: [UUID]) -> some View {
+        let inTrash = controller.mainFilter == .trash
+        let selected = (inTrash ? checkedTrashIDs : controller.mainSelectedIDs).intersection(visibleIDs)
+        // 多选时仍然展示主选中项，批量操作放在底部操作条里，避免详情整块消失。
+        let detailID = inTrash ? trashDetailSelection : controller.mainSelection
+        let shown = records.first { $0.id == detailID } ?? records.first { selected.contains($0.id) }
+        let showsBatchBar = selected.count > 1 || (inTrash && !selected.isEmpty)
+        VStack(spacing: 0) {
+            Group {
+                if let shown {
+                    RecordDetailView(record: shown, controller: controller, origin: .manager)
+                        .id(shown.id)
+                        .transition(.opacity)
+                } else if !records.isEmpty {
+                    ContentUnavailableView("选择一条记录", systemImage: "sidebar.right",
+                                           description: Text("在列表中选择记录以查看详情；可使用 Shift 或 Command 多选。"))
+                } else {
+                    ContentUnavailableView {
+                        Label("随时取用", systemImage: "square.stack.3d.up")
+                    } actions: {
+                        Button("新建便签") { controller.newNote(origin: .manager) }.buttonStyle(.bordered)
+                        Button("添加文件") { controller.chooseFiles(origin: .manager) }.buttonStyle(.borderless)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: shown?.id)
+
+            if showsBatchBar {
+                batchBar(selected: selected, inTrash: inTrash, records: records)
+            }
+        }
+    }
+
+    private func batchBar(selected: Set<UUID>, inTrash: Bool, records: [LibraryRecord]) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) {
+                Label("\(inTrash ? "已勾选" : "已选择") \(selected.count) 条", systemImage: inTrash ? "trash" : "checkmark.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if inTrash { trashActions(selected) }
+                else { batchActions(records.filter { selected.contains($0.id) }) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+        }
+        .background(.bar)
+    }
+
     private func sidebarRow(_ filter: LibraryFilter) -> some View {
         Label(filter.label, systemImage: filter.symbol).tag(filter)
             .padding(.vertical, 3)
@@ -849,9 +909,13 @@ struct RecordDetailView: View {
                         Button { controller.preview(record, origin: origin) } label: { Image(systemName: "eye") }
                             .help("快速查看").accessibilityLabel("快速查看")
                             .modifier(PanelHover())
-                        Button { _ = controller.copy(record) } label: { Image(systemName: "doc.on.doc") }
-                            .help("复制").accessibilityLabel("复制")
-                            .modifier(PanelHover())
+                        let copied = controller.copiedRecordID == record.id
+                        Button { _ = controller.copy(record) } label: {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .foregroundStyle(copied ? Color.accentColor : Color.secondary)
+                        }
+                        .help(copied ? "已复制" : "复制").accessibilityLabel(copied ? "已复制" : "复制")
+                        .modifier(PanelHover())
                     }
                     if record.kind == .text {
                         Button { controller.convertToNote(record, origin: origin) } label: { Image(systemName: "note.text") }
@@ -1186,14 +1250,23 @@ private enum NoteImageCorner {
 }
 
 private enum NoteImageHandles {
+    /// 画出来的手柄大小。
+    static let visualSize: CGFloat = 10
+    /// 命中区域比视觉手柄向外扩，指针更容易抓住。
+    static let hitInset: CGFloat = 7
+
     static func rects(in frame: NSRect) -> [(NoteImageCorner, NSRect)] {
-        let size: CGFloat = 10
+        let size = visualSize
         return [
             (.topLeft, NSRect(x: frame.minX - size / 2, y: frame.maxY - size / 2, width: size, height: size)),
             (.topRight, NSRect(x: frame.maxX - size / 2, y: frame.maxY - size / 2, width: size, height: size)),
             (.bottomLeft, NSRect(x: frame.minX - size / 2, y: frame.minY - size / 2, width: size, height: size)),
             (.bottomRight, NSRect(x: frame.maxX - size / 2, y: frame.minY - size / 2, width: size, height: size))
         ]
+    }
+
+    static func hitRects(in frame: NSRect) -> [(NoteImageCorner, NSRect)] {
+        rects(in: frame).map { ($0.0, $0.1.insetBy(dx: -hitInset, dy: -hitInset)) }
     }
 }
 
@@ -1492,7 +1565,7 @@ final class NoteTextView: NSTextView {
         let point = convert(event.locationInWindow, from: nil)
         updateHover(at: point)
         guard isEditable, let hit = attachmentHit(at: point) else { return }
-        if NoteImageHandles.rects(in: hit.frame).contains(where: { $0.1.insetBy(dx: -4, dy: -4).contains(point) }) {
+        if NoteImageHandles.hitRects(in: hit.frame).contains(where: { $0.1.contains(point) }) {
             NSCursor.crosshair.set()
         } else {
             NSCursor.arrow.set()
@@ -1564,7 +1637,7 @@ final class NoteTextView: NSTextView {
 
     func beginImageResize(at point: NSPoint) -> Bool {
         guard isEditable, let hit = attachmentHit(at: point),
-              let (corner, _) = NoteImageHandles.rects(in: hit.frame).first(where: { $0.1.insetBy(dx: -4, dy: -4).contains(point) }) else { return false }
+              let (corner, _) = NoteImageHandles.hitRects(in: hit.frame).first(where: { $0.1.contains(point) }) else { return false }
         let ratio = NoteImageMetadata.normalizedRatio(hit.attachment.metadata.displayWidthRatio)
         resizeSession = ResizeSession(id: hit.attachment.metadata.id, corner: corner, startX: point.x,
                                       initialRatio: ratio, currentRatio: ratio)

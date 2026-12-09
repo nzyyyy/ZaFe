@@ -54,7 +54,10 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     var isPinned = false
     var isAdjustingPanelAppearance = false
     var pendingDeletion: DeleteRequest?
+    /// 刚刚复制成功的记录，让面板在原地（行内/详情页）给出反馈，而不是只闪菜单栏图标。
+    var copiedRecordID: UUID?
     @ObservationIgnored private var copyFeedbackTask: Task<Void, Never>?
+    @ObservationIgnored private var copyHighlightTask: Task<Void, Never>?
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored private var mainWindow: NSWindow?
@@ -117,6 +120,18 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     var quickRecords: [LibraryRecord] { store.visibleRecords(query: quickQuery, filter: quickFilter) }
+    /// 快捷面板筛选 chip 的计数；一次遍历同时算完，并跟随当前搜索词。
+    var quickFilterCounts: [LibraryFilter: Int] {
+        var counts: [LibraryFilter: Int] = [:]
+        for record in store.records where record.matches(quickQuery, filter: .all) {
+            counts[.all, default: 0] += 1
+            if record.isClipboard { counts[.clipboard, default: 0] += 1 }
+            if record.kind == .files { counts[.files, default: 0] += 1 }
+            if record.kind == .note { counts[.notes, default: 0] += 1 }
+            if record.isFavorite { counts[.favorites, default: 0] += 1 }
+        }
+        return counts
+    }
     var mainRecords: [LibraryRecord] { store.visibleRecords(query: mainQuery, filter: mainFilter ?? .all) }
     var quickDetail: LibraryRecord? {
         guard let quickDetailID else { return nil }
@@ -136,6 +151,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         clipboard.stop()
         cleanupTimer?.invalidate()
         copyFeedbackTask?.cancel()
+        copyHighlightTask?.cancel()
         temporaryContent.cleanup()
         notePreviewWindow?.close()
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
@@ -257,9 +273,27 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             panel.setFrame(QuickPanel.constrainedFrame(savedFrame ?? panel.frame, visibleFrames: NSScreen.screens.map(\.visibleFrame), fallback: fallback), display: false)
         }
-        panel?.makeKeyAndOrderFront(nil)
-        panel?.makeFirstResponder(nil)
+        reveal(panel)
         savePanelFrame()
+    }
+
+    /// 面板出现时淡入，避免从桌面直接“跳”出来；系统减少动态效果时直接显示。
+    private func reveal(_ panel: NSWindow?) {
+        guard let panel else { return }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let content = panel.contentView
+        if !reduceMotion { content?.alphaValue = 0 }
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(nil)
+        guard !reduceMotion, let content else {
+            content?.alphaValue = 1
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            content.animator().alphaValue = 1
+        }
     }
 
     private func positionPanel() {
@@ -286,7 +320,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func activateFromQuick(_ record: LibraryRecord) {
         if record.kind == .note { showQuickDetail(record) }
-        else if copy(record), !isPinned { closeQuickPanel() }
+        else if copy(record), !isPinned {
+            closeQuickPanel()
+            // 面板随即关闭，只能在菜单栏补一次确认。
+            flashCopyConfirmation()
+        }
     }
 
     @discardableResult
@@ -296,8 +334,20 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         if store.notice?.level != .warning {
             store.notify(pathsOnly ? "已复制路径" : "已复制", level: .success)
         }
-        flashCopyConfirmation()
+        markCopied(record)
+        if panel?.isVisible != true { flashCopyConfirmation() }
         return true
+    }
+
+    private func markCopied(_ record: LibraryRecord) {
+        copiedRecordID = record.id
+        copyHighlightTask?.cancel()
+        copyHighlightTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1_200)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.copiedRecordID = nil
+        }
     }
 
     private func flashCopyConfirmation() {

@@ -269,11 +269,14 @@ struct LibraryTests {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
         #expect(settings.quickPanelTransparency == 0.65)
-        for value in [0.0, 0.42, 1.0] {
+        for value in [0.0, 0.42, AppSettings.maximumQuickPanelTransparency] {
             settings.quickPanelTransparency = value
             #expect(AppSettings(defaults: defaults).quickPanelTransparency == value)
         }
-        for (stored, expected) in [(-0.5, 0.0), (1.5, 1.0), (.nan, 0.65), (.infinity, 0.65), (-.infinity, 0.65)] {
+        // 面板完全透明会让文字直接压在壁纸上，因此存储值上限被限制在可读范围内。
+        for (stored, expected) in [(-0.5, 0.0), (1.0, AppSettings.maximumQuickPanelTransparency),
+                                   (1.5, AppSettings.maximumQuickPanelTransparency),
+                                   (.nan, 0.65), (.infinity, 0.65), (-.infinity, 0.65)] {
             defaults.set(stored, forKey: "quickPanelTransparency")
             #expect(AppSettings(defaults: defaults).quickPanelTransparency == expected)
         }

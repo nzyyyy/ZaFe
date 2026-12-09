@@ -272,6 +272,8 @@ struct ModelTranslationConfiguration: Codable, Identifiable, Equatable {
 @MainActor @Observable
 final class AppSettings {
     private static let translationEntriesKey = "translationEngineEntries"
+    /// 面板背景保留的最低不透明度；再透明就会让文字直接压在壁纸上而失去可读性。
+    static let maximumQuickPanelTransparency = 0.85
     @ObservationIgnored let defaults: UserDefaults
     var historyDays: Int { didSet { defaults.set(historyDays, forKey: "historyDays") } }
     var historyCount: Int { didSet { defaults.set(historyCount, forKey: "historyCount") } }
@@ -318,7 +320,9 @@ final class AppSettings {
         translationShortcuts = defaults.data(forKey: "translationShortcuts")
             .flatMap { try? JSONDecoder().decode([UInt32: HotKeyCombination].self, from: $0) } ?? [:]
         let transparency = defaults.object(forKey: "quickPanelTransparency") as? Double ?? 0.65
-        quickPanelTransparency = transparency.isFinite ? min(1, max(0, transparency)) : 0.65
+        quickPanelTransparency = transparency.isFinite
+            ? min(Self.maximumQuickPanelTransparency, max(0, transparency))
+            : 0.65
         if defaults.object(forKey: Self.translationEntriesKey) == nil {
             defaults.set(try? JSONEncoder().encode(translationEnginePreferences), forKey: Self.translationEntriesKey)
         }

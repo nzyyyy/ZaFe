@@ -55,6 +55,12 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
     }
     private var visibleStyleControls: [StyleControl] = []
     private var paletteCount = 0
+    private var hiddenStyleIndices: [Int] = []
+    private var hiddenColorIndices: [Int] = []
+    /// 设置行放不下时，把被收起的选项收进这里，而不是让它们无声消失。
+    private lazy var overflowButton = CaptureToolbarButton("更多设置", symbol: "ellipsis", width: 32, height: 29) {
+        [weak self] button in self?.showOverflowSettings(from: button)
+    }
     private lazy var fillButton = CaptureToolbarButton("填充", symbol: "square", iconSize: 13, width: 63, height: 29,
                                                         showsTitle: true) { [weak self] _ in
         self?.canvas?.updateAppearance { $0.fill = $0.fill != true }
@@ -269,13 +275,17 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         var numberOfColors = paletteCount
         if width > 0 {
             let fixedViews: [NSView] = [highlightShapes, fillButton, boldButton, italicButton, sizeGroup, radiusButton, styleButton]
-            let fixedWidth = fixedViews.filter { !$0.isHidden }.reduce(CGFloat(40)) { $0 + $1.fittingSize.width + 3 }
+            // 溢出按钮的位置始终预留，避免“收起 → 按钮出现 → 再收起”的来回抖动。
+            let fixedWidth = fixedViews.filter { !$0.isHidden }.reduce(CGFloat(40)) { $0 + $1.fittingSize.width + 3 } + 35
             func usedWidth() -> CGFloat {
                 fixedWidth + CGFloat(numberOfPickers) * 76 + CGFloat(numberOfColors) * 30
             }
-            while usedWidth() > width, numberOfPickers > 1 { numberOfPickers -= 1 }
+            while usedWidth() > width, numberOfPickers > 0 { numberOfPickers -= 1 }
             while usedWidth() > width, numberOfColors > 0 { numberOfColors -= 1 }
         }
+        hiddenStyleIndices = Array(numberOfPickers..<visibleStyleControls.count)
+        hiddenColorIndices = Array(numberOfColors..<paletteCount)
+        overflowButton.isHidden = hiddenStyleIndices.isEmpty && hiddenColorIndices.isEmpty
         for (index, picker) in stylePickers.enumerated() { picker.isHidden = index >= numberOfPickers }
         for (index, swatch) in swatches.enumerated() { swatch.isHidden = index >= numberOfColors }
         if optionsAnchor?.isHidden == true { closeOptions() }
@@ -370,20 +380,14 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         settingsRow.addArrangedSubview(sizeGroup)
         addDivider(to: settingsRow)
         settingsRow.addArrangedSubview(styleButton)
-        let titles = ["红", "黄", "绿", "蓝", "白", "黑"]
         for index in 0..<10 {
-            let button = CaptureToolbarButton(titles.indices.contains(index) ? titles[index] : "色板颜色 \(index + 1)", width: 27, height: 29) {
-                [weak self] _ in
-                guard let self, let canvas else { return }
-                let colors = palette(for: canvas.tool)
-                guard colors.indices.contains(index) else { return }
-                let custom = canvas.tool == .highlight
-                    ? CaptureAnnotationPreferences.current.highlighterPalette : CaptureAnnotationPreferences.current.palette
-                canvas.updateInk(index, custom: custom != nil ? CaptureColor(colors[index]) : nil)
+            let button = CaptureToolbarButton(Self.swatchTitle(index), width: 27, height: 29) { [weak self] _ in
+                self?.applyInk(index)
             }
             swatches.append(button)
             settingsRow.addArrangedSubview(button)
         }
+        settingsRow.addArrangedSubview(overflowButton)
     }
 
     private func addDivider(to stack: NSStackView) {
@@ -588,6 +592,62 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
                     self?.closeOptions()
                 }
             }
+        }
+    }
+
+    private func showOverflowSettings(from button: CaptureToolbarButton) {
+        guard let canvas else { return }
+        let style = canvas.styledAnnotation?.appearance ?? canvas.toolStyle
+        let pickers = hiddenStyleIndices
+        let palette = palette(for: canvas.tool)
+        let colors = hiddenColorIndices.filter { palette.indices.contains($0) }
+        guard !pickers.isEmpty || !colors.isEmpty else { return }
+        let currentInk = canvas.styledAnnotation?.color ?? canvas.color
+        presentOptions(from: button) { [weak self] options in
+            guard let self, self.canvas != nil else { return }
+            options.heading("更多设置")
+            for index in pickers where self.visibleStyleControls.indices.contains(index) {
+                self.styleChoices(for: self.visibleStyleControls[index], style: style, all: true) { title, choices, selected, choose in
+                    options.gallery(title, choices: choices, selected: selected) { [weak self] choice in
+                        choose(choice)
+                        self?.closeOptions()
+                    }
+                }
+            }
+            if !colors.isEmpty {
+                let choices = colors.map { CaptureStyleChoice(title: Self.swatchTitle($0), preview: Self.swatchImage(palette[$0])) }
+                options.gallery("颜色", choices: choices, selected: colors.firstIndex(of: currentInk)) { [weak self] choice in
+                    self?.applyInk(colors[choice])
+                    self?.closeOptions()
+                }
+            }
+        }
+    }
+
+    private func applyInk(_ index: Int) {
+        guard let canvas else { return }
+        let colors = palette(for: canvas.tool)
+        guard colors.indices.contains(index) else { return }
+        let custom = canvas.tool == .highlight
+            ? CaptureAnnotationPreferences.current.highlighterPalette : CaptureAnnotationPreferences.current.palette
+        canvas.updateInk(index, custom: custom != nil ? CaptureColor(colors[index]) : nil)
+    }
+
+    private static let swatchTitles = ["红", "黄", "绿", "蓝", "白", "黑"]
+
+    private static func swatchTitle(_ index: Int) -> String {
+        swatchTitles.indices.contains(index) ? swatchTitles[index] : "色板颜色 \(index + 1)"
+    }
+
+    private static func swatchImage(_ color: NSColor) -> NSImage {
+        NSImage(size: CGSize(width: 20, height: 20), flipped: false) { rect in
+            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5))
+            color.setFill()
+            dot.fill()
+            NSColor.white.withAlphaComponent(0.3).setStroke()
+            dot.lineWidth = 1
+            dot.stroke()
+            return true
         }
     }
 

@@ -332,6 +332,7 @@ private struct EngineLayoutPreference: PreferenceKey, Equatable {
 private struct TranslationPanelView: View {
     let controller: TranslationController
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var inputFocused = false
     @State private var languages: [Locale.Language] = []
     @State private var showEngineSettings = false
@@ -339,6 +340,11 @@ private struct TranslationPanelView: View {
 
     private var entries: [TranslationEnginePreference] { controller.settings.enabledTranslationEntries }
     private var enabledEngines: [TranslationEngine] { controller.settings.enabledTranslationEngines }
+
+    /// 引擎卡片的展开/收起；系统开启“减弱动态效果”时直接跳到终态。
+    private var expandAnimation: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.18)
+    }
 
     var body: some View {
         @Bindable var model = controller.model
@@ -372,11 +378,11 @@ private struct TranslationPanelView: View {
         }
         .task { languages = await TranslationLanguages.supported() }
         .onChange(of: model.entryID) {
-            withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.removeAll() }
+            withAnimation(expandAnimation) { expandedEngines.removeAll() }
         }
         .onChange(of: model.text) {
             guard controller.model.runs.isEmpty else { return }
-            withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.removeAll() }
+            withAnimation(expandAnimation) { expandedEngines.removeAll() }
         }
         .onChange(of: entries.map(\.id)) { _, ids in expandedEngines.formIntersection(ids) }
         .onChange(of: model.runs) { oldRuns, newRuns in
@@ -384,7 +390,7 @@ private struct TranslationPanelView: View {
             let previous = Dictionary(uniqueKeysWithValues: oldRuns.map { ($0.id, $0.job.id) })
             let entering = newRuns.filter { $0.isRunning && previous[$0.id] != $0.job.id }.map(\.id)
             guard !entering.isEmpty else { return }
-            withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.formUnion(entering) }
+            withAnimation(expandAnimation) { expandedEngines.formUnion(entering) }
         }
         .sheet(isPresented: $showEngineSettings) { TranslationEngineSettings(controller: controller) }
     }
@@ -421,7 +427,7 @@ private struct TranslationPanelView: View {
                 .labelStyle(.iconOnly).help("关闭翻译 Esc").modifier(PanelHover())
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .frame(height: 45)
     }
 
@@ -433,7 +439,7 @@ private struct TranslationPanelView: View {
                 TranslationSourceEditor(text: $model.text, focused: $inputFocused, entryID: model.entryID,
                                         focusOnOpen: model.focusOnOpen, label: model.origin.label)
                     .frame(height: 85)
-                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(inputFocused ? Color.accentColor : .clear).allowsHitTesting(false) }
                     .padding(.top, 5)
@@ -461,7 +467,7 @@ private struct TranslationPanelView: View {
                 Divider().padding(.vertical, 8)
                 engineList
             }
-            .padding(.horizontal, 18).padding(.top, 10)
+            .padding(.horizontal, 16).padding(.top, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             footer
         }
@@ -538,11 +544,10 @@ private struct TranslationPanelView: View {
     }
 
     private func toggle(_ engine: TranslationEngineID) {
-        if expandedEngines.contains(engine) {
-            _ = withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.remove(engine) }
-        } else {
-            _ = withAnimation(.easeInOut(duration: 0.18)) { expandedEngines.insert(engine) }
-            if controller.model.run(for: engine) == nil { controller.translate(engine) }
+        // 卡片只负责展开/收起；翻译由卡片内的“翻译”按钮或底栏的具名按钮触发。
+        withAnimation(expandAnimation) {
+            if expandedEngines.contains(engine) { expandedEngines.remove(engine) }
+            else { expandedEngines.insert(engine) }
         }
     }
 
@@ -561,7 +566,7 @@ private struct TranslationPanelView: View {
                 } else if first == nil {
                     Text(entries.isEmpty ? "未启用翻译引擎" : "没有可用的翻译引擎").foregroundStyle(.secondary)
                 } else if runs.isEmpty {
-                    Text("⌘↩ \(first?.shortTitle ?? "")").foregroundStyle(.secondary)
+                    Text("⌘↩ 用 \(first?.shortTitle ?? "") 翻译").foregroundStyle(.secondary)
                         .lineLimit(1)
                 } else if failures > 0 {
                     Text("\(successes) 个结果 · \(failures) 个失败").foregroundStyle(.secondary)
@@ -569,11 +574,12 @@ private struct TranslationPanelView: View {
                     Text("\(successes) 个结果").foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("翻译") { controller.submit() }
+                Button(first.map { "用 \($0.title) 翻译" } ?? "翻译") { controller.submit() }
                     .controlSize(.small)
+                    .lineLimit(1)
                     .disabled(!model.canTranslate || first == nil || (first.map { model.isRunning($0.id) } ?? false))
-                    .help(first.map { "翻译到 \($0.title)（⌘↩）" } ?? "未启用翻译引擎")
-            }.font(.caption).padding(.horizontal, 18).frame(height: 42)
+                    .help(first.map { "用 \($0.title) 翻译（⌘↩）" } ?? "未启用翻译引擎")
+            }.font(.caption).padding(.horizontal, 16).frame(height: 42)
         }
     }
 
@@ -582,7 +588,7 @@ private struct TranslationPanelView: View {
             Text(title).font(.headline)
             Text(detail).font(.callout).foregroundStyle(.secondary)
             HStack { Spacer(); Button(button, action: action).controlSize(.small) }
-        }.padding(.horizontal, 18).padding(.top, 12)
+        }.padding(.horizontal, 16).padding(.top, 12)
     }
 }
 
@@ -726,7 +732,7 @@ private struct TranslationEngineCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                Text("输入或粘贴文字后，点击卡片开始翻译。")
+                Text(canTranslate && available ? "点击「翻译」用 \(title) 翻译这段文字。" : "输入或粘贴文字后可在这里翻译。")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

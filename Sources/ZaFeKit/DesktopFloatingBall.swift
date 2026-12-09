@@ -7,6 +7,8 @@ final class DesktopFloatingBall: NSPanel {
     private static let toolbarWidth: CGFloat = 186
     private static let edgeSliver: CGFloat = 8
     private static let slideDuration: TimeInterval = 0.18
+    /// 空闲时的最低不透明度：既能弱化存在感，又不至于让可点击控件淡到看不清。
+    private static let idleAlpha: CGFloat = 0.75
     private static let positionKey = "desktopFloatingBallPosition"
 
     var onAction: ((HotKeyAction) -> Void)?
@@ -217,11 +219,15 @@ final class DesktopFloatingBall: NSPanel {
             expanded = false
             idle = true
             updateLayout(on: screen, animated: true)
-            fade(to: 0.55)
+            fade(to: Self.idleAlpha)
         }
     }
 
     private func fade(to opacity: CGFloat) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            alphaValue = opacity
+            return
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
             animator().alphaValue = opacity
