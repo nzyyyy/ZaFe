@@ -245,6 +245,14 @@ final class TranslationModel {
         scheduleDetection()
     }
 
+    /// Reopen an existing panel without discarding the text or results.
+    func resume(preferences: TranslationLanguagePreferences) {
+        self.preferences = preferences
+        origin = .input
+        focusOnOpen = true
+        entryID = UUID()
+    }
+
     func translate(_ engineID: TranslationEngineID, service: RemoteTranslationService?) {
         guard canTranslate, !isRunning(engineID) else { return }
         let engine = engineID.engine

@@ -24,6 +24,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     @ObservationIgnored private var selectionTask: Task<Void, Never>?
     @ObservationIgnored private var speech: AVSpeechSynthesizer?
     @ObservationIgnored private var resizeTask: Task<Void, Never>?
+    @ObservationIgnored private var hasPresented = false
 
     enum Issue {
         case clipboardEmpty, clipboardDenied, accessibility, selectionUnavailable
@@ -207,7 +208,6 @@ final class TranslationController: NSObject, NSWindowDelegate {
         returnApplication = nil
         returnWindow = nil
         returnResponder = nil
-        model.reset()
         issue = nil
         panel?.orderOut(nil)
         guard returnFocus, wasKey else { return }
@@ -231,9 +231,14 @@ final class TranslationController: NSObject, NSWindowDelegate {
         resizeTask?.cancel()
         resizeTask = nil
         self.issue = issue
-        collapsedRuns.removeAll()
-        model.begin(origin, text: text, target: .init(storageValue: settings.translationTarget),
-                    preferences: settings.translationLanguagePreferences)
+        if origin == .input, hasPresented {
+            model.resume(preferences: settings.translationLanguagePreferences)
+        } else {
+            collapsedRuns.removeAll()
+            model.begin(origin, text: text, target: .init(storageValue: settings.translationTarget),
+                        preferences: settings.translationLanguagePreferences)
+        }
+        hasPresented = true
         if panel == nil {
             let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: Self.normalPanelHeight),
                                     styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)

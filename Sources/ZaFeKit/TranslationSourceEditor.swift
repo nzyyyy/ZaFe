@@ -31,10 +31,16 @@ struct TranslationSourceEditor: NSViewRepresentable {
         if editor.entryID != entryID {
             editor.entryID = entryID
             editor.replaceDocument(with: text)
+            if focusOnOpen {
+                let end = (text as NSString).length
+                editor.setSelectedRange(NSRange(location: end, length: 0))
+            }
             DispatchQueue.main.async { [weak editor, entryID, focusOnOpen] in
                 guard let editor, editor.entryID == entryID, let window = editor.window, window.isKeyWindow else { return }
-                if focusOnOpen { window.makeFirstResponder(editor) }
-                else if window.firstResponder === editor { window.makeFirstResponder(nil) }
+                if focusOnOpen {
+                    window.makeFirstResponder(editor)
+                    editor.scrollRangeToVisible(editor.selectedRange())
+                } else if window.firstResponder === editor { window.makeFirstResponder(nil) }
             }
         } else if !editor.hasMarkedText(), editor.string != text {
             editor.replaceDocument(with: text)

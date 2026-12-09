@@ -675,17 +675,18 @@ struct LibraryTests {
         #expect(panel.isKeyWindow)
         #expect(panel.firstResponder === panel)
 
+        controller.performShortcut(.translateInput)
+        #expect(controller.translation.model.origin == .input)
+        #expect(controller.translation.model.text == "Original text")
+        #expect(pasteboard.string(forType: .string) == "Original text")
+        try await Task.sleep(for: .milliseconds(300))
+        let editor = try #require(panel.firstResponder as? TranslationSourceTextView)
+        #expect(editor.selectedRange() == NSRange(location: ("Original text" as NSString).length, length: 0))
+
         controller.translation.open(.selection, from: nil, menuAnchor: nil)
         try await Task.sleep(for: .milliseconds(50))
         #expect(panel.isKeyWindow)
         #expect(panel.firstResponder === panel)
-
-        controller.performShortcut(.translateInput)
-        #expect(controller.translation.model.origin == .input)
-        #expect(controller.translation.model.text.isEmpty)
-        #expect(pasteboard.string(forType: .string) == "Original text")
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(panel.firstResponder is TranslationSourceTextView)
     }
 
     @Test func translationPanelDismissesOnFocusLossUnlessPinnedOrPresentingASheet() throws {
@@ -713,7 +714,7 @@ struct LibraryTests {
         translation.isPinned = false
         NotificationCenter.default.post(resignKey)
         #expect(!panel.isVisible)
-        #expect(translation.model.text.isEmpty)
+        #expect(translation.model.text == "Keep this text")
 
         translation.open(.input, from: nil, menuAnchor: nil)
         translation.model.text = "Keep this text"

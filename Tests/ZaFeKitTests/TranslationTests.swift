@@ -104,6 +104,21 @@ struct TranslationTests {
         #expect(model.runs.isEmpty)
     }
 
+    @Test func reopeningThePanelKeepsThePreviousTextAndResults() throws {
+        let model = TranslationModel()
+        model.begin(.clipboard, text: "Kept text", target: .language(target), preferences: preferences)
+        model.translate(.builtIn(.apple), service: nil)
+        let job = try #require(model.run(for: .builtIn(.apple))?.job)
+        model.complete(job, output: TranslationOutput(text: "保留的译文"))
+
+        model.resume(preferences: preferences)
+
+        #expect(model.origin == .input)
+        #expect(model.text == "Kept text")
+        #expect(model.output(for: .builtIn(.apple)) == TranslationOutput(text: "保留的译文"))
+        #expect(model.focusOnOpen)
+    }
+
     @Test func enginesTranslateIndependentlyAndKeepTheirOwnResults() async throws {
         let model = TranslationModel { job, _ in
             if job.engineID.engine == .youdao { throw OnlineTranslationError.server }
