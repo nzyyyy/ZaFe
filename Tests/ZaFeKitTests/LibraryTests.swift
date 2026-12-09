@@ -226,15 +226,28 @@ struct LibraryTests {
         defer { pasteboard.releaseGlobally() }
         let clipboard = ClipboardMonitor(store: try library.store(), pasteboard: pasteboard)
         let controller = TranslationController(settings: settings, clipboard: clipboard, model: model)
+        let firstEntry = try #require(settings.enabledTranslationEntries.first { $0.id == firstID })
+        model.text = " \n\t"
+        controller.toggleEngine(firstEntry)
+        #expect(model.runs.isEmpty)
+
         model.begin(.input, text: "Compare this", target: .language(.init(identifier: "zh-Hans")),
                     preferences: settings.translationLanguagePreferences)
         #expect(model.runs.isEmpty)
         controller.submit()
         #expect(model.runs.map(\.id) == [secondID])
-        controller.translate(firstID)
+        controller.toggleEngine(firstEntry)
+        let firstRun = try #require(model.run(for: firstID))
+        #expect(controller.isExpanded(firstRun))
         for _ in 0..<100 where model.runs.contains(where: \.isRunning) { try await Task.sleep(for: .milliseconds(5)) }
         #expect(model.run(for: firstID)?.failure == OnlineTranslationError.rateLimited.errorDescription)
         #expect(model.output(for: secondID)?.text == "Messages 译文")
+
+        controller.toggleEngine(firstEntry)
+        #expect(!controller.isExpanded(firstRun))
+        controller.toggleEngine(firstEntry)
+        #expect(controller.isExpanded(firstRun))
+        #expect(model.run(for: firstID)?.job == firstRun.job)
 
         controller.copy(secondID)
         #expect(pasteboard.string(forType: .string) == "Messages 译文")
@@ -673,6 +686,45 @@ struct LibraryTests {
         #expect(pasteboard.string(forType: .string) == "Original text")
         try await Task.sleep(for: .milliseconds(50))
         #expect(panel.firstResponder is TranslationSourceTextView)
+    }
+
+    @Test func translationPanelDismissesOnFocusLossUnlessPinnedOrPresentingASheet() throws {
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+        let library = try TestLibrary(); defer { library.clean() }
+        let pasteboard = NSPasteboard(name: .init("ZaFeTranslationTests-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let clipboard = ClipboardMonitor(store: try library.store(), pasteboard: pasteboard)
+        let translation = TranslationController(settings: library.settings, clipboard: clipboard)
+        defer { translation.stop() }
+
+        translation.open(.input, from: nil, menuAnchor: nil)
+        let panel = try #require(application.windows.first {
+            $0.title == "ZaFe 翻译" && !existingWindows.contains(ObjectIdentifier($0))
+        })
+        let resignKey = Notification(name: NSWindow.didResignKeyNotification, object: panel)
+
+        translation.model.text = "Keep this text"
+        translation.isPinned = true
+        NotificationCenter.default.post(resignKey)
+        #expect(panel.isVisible)
+        #expect(translation.model.text == "Keep this text")
+
+        translation.isPinned = false
+        NotificationCenter.default.post(resignKey)
+        #expect(!panel.isVisible)
+        #expect(translation.model.text.isEmpty)
+
+        translation.open(.input, from: nil, menuAnchor: nil)
+        translation.model.text = "Keep this text"
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 100),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        panel.beginSheet(sheet)
+        defer { panel.endSheet(sheet) }
+        try #require(panel.attachedSheet === sheet)
+        NotificationCenter.default.post(resignKey)
+        #expect(panel.isVisible)
+        #expect(translation.model.text == "Keep this text")
     }
 
     @Test func quickNotesStayInPanelAndEditingKeysDoNotActivateListActions() throws {
