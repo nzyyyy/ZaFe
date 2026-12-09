@@ -25,12 +25,12 @@ enum HotKeyAction: UInt32, CaseIterable, Identifiable {
     var defaultShortcut: HotKeyCombination {
         switch self {
         case .quickPanel: HotKeyCombination(code: 49, modifiers: UInt32(controlKey | optionKey), label: "⌃⌥Space")
-        case .screenshot: HotKeyCombination(code: 18, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧1")
-        case .pinClipboard: HotKeyCombination(code: 19, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧2")
-        case .restorePin: HotKeyCombination(code: 20, modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧3")
-        case .translateInput: HotKeyCombination(code: UInt32(kVK_ANSI_4), modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧4")
-        case .translateClipboard: HotKeyCombination(code: UInt32(kVK_ANSI_5), modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧5")
-        case .translateSelection: HotKeyCombination(code: UInt32(kVK_ANSI_6), modifiers: UInt32(controlKey | shiftKey), label: "⌃⇧6")
+        case .screenshot: HotKeyCombination(code: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey), label: "⌥1")
+        case .pinClipboard: HotKeyCombination(code: UInt32(kVK_ANSI_2), modifiers: UInt32(optionKey), label: "⌥2")
+        case .restorePin: HotKeyCombination(code: UInt32(kVK_ANSI_3), modifiers: UInt32(optionKey), label: "⌥3")
+        case .translateInput: HotKeyCombination(code: UInt32(kVK_ANSI_4), modifiers: UInt32(optionKey), label: "⌥4")
+        case .translateClipboard: HotKeyCombination(code: UInt32(kVK_ANSI_5), modifiers: UInt32(optionKey), label: "⌥5")
+        case .translateSelection: HotKeyCombination(code: UInt32(kVK_ANSI_6), modifiers: UInt32(optionKey), label: "⌥6")
         }
     }
 }

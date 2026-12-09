@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import ImageIO
 import SwiftData
 import SwiftUI
@@ -56,7 +57,8 @@ struct LibraryTests {
         settings.setShortcut(replacement, for: .screenshot)
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.shortcut(for: .quickPanel) == HotKeyAction.quickPanel.defaultShortcut)
-        #expect(reloaded.shortcut(for: .pinClipboard) == HotKeyAction.pinClipboard.defaultShortcut)
+        let defaultPin = HotKeyCombination(code: UInt32(kVK_ANSI_2), modifiers: UInt32(optionKey), label: "⌥2")
+        #expect(reloaded.shortcut(for: .pinClipboard) == defaultPin)
         #expect(reloaded.shortcut(for: .screenshot) == replacement)
     }
 
@@ -72,7 +74,8 @@ struct LibraryTests {
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.shortcut(for: .screenshot) == capture)
         #expect(reloaded.shortcut(for: .translateSelection) == translation)
-        #expect(reloaded.shortcut(for: .translateClipboard).label == "⌃⇧5")
+        let defaultClipboard = HotKeyCombination(code: UInt32(kVK_ANSI_5), modifiers: UInt32(optionKey), label: "⌥5")
+        #expect(reloaded.shortcut(for: .translateClipboard) == defaultClipboard)
         #expect(reloaded.translationEngine == .online)
         #expect(reloaded.translationTarget == "ja")
     }
