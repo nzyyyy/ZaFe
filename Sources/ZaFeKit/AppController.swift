@@ -254,7 +254,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             glass.cornerRadius = QuickPanel.cornerRadius
             glass.autoresizingMask = [.width, .height]
             window.glassView = glass
-            let content = NSHostingView(rootView: QuickPanelView(controller: self))
+            let content = PanelHostingView(rootView: QuickPanelView(controller: self))
             // The panel draws its own header across the full glass surface.
             content.safeAreaRegions = []
             content.frame = glass.bounds
