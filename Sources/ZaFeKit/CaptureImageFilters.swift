@@ -130,10 +130,8 @@ struct CapturePrivacyTarget: Sendable {
 enum CapturePrivacy {
     static func recognize(_ image: CGImage) async throws -> [CapturePrivacyTarget] {
         let task = Task.detached(priority: .userInitiated) { () throws -> [CapturePrivacyTarget] in
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["zh-Hans", "en-US"]
-            request.usesLanguageCorrection = false
+            let request = CaptureOCR.makeTextRequest(usesLanguageCorrection: false)
+            CaptureOCR.configureComputeDevice(for: request)
             let faces = VNDetectFaceRectanglesRequest()
             let codes = VNDetectBarcodesRequest()
             codes.symbologies = [.qr]

@@ -1,5 +1,4 @@
 import AppKit
-import Vision
 
 enum MarkupTool: String, CaseIterable, Codable {
     case rectangle, ellipse, arrow, line, pencil, highlight, text, number, mosaic, autoMosaic, eraser, spotlight, magnifier, watermark
@@ -102,64 +101,6 @@ struct CaptureMark: Codable, Equatable {
     }
 }
 
-struct CaptureWord: Sendable {
-    let text: String
-    let box: CGRect
-    let line: Int
-}
-
-enum CaptureOCR {
-    static func recognize(_ image: CGImage) async throws -> [CaptureWord] {
-        let work = Task.detached(priority: .userInitiated) {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["zh-Hans", "en-US"]
-            request.usesLanguageCorrection = true
-            try VNImageRequestHandler(cgImage: image).perform([request])
-            return (request.results ?? []).enumerated().flatMap { line, observation -> [CaptureWord] in
-                guard let text = observation.topCandidates(1).first else { return [] }
-                let string = text.string
-                guard !string.isEmpty else { return [] }
-                let box = observation.boundingBox
-                let fallback = CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
-                var ranges: [Range<String.Index>] = []
-                string.enumerateSubstrings(in: string.startIndex..<string.endIndex, options: .byWords) { _, range, _, _ in
-                    ranges.append(range)
-                }
-                guard !ranges.isEmpty else { return [CaptureWord(text: string, box: fallback, line: line)] }
-                return ranges.indices.map { index in
-                    let range = ranges[index]
-                    let lower = index == 0 ? string.startIndex : range.lowerBound
-                    let upper = index + 1 < ranges.count ? ranges[index + 1].lowerBound : string.endIndex
-                    let box = (try? text.boundingBox(for: range)).map { result in
-                        let rect = result.boundingBox
-                        return CGRect(x: rect.minX, y: 1 - rect.maxY, width: rect.width, height: rect.height)
-                    } ?? fallback
-                    return CaptureWord(text: String(string[lower..<upper]), box: box, line: line)
-                }
-            }
-        }
-        return try await withTaskCancellationHandler {
-            try await work.value
-        } onCancel: {
-            work.cancel()
-        }
-    }
-
-    static func text(_ words: ArraySlice<CaptureWord>) -> String {
-        var previous: CaptureWord?
-        var text = ""
-        for word in words {
-            if let previous {
-                if previous.line != word.line { text += "\n" }
-            }
-            text += word.text
-            previous = word
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
 @MainActor
 private final class CaptureTextEditor: NSTextView {
     var markedTextChanged: (() -> Void)?
@@ -225,8 +166,6 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     var defaultSizeChanged: ((CGFloat, MarkupTool) -> Void)?
     var color = 0
     var changed: (() -> Void)?
-    var copyText: ((String) -> Void)?
-    var words: [CaptureWord] = [] { didSet { textRange = nil; needsDisplay = true } }
     private var start: CGPoint?
     private var pending: CaptureMark?
     private var vertices: [CGPoint] = []
@@ -250,8 +189,6 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     private(set) var hoveredMark: Int? {
         didSet { if hoveredMark != oldValue { needsDisplay = true } }
     }
-    private var textAnchor: Int?
-    private var textRange: ClosedRange<Int>?
     private var textEdit: (mark: CaptureMark, index: Int?, editor: NSTextView, note: Bool)?
     var editingText: Bool { textEdit != nil }
     var keepingTextFocus = false
@@ -269,7 +206,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         }
     }
     var selectedAnnotation: CaptureMark? {
-        guard let selectedMark, document.marks.indices.contains(selectedMark), words.isEmpty else { return nil }
+        guard let selectedMark, document.marks.indices.contains(selectedMark) else { return nil }
         return document.marks[selectedMark]
     }
 
@@ -283,7 +220,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         self.directEditing = directEditing
         super.init(frame: .zero)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("图像标注与文字选择")
+        setAccessibilityLabel("图像标注")
     }
 
     required init?(coder: NSCoder) { nil }
@@ -359,15 +296,10 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
                 NSGraphicsContext.restoreGraphicsState()
             }
         }
-        for (index, word) in words.enumerated() {
-            let box = scaled(word.box)
-            NSColor.controlAccentColor.withAlphaComponent(textRange?.contains(index) == true ? 0.40 : 0.11).setFill()
-            NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill()
-        }
-        if textEdit == nil, words.isEmpty, let hoveredMark, hoveredMark != selectedMark, marks.indices.contains(hoveredMark) {
+        if textEdit == nil, let hoveredMark, hoveredMark != selectedMark, marks.indices.contains(hoveredMark) {
             drawHover(for: CaptureMarkLayout(marks[hoveredMark], in: bounds))
         }
-        if textEdit == nil, words.isEmpty, let selectedMark, marks.indices.contains(selectedMark) {
+        if textEdit == nil, let selectedMark, marks.indices.contains(selectedMark) {
             drawHandles(for: CaptureMarkLayout(marks[selectedMark], in: bounds))
         }
     }
@@ -624,25 +556,10 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         editText(mark, replacing: selectedMark, note: true)
     }
 
-    private func wordIndex(at point: CGPoint, nearest: Bool) -> Int? {
-        if let hit = words.firstIndex(where: { $0.box.insetBy(dx: -0.003, dy: -0.003).contains(point) }) { return hit }
-        guard nearest else { return nil }
-        return words.indices.min { left, right in
-            let a = words[left].box, b = words[right].box
-            return hypot(point.x - a.midX, point.y - a.midY) < hypot(point.x - b.midX, point.y - b.midY)
-        }
-    }
-
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         finishTextEditing()
         let point = point(event)
-        if !words.isEmpty {
-            textAnchor = wordIndex(at: point, nearest: false)
-            textRange = textAnchor.map { $0...$0 }
-            needsDisplay = true
-            return
-        }
         if tool == .autoMosaic {
             let position = convert(event.locationInWindow, from: nil)
             if selectPrivacyHandle(at: position), beginEditing(with: event) { return }
@@ -710,10 +627,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         }
 
         let cursor: NSCursor
-        if !words.isEmpty {
-            hoveredMark = nil
-            cursor = .iBeam
-        } else if let moving, let mark = selectedAnnotation {
+        if let moving, let mark = selectedAnnotation {
             hoveredMark = moving
             cursor = editingCursor(for: drag, rotation: mark.rotation ?? 0, dragging: true)
         } else if let (handle, _) = selectedHandle(at: position), let mark = selectedAnnotation {
@@ -826,8 +740,6 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
             redactionEnd = point
             redactionDrag = redactionDrag || hypot((point.x - redactionStart.x) * bounds.width,
                                                   (point.y - redactionStart.y) * bounds.height) > 3
-        } else if let textAnchor, let to = wordIndex(at: point, nearest: true) {
-            textRange = min(textAnchor, to)...max(textAnchor, to)
         } else if let start, let moving, document.marks.indices.contains(moving) {
             var position = convert(event.locationInWindow, from: nil)
             if let draggedHandle {
@@ -980,7 +892,6 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     func updateCrop(_ image: CGImage, from oldFrame: CGRect, to newFrame: CGRect) {
         finishTextEditing()
         finishDrag()
-        if !words.isEmpty { words = [] }
         vertices = []
         let shouldRecognize = tool == .autoMosaic || recognizingPrivacy || privacyReady
             || document.marks.contains { $0.tool == .autoMosaic }
@@ -1085,7 +996,6 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         drag = .move
         draggedHandle = nil
         start = nil
-        textAnchor = nil
         hoveredMark = nil
         needsDisplay = true
     }
@@ -1158,29 +1068,11 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         needsDisplay = true
     }
 
-    func recognizedText(all: Bool = false) -> String {
-        if !all, let textRange, words.indices.contains(textRange.upperBound) {
-            return CaptureOCR.text(words[textRange])
-        }
-        return CaptureOCR.text(words[...])
-    }
-
-    @objc func copy(_ sender: Any?) {
-        if !words.isEmpty { copyText?(recognizedText()) }
-    }
-
-    func selectAllText() {
-        guard !words.isEmpty else { return }
-        textRange = 0...(words.count - 1)
-        needsDisplay = true
-    }
-
     func annotationKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
         if modifiers == .shift {
             let shortcuts = CaptureAnnotationPreferences.current.shortcuts ?? Self.defaultShortcuts
             if let target = MarkupTool.allCases.first(where: { shortcuts[$0] == event.keyCode }) {
-                words = []
                 tool = tool == target ? nil : target
                 return true
             }
@@ -1229,7 +1121,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
 
     override func keyDown(with event: NSEvent) {
         if annotationKey(event) { return }
-        if [51, 117].contains(event.keyCode), let selectedMark, document.marks.indices.contains(selectedMark), words.isEmpty {
+        if [51, 117].contains(event.keyCode), let selectedMark, document.marks.indices.contains(selectedMark) {
             var marks = document.marks
             let removed = marks.remove(at: selectedMark)
             if removed.tool == .number, CaptureAnnotationPreferences.current.fillNumberGaps, let number = removed.number {
@@ -1251,7 +1143,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
 
     @discardableResult
     func adjustWithScroll(_ event: NSEvent) -> Bool {
-        guard let tool, words.isEmpty, CaptureAnnotationPreferences.current.scrollAdjusts,
+        guard let tool, CaptureAnnotationPreferences.current.scrollAdjusts,
               abs(event.scrollingDeltaY) > 0.5, event.momentumPhase.isEmpty else { return false }
         let delta: CGFloat = event.scrollingDeltaY > 0 ? 1 : -1
         if event.modifierFlags.contains(.command) {

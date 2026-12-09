@@ -1,0 +1,378 @@
+import AppKit
+
+@MainActor
+final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
+    let textView = CaptureOCRTextView()
+    private let imageView = CaptureOCRImageView(frame: .zero)
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let retryButton = NSButton()
+    private let copySelectionButton = NSButton()
+    private let copyAllButton = NSButton()
+    private let recognize: (CGImage) async throws -> CaptureOCRResult
+    private let copyText: (String) -> Void
+    private let favoriteText: (String) -> Void
+    private var snapshot: CGImage?
+    private var task: Task<Void, Never>?
+    private var requestID: UUID?
+    var onClose: (() -> Void)?
+
+    init(recognize: @escaping (CGImage) async throws -> CaptureOCRResult = CaptureOCR.recognize,
+         copyText: @escaping (String) -> Void, favoriteText: @escaping (String) -> Void) {
+        self.recognize = recognize
+        self.copyText = copyText
+        self.favoriteText = favoriteText
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 860, height: 540),
+                   styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                   backing: .buffered, defer: false)
+        title = "识别文字"
+        isReleasedWhenClosed = false
+        contentMinSize = NSSize(width: 560, height: 280)
+        delegate = self
+        buildContent()
+    }
+
+    private func buildContent() {
+        imageView.onSelect = { [weak self] range, endpoint in
+            self?.select(range ?? NSRange(location: 0, length: 0), reveal: endpoint)
+        }
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.font = .systemFont(ofSize: 14)
+        textView.textContainerInset = NSSize(width: 12, height: 12)
+        textView.textContainer?.widthTracksTextView = true
+        textView.setAccessibilityLabel("识别结果")
+        textView.delegate = self
+        textView.onCopy = { [weak self] in self?.copyCurrent() }
+        let menu = NSMenu()
+        for (title, action) in [("复制所选", #selector(copySelection)), ("复制全文", #selector(copyAll)),
+                                ("收藏文字", #selector(favorite))] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+        }
+        textView.menu = menu
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = textView
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let right = NSView()
+        right.addSubview(scroll)
+
+        configure(retryButton, title: "重试", action: #selector(retry))
+        configure(copySelectionButton, title: "复制所选", action: #selector(copySelection))
+        configure(copyAllButton, title: "复制全文", action: #selector(copyAll))
+        let footer = NSStackView(views: [copySelectionButton, copyAllButton])
+        footer.spacing = 8
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        right.addSubview(footer)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.alignment = .center
+        let status = NSStackView(views: [statusLabel, retryButton])
+        status.orientation = .vertical
+        status.alignment = .centerX
+        status.spacing = 8
+        status.translatesAutoresizingMaskIntoConstraints = false
+        right.addSubview(status)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: right.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: right.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: right.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+            footer.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -12),
+            footer.bottomAnchor.constraint(equalTo: right.bottomAnchor, constant: -10),
+            status.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            status.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+        ])
+
+        let split = NSSplitViewController()
+        split.splitView.isVertical = true
+        split.splitView.dividerStyle = .thin
+        for view in [imageView, right] {
+            let controller = NSViewController()
+            controller.view = view
+            let item = NSSplitViewItem(viewController: controller)
+            item.minimumThickness = 235
+            item.preferredThicknessFraction = 0.5
+            split.addSplitViewItem(item)
+        }
+        contentViewController = split
+        initialFirstResponder = textView
+        update(result: nil, status: "")
+    }
+
+    private func configure(_ button: NSButton, title: String, action: Selector) {
+        button.title = title
+        button.bezelStyle = .rounded
+        button.target = self
+        button.action = action
+    }
+
+    func present(on screen: NSScreen?) {
+        if !isVisible {
+            if let visible = screen?.visibleFrame {
+                let width = min(frame.width, visible.width)
+                let height = min(frame.height, visible.height)
+                setFrame(NSRect(x: visible.midX - width / 2, y: visible.midY - height / 2,
+                                width: width, height: height), display: false)
+            } else { center() }
+        }
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(textView)
+    }
+
+    @discardableResult
+    func load(_ image: CGImage) -> Task<Void, Never> {
+        snapshot = image
+        imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        update(result: nil, status: "正在识别…")
+        let previous = task
+        previous?.cancel()
+        let id = UUID()
+        requestID = id
+        let recognize = self.recognize
+        let work = Task { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, self?.requestID == id, let image = self?.snapshot else { return }
+            defer {
+                if self?.requestID == id { self?.task = nil }
+            }
+            do {
+                let result = try await recognize(image)
+                guard !Task.isCancelled, self?.requestID == id else { return }
+                if result.words.isEmpty {
+                    self?.update(result: nil, status: "未识别到文字")
+                } else {
+                    self?.update(result: result, status: "")
+                }
+            } catch {
+                guard !Task.isCancelled, self?.requestID == id else { return }
+                self?.update(result: nil, status: "文字识别失败", canRetry: true)
+            }
+        }
+        task = work
+        return work
+    }
+
+    private func update(result: CaptureOCRResult?, status: String, canRetry: Bool = false) {
+        imageView.result = result
+        textView.string = result?.text ?? ""
+        select(NSRange(location: 0, length: 0))
+        statusLabel.stringValue = status
+        statusLabel.isHidden = status.isEmpty
+        retryButton.isHidden = !canRetry
+        copyAllButton.isEnabled = result != nil
+    }
+
+    private func select(_ range: NSRange, reveal endpoint: Int? = nil) {
+        if textView.selectedRange() != range { textView.setSelectedRange(range) }
+        syncSelection()
+        if let endpoint { textView.scrollRangeToVisible(NSRange(location: endpoint, length: 0)) }
+    }
+
+    private func syncSelection() {
+        imageView.selection = textView.selectedRange()
+        copySelectionButton.isEnabled = textView.selectedRange().length > 0
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) { syncSelection() }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown {
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if event.keyCode == 53, modifiers.isEmpty { close(); return }
+            if modifiers == .command {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "a":
+                    if let result = imageView.result { select(result.fullRange) }
+                    return
+                case "c":
+                    copyCurrent()
+                    return
+                default: break
+                }
+            }
+        }
+        super.sendEvent(event)
+    }
+
+    @objc func copySelection() {
+        if let text = imageView.result?.text(in: textView.selectedRange()) { copyText(text) }
+    }
+
+    @objc func copyAll() {
+        if let result = imageView.result { copyText(result.text) }
+    }
+
+    private func copyCurrent() {
+        if textView.selectedRange().length > 0 { copySelection() }
+        else { copyAll() }
+    }
+
+    @objc private func favorite() {
+        guard let result = imageView.result else { return }
+        let selection = textView.selectedRange()
+        if selection.length == 0 { favoriteText(result.text) }
+        else if let text = result.text(in: selection) { favoriteText(text) }
+    }
+
+    @objc private func retry() {
+        if let snapshot { load(snapshot) }
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(copySelection): imageView.result != nil && textView.selectedRange().length > 0
+        case #selector(copyAll), #selector(favorite): imageView.result != nil
+        default: super.validateMenuItem(menuItem)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        let wasKey = isKeyWindow
+        task?.cancel()
+        requestID = nil
+        snapshot = nil
+        imageView.image = nil
+        update(result: nil, status: "")
+        let restoreFocus = onClose
+        onClose = nil
+        if wasKey, NSApp.isActive, let restoreFocus {
+            DispatchQueue.main.async {
+                if NSApp.isActive { restoreFocus() }
+            }
+        }
+    }
+}
+
+@MainActor
+final class CaptureOCRTextView: NSTextView {
+    var onCopy: (() -> Void)?
+
+    override func copy(_ sender: Any?) { onCopy?() }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(copy(_:)) { return !string.isEmpty }
+        return super.validateUserInterfaceItem(item)
+    }
+}
+
+@MainActor
+private final class CaptureOCRImageView: NSView {
+    private let preview = NSImageView()
+    private let highlight = CaptureOCRHighlightView()
+
+    var image: NSImage? {
+        get { preview.image }
+        set {
+            preview.image = newValue
+            needsLayout = true
+        }
+    }
+
+    var result: CaptureOCRResult? {
+        get { highlight.result }
+        set {
+            highlight.result = newValue
+            anchor = nil
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    var selection: NSRange {
+        get { highlight.selection }
+        set { highlight.selection = newValue }
+    }
+
+    var onSelect: ((NSRange?, Int?) -> Void)?
+    private var anchor: Int?
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        preview.wantsLayer = true
+        preview.imageScaling = .scaleAxesIndependently
+        preview.setAccessibilityElement(false)
+        highlight.wantsLayer = true
+        addSubview(preview)
+        addSubview(highlight)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("原始图像")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var imageRect: CGRect {
+        let available = bounds.insetBy(dx: 12, dy: 12)
+        guard !available.isEmpty, let size = image?.size, size.width > 0, size.height > 0 else { return .zero }
+        let scale = min(available.width / size.width, available.height / size.height)
+        let width = size.width * scale
+        let height = size.height * scale
+        return CGRect(x: available.midX - width / 2, y: available.midY - height / 2, width: width, height: height)
+    }
+
+    override func layout() {
+        super.layout()
+        let rect = imageRect
+        preview.frame = rect
+        highlight.frame = rect
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+    override func resetCursorRects() {
+        if result != nil, !imageRect.isEmpty { addCursorRect(imageRect, cursor: .iBeam) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let rect = imageRect
+        guard let result else { return }
+        anchor = rect.contains(point) ? result.wordIndex(at: normalized(point, in: rect), nearest: false) : nil
+        let range = anchor.map { result.ranges[$0] }
+        onSelect?(range, range?.location)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let rect = imageRect
+        guard !rect.isEmpty, let anchor, let result,
+              let end = result.wordIndex(at: normalized(convert(event.locationInWindow, from: nil), in: rect),
+                                         nearest: true) else { return }
+        onSelect?(result.range(from: anchor, through: end), result.ranges[end].location)
+    }
+
+    override func mouseUp(with event: NSEvent) { anchor = nil }
+
+    private func normalized(_ point: CGPoint, in rect: CGRect) -> CGPoint {
+        CGPoint(x: (point.x - rect.minX) / rect.width, y: (point.y - rect.minY) / rect.height)
+    }
+}
+
+@MainActor
+private final class CaptureOCRHighlightView: NSView {
+    var result: CaptureOCRResult? { didSet { needsDisplay = true } }
+    var selection = NSRange(location: 0, length: 0) {
+        didSet { if selection != oldValue { needsDisplay = true } }
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let result, selection.length > 0 else { return }
+        let transform = CGAffineTransform(scaleX: bounds.width, y: bounds.height)
+        NSColor.controlAccentColor.withAlphaComponent(0.45).setFill()
+        for (word, range) in zip(result.words, result.ranges) where NSIntersectionRange(range, selection).length > 0 {
+            guard !word.box.isEmpty else { continue }
+            NSBezierPath(roundedRect: word.box.applying(transform), xRadius: 2, yRadius: 2).fill()
+        }
+    }
+}

@@ -438,7 +438,6 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
     private func choose(_ tool: MarkupTool) {
         guard let canvas else { return }
         window?.makeFirstResponder(canvas)
-        canvas.words = []
         canvas.tool = canvas.tool == tool ? nil : tool
         if canvas.tool == .watermark, !canvas.document.marks.contains(where: { $0.tool == .watermark }) {
             canvas.updateWatermark(CaptureAnnotationPreferences.current.watermark)

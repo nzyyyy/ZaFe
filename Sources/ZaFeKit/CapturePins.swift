@@ -296,10 +296,6 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     func showImage(_ document: MarkupDocument) {
         let canvas = CaptureCanvas(document: document, directEditing: true)
         canvas.changed = { [weak self] in self?.onChange?() }
-        canvas.copyText = { [weak self, weak canvas] _ in
-            guard let canvas else { return }
-            self?.onCaptureCommand?(.copy, canvas)
-        }
         acceptsMouseMovedEvents = true
         canvas.menu = bodyView.menu
         bodyView.addSubview(canvas)
@@ -347,7 +343,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
             add(annotationTools == nil ? "显示标注工具" : "隐藏标注工具", #selector(toggleMarkup))
             add("识别文字", #selector(recognize))
             add("另存为 PNG…", #selector(savePNG))
-            add("收藏图片或识别文字", #selector(favorite))
+            add("收藏图片", #selector(favorite))
         }
         if file != nil { add("打开文件", #selector(openFile)) }
         menu.addItem(.separator())
@@ -382,7 +378,6 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         } else if event.type == .keyDown, event.modifierFlags.contains(.command), let canvas,
                   let letter = event.charactersIgnoringModifiers?.lowercased() {
             switch letter {
-            case "a": canvas.selectAllText()
             case "c": onCaptureCommand?(.copy, canvas)
             case "z": canvas.editHistory(redo: event.modifierFlags.contains(.shift))
             default: super.sendEvent(event)

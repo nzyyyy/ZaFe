@@ -370,9 +370,7 @@ final class CaptureSelection: NSView {
             else if pendingSelection != nil { copyAfterSnapshot = true }
         default:
             switch (command, event.charactersIgnoringModifiers?.lowercased()) {
-            case (true, "a"):
-                if let canvas, !canvas.words.isEmpty { canvas.selectAllText() }
-                else { select(bounds) }
+            case (true, "a"): select(bounds)
             case (true, "c") where selection != nil: onCommand?(.copy)
             case (true, "s") where selection != nil: onCommand?(.save)
             case (true, "t") where selection != nil: onCommand?(.pin)
@@ -469,7 +467,7 @@ final class CaptureSelection: NSView {
         }
         let edges = CGPoint(x: edge(point.x, min: selection.minX, mid: selection.midX, max: selection.maxX),
                             y: edge(point.y, min: selection.minY, mid: selection.midY, max: selection.maxY))
-        guard edges != .zero || (canvas.tool == nil && canvas.words.isEmpty) else { return nil }
+        guard edges != .zero || canvas.tool == nil else { return nil }
         return edges
     }
 

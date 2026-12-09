@@ -10,7 +10,7 @@ final class CaptureTools {
     private let pins: PinShelf
     private var panels: [CapturePanel] = []
     private var captureTask: Task<Void, Never>?
-    private var ocrTask: Task<Void, Never>?
+    private var ocrWindow: CaptureOCRWindow?
     private var selected: CaptureSelection?
     private var returnApplication: NSRunningApplication?
     private var recorder: CaptureRecording?
@@ -94,6 +94,7 @@ final class CaptureTools {
 
     private var hasVisibleAuxiliaryWindows: Bool {
         annotationSettingsWindow?.isVisible == true
+            || ocrWindow?.isVisible == true
             || pins.hasVisibleWindows
             || playbacks.values.contains(where: \.isVisible)
     }
@@ -312,18 +313,17 @@ final class CaptureTools {
     }
 
     private func perform(_ command: CaptureCommand, canvas: CaptureCanvas, host: NSWindow) {
-        if canvas.recognizingPrivacy, [.copy, .save, .pin, .favorite].contains(command) {
+        if canvas.recognizingPrivacy, [.copy, .save, .pin, .favorite, .ocr].contains(command) {
             store.notify("隐私识别仍在进行，完成后再输出", level: .warning)
             return
         }
         canvas.finishTextEditing()
         _ = canvas.finishLine()
         let isSelection = panels.contains { $0 === host }
-        let text = canvas.words.isEmpty ? nil : canvas.recognizedText()
         do {
             switch command {
             case .copy:
-                try clipboard.copyCapture(text.map(ClipboardPayload.text) ?? .image(canvas.document.png()))
+                try clipboard.copyCapture(.image(canvas.document.png()))
                 if isSelection { endSelection(restoreFocus: true) }
             case .save:
                 savePNG(canvas.document, host: host, isSelection: isSelection)
@@ -333,9 +333,9 @@ final class CaptureTools {
                                    effect: canvas.document.imageEffect)
                 if isSelection { endSelection(restoreFocus: true) }
             case .ocr:
-                recognize(canvas, host: host)
+                try recognize(canvas, host: host, isSelection: isSelection)
             case .favorite:
-                _ = try store.capture(text.map(ClipboardPayload.text) ?? .image(canvas.document.png()), favorite: true)
+                _ = try store.capture(.image(canvas.document.png()), favorite: true)
                 store.notify("已收藏", level: .success)
                 if isSelection { endSelection(restoreFocus: true) }
             case .record, .fullScreen:
@@ -360,31 +360,39 @@ final class CaptureTools {
         }
     }
 
-    private func recognize(_ canvas: CaptureCanvas, host: NSWindow) {
-        let image = canvas.document.image
-        ocrTask?.cancel()
-        ocrTask = Task { [weak self, weak canvas, weak host] in
+    private func recognize(_ canvas: CaptureCanvas, host: NSWindow, isSelection: Bool) throws {
+        let image = try canvas.document.renderedImage()
+        let screen = host.screen
+        let previousApplication = returnApplication
+        let window = ocrWindow ?? CaptureOCRWindow(copyText: { [weak self] text in
+            guard let self else { return }
             do {
-                let words = try await CaptureOCR.recognize(image)
-                guard !Task.isCancelled, let self, let canvas, let host, host.isVisible,
-                      canvas.window === host, canvas.document.image === image else { return }
-                guard !words.isEmpty else {
-                    showError(CaptureFailure.export("没有识别到文字。"), host: host)
-                    return
-                }
-                canvas.tool = nil
-                canvas.words = words
-                canvas.copyText = { [weak self, weak canvas, weak host] _ in
-                    guard let canvas, let host else { return }
-                    self?.perform(.copy, canvas: canvas, host: host)
-                }
-                host.makeFirstResponder(canvas)
+                try clipboard.copyCapture(.text(text))
             } catch {
-                if !Task.isCancelled, host?.isVisible == true, canvas?.document.image === image {
-                    self?.showError(error, host: host)
-                }
+                showError(error, host: ocrWindow)
             }
+        }, favoriteText: { [weak self] text in
+            guard let self else { return }
+            do {
+                _ = try store.capture(.text(text), favorite: true)
+                store.notify("已收藏", level: .success)
+            } catch {
+                showError(error, host: ocrWindow)
+            }
+        })
+        ocrWindow = window
+        window.onClose = { [weak host, weak window] in
+            guard window?.isVisible != true else { return }
+            if isSelection {
+                if let previousApplication, !previousApplication.isTerminated { previousApplication.activate() }
+            } else if host?.isVisible == true { host?.makeKeyAndOrderFront(nil) }
         }
+        if isSelection {
+            endSelection(restoreFocus: false)
+            NSCursor.arrow.set()
+        }
+        window.load(image)
+        window.present(on: screen)
     }
 
     private func startRecording(from selection: CaptureSelection, host: NSWindow) {
@@ -437,7 +445,8 @@ final class CaptureTools {
     }
 
     func stop() {
-        ocrTask?.cancel()
+        ocrWindow?.onClose = nil
+        ocrWindow?.close()
         endSelection(restoreFocus: false)
         recorder?.stop()
         for playback in playbacks.values { playback.stop() }

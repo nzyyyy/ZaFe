@@ -94,8 +94,10 @@ final class MarkupDocument {
         marks = next
     }
 
-    func png() throws -> Data {
-        guard !marks.isEmpty || imageEffect.kind != .none else { return try Self.png(image) }
+    func png() throws -> Data { try Self.png(renderedImage()) }
+
+    func renderedImage() throws -> CGImage {
+        guard !marks.isEmpty || imageEffect.kind != .none else { return image }
         let imageBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let outset = ceil(imageEffect.outset(in: imageBounds))
         let size = imageBounds.insetBy(dx: -outset, dy: -outset).size
@@ -107,7 +109,7 @@ final class MarkupDocument {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         draw(in: imageBounds, marks: marks)
         guard let rendered = context.makeImage() else { throw LibraryError.invalidImage }
-        return try Self.png(rendered)
+        return rendered
     }
 
     static func bitmap(width: Int, height: Int) -> CGContext? {
