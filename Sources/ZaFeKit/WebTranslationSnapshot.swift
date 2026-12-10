@@ -4,6 +4,7 @@ import Translation
 
 struct WebTranslationSnapshot: Encodable, Equatable {
     let origin: String
+    let mode: String
     let text: String
     let sourceLabel: String
     let targetLabel: String
@@ -89,6 +90,7 @@ enum WebTranslationSnapshotBuilder {
         }
         return WebTranslationSnapshot(
             origin: model.origin.label,
+            mode: mode(model.origin),
             text: model.text,
             sourceLabel: sourceLabel(model),
             targetLabel: targetLabel(model),
@@ -104,6 +106,14 @@ enum WebTranslationSnapshotBuilder {
             successCount: runs.filter { $0.output != nil }.count,
             failureCount: runs.filter { $0.failure != nil }.count
         )
+    }
+
+    private static func mode(_ origin: TranslationOrigin) -> String {
+        switch origin {
+        case .input: "input"
+        case .clipboard: "clipboard"
+        case .selection: "selection"
+        }
     }
 
     private static func sourceLabel(_ model: TranslationModel) -> String {

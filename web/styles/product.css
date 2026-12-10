@@ -90,6 +90,23 @@ html.translation-mode .translate-window {
   height: 100%;
 }
 
+html.translation-mode .titlebar {
+  flex-wrap: nowrap;
+  gap: 11px;
+}
+
+html.translation-mode .titlebar .traffic {
+  display: flex;
+}
+
+html.translation-mode .titlebar h2 {
+  font-size: 13px;
+}
+
+html.translation-mode .translate-main {
+  padding: 11px 13px;
+}
+
 html.translation-mode .translate-main .section-label {
   margin-bottom: 5px;
 }

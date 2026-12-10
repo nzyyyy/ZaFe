@@ -216,6 +216,8 @@ const actions = {
     if (label) label.textContent = `${next}%`;
   },
   'translate-engine': value => post('translateEngine', { id: value }),
+  'translate-mode': value => post('switchTranslationMode', { mode: value }),
+  'translation-example': value => post('translationExample', { text: value }),
   'translate-first': () => post('translateFirst'),
   'translate-copy': value => post('copyTranslation', { id: value }),
   'translate-retry': value => post('retryTranslation', { id: value }),
@@ -297,8 +299,7 @@ document.addEventListener('input', event => {
 
 document.addEventListener('change', event => {
   const field = event.target.dataset.field;
-  if (!field) return;
-  if (field === 'theme') { post('setTheme', { theme: event.target.value }); return; }
+  if (!field) return;  if (field === 'theme') { post('setTheme', { theme: event.target.value }); return; }
   if (field === 'layout') { post('setLayout', { layout: event.target.value }); return; }
   if (field === 'login') { post('setLogin', { enabled: event.target.checked }); return; }
   if (field === 'floatingBall') { post('setFloatingBall', { enabled: event.target.checked }); return; }
@@ -314,6 +315,14 @@ document.addEventListener('change', event => {
   if (field === 'filter') { flushNote(); post('setFilter', { filter: event.target.value }); }
   if (field === 'trash-check') post('toggleTrashCheck', { id: event.target.value, checked: event.target.checked });
   if (field === 'trash-all') post('setTrashSelection', { all: event.target.checked });
+});
+
+document.addEventListener('mousedown', event => {
+  if (!translationMode) return;
+  const select = event.target.closest('select[data-field="sourceLanguage"],select[data-field="targetLanguage"]');
+  if (!select) return;
+  event.preventDefault();
+  post(select.dataset.field === 'sourceLanguage' ? 'chooseSourceLanguage' : 'chooseTargetLanguage');
 });
 
 document.addEventListener('compositionstart', event => {
@@ -397,7 +406,14 @@ document.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); post('closeEngines'); }
     return;
   }
-  if (translationMode) return;
+  if (translationMode) {
+    const select = event.target.closest?.('select[data-field="sourceLanguage"],select[data-field="targetLanguage"]');
+    if (select && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      post(select.dataset.field === 'sourceLanguage' ? 'chooseSourceLanguage' : 'chooseTargetLanguage');
+    }
+    return;
+  }
   const editing = event.target.matches('input,textarea');
   const quickSearch = event.target.matches('[data-field="quickQuery"]');
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {

@@ -534,7 +534,7 @@ function translationEngineStatus(engine){
  if(engine.state==='running')return '翻译中';
  if(engine.state==='success')return '已就绪';
  if(engine.state==='failure')return '可重试';
- return engine.available?'待翻译':'未配置';
+ return engine.available?'点击翻译':'未配置';
 }
 function translationDictionary(dict,engineID){
  const pronunciations=(dict.pronunciations||[]).map(pron=>`<button class="mini-btn mono" data-act="translate-pronounce" data-value="${esc(dict.word)}|${esc(pron.language)}" title="${esc(pron.phonetic)}">${esc(pron.label)} ${esc(pron.phonetic)}</button>`).join(' ');
@@ -574,29 +574,24 @@ function translationClipboardHint(){
  return '';
 }
 function translationStatus(){
- const running=state.translationRunning||0, successes=state.translationSuccess||0, failures=state.translationFailure||0;
- let text;
- if(running>0)text=`正在翻译 ${running} 个引擎…`;
- else if(!state.translationFirstTitle)text=(state.translationEngines||[]).length?'没有可用的翻译引擎':'未启用翻译引擎';
- else if(!(state.translationEngines||[]).some(engine=>engine.state!=='idle'))text=`⌘↩ 用 ${state.translationFirstTitle} 翻译`;
- else if(failures>0)text=`${successes} 个结果 · ${failures} 个失败`;
- else text=`${successes} 个结果`;
- const action=button(state.translationFirstTitle?`用 ${state.translationFirstTitle} 翻译`:'翻译','language','translate-first','','mini-btn primary',undefined,!state.translationCanTranslate||!state.translationFirstTitle);
- return status(esc(text),action,'translation-status');
+ const right=state.translationMode==='selection'
+  ?button('模拟权限状态','shield','translate-permission','','mini-btn')
+  :button('示例原文','text','translation-example','Release checklist','mini-btn');
+ return status('<kbd>⌘↩</kbd> 使用首个可用引擎',right,'translation-status');
 }
 function translation(){
  const issue=state.translationIssue;
+ const modes=`<div class="actions" style="margin-bottom:9px">${[['input','输入翻译'],['clipboard','剪贴板翻译'],['selection','划词翻译']].map(([id,text])=>switchButton(text,'','translate-mode',id,state.translationMode)).join('')}</div>`;
  const header=windowBar('翻译','language',
   button('管理引擎','sliders','manage-engines','','icon-btn')+
   button('置于前台','pin','translation-pin','','icon-btn',state.translationPinned)+
   button('关闭','close','translation-close','','icon-btn ghost'));
  let body;
  if(issue==='accessibility'){
-  body=translationIssueNotice();
+  body=modes+translationIssueNotice();
  } else {
-  body=`<div class="section-label">${esc(state.translationOrigin||'原文')}</div>
-   <textarea class="translate-source" aria-label="原文" data-field="translationText" spellcheck="false" placeholder="输入要翻译的文字">${esc(state.translationText)}</textarea>
-   <div class="translate-lang"><button class="mini-btn" data-act="translate-source-language">${esc(state.translationSourceLabel||'自动识别')}</button>${i('arrow')}<button class="mini-btn" data-act="translate-target-language">${esc(state.translationTargetLabel||'简体中文')}</button><span class="space"></span>${button('翻译','language','translate-first','','mini-btn primary',undefined,!state.translationCanTranslate||!(state.translationEngines||[]).length)}</div>
+  body=`${modes}<textarea class="translate-source" aria-label="原文" data-field="translationText" spellcheck="false" placeholder="输入要翻译的文字">${esc(state.translationText)}</textarea>
+   <div class="translate-lang"><select class="form-select" data-field="sourceLanguage" aria-label="源语言"><option selected>${esc(state.translationSourceLabel||'自动检测')}</option></select>${i('arrow')}<select class="form-select" data-field="targetLanguage" aria-label="目标语言"><option selected>${esc(state.translationTargetLabel||'简体中文')}</option></select><span class="space"></span>${button('翻译','language','translate-first','','mini-btn primary',undefined,!state.translationCanTranslate||!(state.translationEngines||[]).length)}</div>
    ${translationClipboardHint()}
    <div id="translation-engines">${translationEngineCards()}</div>`;
  }
@@ -607,6 +602,7 @@ function applyTranslationSnapshot(snapshot){
  const sourceFocused=active&&active.matches('[data-field="translationText"]');
  const selectionStart=sourceFocused?active.selectionStart:null, selectionEnd=sourceFocused?active.selectionEnd:null;
  state.translationOrigin=snapshot.origin||'原文';
+ state.translationMode=snapshot.mode||'input';
  state.translationText=snapshot.text||'';
  state.translationSourceLabel=snapshot.sourceLabel||'自动识别';
  state.translationTargetLabel=snapshot.targetLabel||'简体中文';

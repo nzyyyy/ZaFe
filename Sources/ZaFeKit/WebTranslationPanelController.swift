@@ -183,6 +183,16 @@ final class WebTranslationPanelController: NSObject {
                     translation.translate(id)
                 }
             case "translateFirst": translation.submit()
+            case "switchTranslationMode":
+                let mode = payload["mode"] as? String
+                switch mode {
+                case "input": translation.open(.input, from: nil, menuAnchor: nil)
+                case "clipboard": translation.open(.clipboard, from: nil, menuAnchor: nil)
+                case "selection": translation.open(.selection, from: NSWorkspace.shared.frontmostApplication, menuAnchor: nil)
+                default: throw WebLibraryActionError.invalidRequest
+                }
+            case "translationExample":
+                translation.model.text = payload["text"] as? String ?? "Release checklist"
             case "copyTranslation": translation.copy(try engineID(payload))
             case "toggleTranslationPin": translation.isPinned.toggle()
             case "closeTranslation": translation.dismiss()
