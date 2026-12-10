@@ -1,0 +1,464 @@
+/* Product entry. Swift drives data through window.ZaFeApp.applySnapshot. */
+(() => {
+'use strict';
+const view = window.ZaFeViews;
+if (!view) throw new Error('ZaFeViews is not loaded');
+
+const params = new URLSearchParams(location.search);
+const boot = window.ZAFE_BOOT || {};
+const liveMode = boot.mode === 'live' || params.get('mode') === 'live';
+const quickMode = boot.mode === 'quick' || params.get('mode') === 'quick';
+const settingsMode = boot.mode === 'settings' || params.get('mode') === 'settings';
+const translationMode = boot.mode === 'translation' || params.get('mode') === 'translation';
+const previewMode = boot.mode === 'preview' || params.get('mode') === 'preview';
+const nativeWindow = boot.window === 'native' || params.get('window') === 'native';
+const bridge = window.webkit && window.webkit.messageHandlers ? window.webkit.messageHandlers.zafe : null;
+
+if (nativeWindow) document.documentElement.classList.add('native-window');
+if (quickMode) document.documentElement.classList.add('quick-mode');
+if (translationMode) document.documentElement.classList.add('translation-mode');
+if (previewMode) document.documentElement.classList.add('preview-mode');
+
+if (previewMode) {
+  view.setDataSource('swift');
+  view.setState({
+    theme: params.get('theme') || 'native', previewName: '', previewURL: '',
+    previewDetail: '', previewZoom: 100
+  });
+  document.documentElement.dataset.theme = view.state.theme;
+  document.getElementById('app').innerHTML = view.renderPreview();
+} else if (translationMode) {
+  view.setDataSource('swift');
+  view.setState({
+    theme: params.get('theme') || 'native', translationInitialized: false,
+    translationOrigin: '原文', translationText: '', translationEngines: [],
+    translationSourceLabel: '自动识别', translationTargetLabel: '简体中文',
+    translationIssue: null, translationPinned: false, translationCanTranslate: false,
+    translationFirstTitle: null, translationRunning: 0, translationSuccess: 0,
+    translationFailure: 0, translationFocusOnOpen: false
+  });
+  document.documentElement.dataset.theme = view.state.theme;
+  document.getElementById('app').innerHTML = view.renderTranslation();
+} else if (settingsMode) {
+  view.setDataSource('swift');
+  view.setState({
+    theme: params.get('theme') || 'native', settingsTab: 'general',
+    settingsInitialized: false, recordingHotKey: null
+  });
+  document.documentElement.dataset.theme = view.state.theme;
+  document.getElementById('app').innerHTML = view.renderSettings();
+} else if (quickMode) {
+  view.setDataSource('swift');
+  view.setState({
+    theme: params.get('theme') || 'native', quickFilter: 'all', quickQuery: '',
+    quickSelection: null, quickDetail: false, quickAppearance: false,
+    pinned: false, transparency: 65, reduceTransparency: false, hotkey: ''
+  });
+  document.documentElement.dataset.theme = view.state.theme;
+  document.getElementById('app').innerHTML = view.renderQuick();
+} else if (liveMode) {
+  view.setDataSource('swift');
+  view.setState({ theme: params.get('theme') || 'native', layout: params.get('layout') || 'columns' });
+  document.documentElement.dataset.theme = view.state.theme;
+  document.getElementById('app').innerHTML = view.renderLibrary();
+} else {
+  const patch = {};
+  if (params.has('theme')) patch.theme = params.get('theme');
+  if (params.has('layout')) patch.layout = params.get('layout');
+  if (params.has('filter')) patch.filter = params.get('filter');
+  if (params.has('query')) patch.query = params.get('query');
+  if (params.has('selection')) patch.selection = Number(params.get('selection'));
+  if (params.has('multi')) patch.multi = JSON.parse(params.get('multi'));
+  if (params.has('clipboard')) patch.clipboard = params.get('clipboard');
+  if (params.has('state')) Object.assign(patch, JSON.parse(params.get('state')));
+  view.setState(patch);
+  view.render();
+}
+
+async function post(action, payload = {}) {
+  if (!bridge) return null;
+  try {
+    return await bridge.postMessage({ action, payload });
+  } catch (error) {
+    console.error('ZaFe bridge:', action, error);
+    return null;
+  }
+}
+
+function recordByID(id) {
+  return view.live.records.find(record => String(record.id) === String(id));
+}
+
+function selectedIDs() {
+  return Array.from(view.state.multi || []);
+}
+
+let noteTimer = null;
+let queryTimer = null;
+let translationTimer = null;
+let composing = false;
+let recordingHotKey = null;
+
+const carbonKeyCodes = {
+  KeyA: 0, KeyS: 1, KeyD: 2, KeyF: 3, KeyH: 4, KeyG: 5, KeyZ: 6, KeyX: 7, KeyC: 8, KeyV: 9,
+  KeyB: 11, KeyQ: 12, KeyW: 13, KeyE: 14, KeyR: 15, KeyY: 16, KeyT: 17,
+  Digit1: 18, Digit2: 19, Digit3: 20, Digit4: 21, Digit6: 22, Digit5: 23, Equal: 24,
+  Digit9: 25, Digit7: 26, Minus: 27, Digit8: 28, Digit0: 29, BracketRight: 30,
+  KeyO: 31, KeyU: 32, BracketLeft: 33, KeyI: 34, KeyP: 35, Enter: 36,
+  KeyL: 37, KeyJ: 38, Quote: 39, KeyK: 40, Semicolon: 41, Backslash: 42,
+  Comma: 43, Slash: 44, KeyN: 45, KeyM: 46, Period: 47, Tab: 48, Space: 49,
+  Backspace: 51, Escape: 53,
+  ArrowLeft: 123, ArrowRight: 124, ArrowDown: 125, ArrowUp: 126,
+  F1: 122, F2: 120, F3: 99, F4: 118, F5: 96, F6: 97, F7: 98, F8: 100, F9: 101, F10: 109, F11: 103, F12: 111
+};
+
+function flushNote() {
+  if (noteTimer) { clearTimeout(noteTimer); noteTimer = null; }
+  const id = quickMode ? view.state.quickSelection : view.state.selection;
+  const body = document.querySelector('[data-field="note-body"]');
+  const title = document.querySelector('[data-field="note-title"]');
+  if (body && body.dataset.dirty === 'true') {
+    body.dataset.dirty = 'false';
+    post('updateNoteBody', { id, body: body.value });
+  }
+  if (title && title.dataset.dirty === 'true') {
+    title.dataset.dirty = 'false';
+    post('updateNoteTitle', { id, title: title.value });
+  }
+}
+
+function scheduleNoteSave() {
+  if (composing) return;
+  if (noteTimer) clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { noteTimer = null; flushNote(); }, 300);
+}
+
+function scheduleQuery(value, action = 'setQuery') {
+  if (queryTimer) clearTimeout(queryTimer);
+  queryTimer = setTimeout(() => { queryTimer = null; post(action, { query: value }); }, 120);
+}
+
+function scheduleTranslationText(value) {
+  if (translationTimer) clearTimeout(translationTimer);
+  translationTimer = setTimeout(() => {
+    translationTimer = null;
+    post('setTranslationText', { text: value });
+  }, 150);
+}
+
+function selectRecord(id, modifiers = {}) {
+  flushNote();
+  post('selectRecord', { id, shift: Boolean(modifiers.shift), command: Boolean(modifiers.command) });
+}
+
+function moveSelection(delta, extend) {
+  const records = view.live.records;
+  if (!records.length) return;
+  const current = records.findIndex(record => String(record.id) === String(view.state.selection));
+  const next = Math.max(0, Math.min(records.length - 1, (current < 0 ? 0 : current) + delta));
+  selectRecord(records[next].id, { shift: extend });
+}
+
+const actions = {
+  record: (value, event) => selectRecord(value, { shift: event.shiftKey, command: event.metaKey || event.ctrlKey }),
+  'quick-record': value => { flushNote(); post('quickOpen', { id: value }); },
+  'quick-filter': value => { flushNote(); post('quickFilter', { filter: value }); },
+  'quick-back': () => { flushNote(); post('quickBack'); },
+  'quick-pin': () => post('togglePin'),
+  'quick-appearance': () => { flushNote(); post('toggleAppearance'); },
+  'quick-copy': value => post('quickCopy', { id: value }),
+  'settings-tab': value => post('setSettingsTab', { tab: value }),
+  'record-hotkey': value => {
+    recordingHotKey = Number(value);
+    view.state.recordingHotKey = recordingHotKey;
+    view.renderSettings();
+  },
+  'apply-history': () => {
+    const read = key => Number(document.querySelector(`[data-field="${key}"]`)?.value || 0);
+    post('applyHistory', {
+      days: read('historyDays'), count: read('historyCount'), mb: read('historyMegabytes')
+    });
+  },
+  'reveal-library': () => post('revealLibrary'),
+  'login-approval': () => post('openLoginSettings'),
+  'annotation-settings': () => post('openAnnotationSettings'),
+  'accessibility-settings': () => post('openAccessibilitySettings'),
+  'translation-settings': () => post('openTranslationSettings'),
+  'close-preview': () => post('closePreview'),
+  'preview-zoom': value => {
+    const next = Math.min(150, Math.max(50, (view.state.previewZoom || 100) + Number(value)));
+    view.setState({ previewZoom: next });
+    const image = document.querySelector('.preview-zoom');
+    if (image) image.style.transform = `scale(${next / 100})`;
+    const label = document.querySelector('.preview-zoom-label');
+    if (label) label.textContent = `${next}%`;
+  },
+  'translate-engine': value => post('translateEngine', { id: value }),
+  'translate-first': () => post('translateFirst'),
+  'translate-copy': value => post('copyTranslation', { id: value }),
+  'translate-retry': value => post('retryTranslation', { id: value }),
+  'manage-engines': () => post('manageTranslationEngines'),
+  'translation-pin': () => post('toggleTranslationPin'),
+  'translation-close': () => post('closeTranslation'),
+  'translate-source-language': () => post('chooseSourceLanguage'),
+  'translate-target-language': () => post('chooseTargetLanguage'),
+  'translate-accessibility': () => post('openAccessibilitySettings'),
+  'translate-pronounce': value => {
+    const [word, language] = value.split('|');
+    post('pronounce', { word, language });
+  },
+  'translate-look-up': value => {
+    const [word, id] = value.split('|');
+    post('lookUp', { word, id });
+  },
+  filter: value => { flushNote(); post('setFilter', { filter: value }); },
+  copy: value => post('copy', { id: value }),
+  star: value => post('toggleFavorite', { id: value }),
+  delete: value => post('delete', { ids: value ? [value] : selectedIDs() }),
+  restore: value => post('restore', { ids: value ? [value] : selectedIDs() }),
+  'bulk-star': () => post('toggleFavorite', { ids: selectedIDs() }),
+  'bulk-delete': () => post('delete', { ids: selectedIDs() }),
+  'bulk-restore': () => post('restore', { ids: selectedIDs() }),
+  'clear-search': () => {
+    const input = document.querySelector('[data-field="query"]');
+    if (input) input.value = '';
+    post('setQuery', { query: '' });
+  },
+  'add-file': () => post('chooseFiles'),
+  'new-note': () => { flushNote(); post('newNote'); },
+  appearance: () => { flushNote(); post('showAppearance'); },
+  settings: () => { flushNote(); post('openSettings'); },
+  go: value => { flushNote(); if (value === 'quick') post('openQuickPanel'); else if (value === 'library') post('openManager'); else if (value === 'settings') post('openSettings'); },
+  'open-preview': value => post('preview', { id: value }),
+  'save-image': value => post('saveImage', { id: value }),
+  convert: value => post('convertToNote', { id: value }),
+  attach: value => { flushNote(); post('openNativeNoteEditor', { id: value }); },
+  'open-native-note': value => { flushNote(); post('openNativeNoteEditor', { id: value }); },
+  'open-file': value => post('openFile', { id: value }),
+  'reveal-file': value => post('revealFile', { id: value }),
+  'copy-path': value => post('copy', { id: value, pathsOnly: true }),
+  'clipboard-ready': () => post('resumeClipboard'),
+  permission: () => post('openClipboardSettings'),
+  'close-quick-panel': () => post('closeQuickPanel'),
+  notice: () => {}
+};
+
+document.addEventListener('click', event => {
+  const control = event.target.closest('[data-act]');
+  if (!control) return;
+  const handler = actions[control.dataset.act];
+  if (!handler) return;
+  event.preventDefault();
+  handler(control.dataset.value || '', event, control);
+});
+
+document.addEventListener('input', event => {
+  const field = event.target.dataset.field;
+  if (field === 'query') { scheduleQuery(event.target.value); return; }
+  if (field === 'quickQuery') { scheduleQuery(event.target.value, 'quickQuery'); return; }
+  if (field === 'transparency') {
+    post('setTransparency', { value: Number(event.target.value) });
+    const output = document.getElementById('transparency-value');
+    if (output) output.textContent = `${event.target.value}%`;
+    return;
+  }
+  if (field === 'translationText') { scheduleTranslationText(event.target.value); return; }
+  if (field === 'note-title' || field === 'note-body') {
+    if (field === 'note-body') {
+      const sheet = event.target.closest('.note-sheet');
+      if (sheet) sheet.dataset.noteText = event.target.value;
+    }
+    event.target.dataset.dirty = 'true';
+    if (!composing) scheduleNoteSave();
+  }
+});
+
+document.addEventListener('change', event => {
+  const field = event.target.dataset.field;
+  if (!field) return;
+  if (field === 'theme') { post('setTheme', { theme: event.target.value }); return; }
+  if (field === 'layout') { post('setLayout', { layout: event.target.value }); return; }
+  if (field === 'login') { post('setLogin', { enabled: event.target.checked }); return; }
+  if (field === 'floatingBall') { post('setFloatingBall', { enabled: event.target.checked }); return; }
+  if (field === 'smartSelection') { post('setSmartSelection', { enabled: event.target.checked }); return; }
+  if (field === 'filter') { flushNote(); post('setFilter', { filter: event.target.value }); }
+  if (field === 'trash-check') post('toggleTrashCheck', { id: event.target.value, checked: event.target.checked });
+  if (field === 'trash-all') post('setTrashSelection', { all: event.target.checked });
+});
+
+document.addEventListener('compositionstart', event => {
+  if (event.target.matches('[data-field="note-title"],[data-field="note-body"]')) composing = true;
+  if (event.target.matches('[data-field="translationText"]')) post('translationComposition', { composing: true });
+});
+
+document.addEventListener('compositionend', event => {
+  if (event.target.matches('[data-field="note-title"],[data-field="note-body"]')) {
+    composing = false;
+    event.target.dataset.dirty = 'true';
+    scheduleNoteSave();
+  }
+  if (event.target.matches('[data-field="translationText"]')) {
+    post('translationComposition', { composing: false });
+    scheduleTranslationText(event.target.value);
+  }
+});
+
+document.addEventListener('focusin', event => {
+  if (event.target.matches('[data-field="note-title"],[data-field="note-body"],[data-field="query"],[data-field="quickQuery"]')) {
+    post('editorFocus', { focused: true });
+  }
+});
+
+document.addEventListener('focusout', event => {
+  if (event.target.matches('[data-field="note-title"],[data-field="note-body"],[data-field="query"],[data-field="quickQuery"]')) {
+    post('editorFocus', { focused: false });
+  }
+});
+
+document.addEventListener('blur', event => {
+  if (event.target.matches('[data-field="note-title"],[data-field="note-body"]')) flushNote();
+}, true);
+
+function keyLabel(event) {
+  const names = { Space: 'Space', Enter: 'Return', Tab: 'Tab', Backspace: 'Delete', ArrowLeft: '←', ArrowRight: '→', ArrowDown: '↓', ArrowUp: '↑' };
+  if (names[event.code]) return names[event.code];
+  if (/^F\d{1,2}$/.test(event.code)) return event.code;
+  if (event.key.length === 1) return event.key.toUpperCase();
+  return event.code;
+}
+
+function handleHotKeyRecording(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') {
+    recordingHotKey = null;
+    view.state.recordingHotKey = null;
+    view.renderSettings();
+    return;
+  }
+  if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
+  let modifiers = 0;
+  if (event.ctrlKey) modifiers |= 4096;
+  if (event.altKey) modifiers |= 2048;
+  if (event.shiftKey) modifiers |= 512;
+  if (event.metaKey) modifiers |= 256;
+  if (!(modifiers & (4096 | 2048 | 256))) return;
+  const code = carbonKeyCodes[event.code];
+  if (code === undefined) return;
+  let label = '';
+  if (event.ctrlKey) label += '⌃';
+  if (event.altKey) label += '⌥';
+  if (event.shiftKey) label += '⇧';
+  if (event.metaKey) label += '⌘';
+  label += keyLabel(event);
+  post('setHotKey', { action: recordingHotKey, code, modifiers, label });
+  recordingHotKey = null;
+  view.state.recordingHotKey = null;
+  view.renderSettings();
+}
+
+document.addEventListener('keydown', event => {
+  if (recordingHotKey != null && settingsMode) { handleHotKeyRecording(event); return; }
+  if (previewMode) {
+    if (event.key === 'Escape') { event.preventDefault(); post('closePreview'); }
+    return;
+  }
+  if (translationMode) return;
+  const editing = event.target.matches('input,textarea');
+  const quickSearch = event.target.matches('[data-field="quickQuery"]');
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault();
+    const input = document.querySelector(quickMode ? '[data-field="quickQuery"]' : '[data-field="query"]');
+    if (input) { input.focus(); input.select(); }
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') {
+    event.preventDefault();
+    flushNote();
+    post('newNote');
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (editing) { event.target.blur(); return; }
+    if (quickMode) {
+      if (view.state.quickDetail) { post('quickBack'); event.preventDefault(); return; }
+      if (view.state.quickAppearance) { post('toggleAppearance'); event.preventDefault(); return; }
+      post('closeQuickPanel');
+      event.preventDefault();
+      return;
+    }
+    const input = document.querySelector('[data-field="query"]');
+    if (input && input.value) {
+      input.value = '';
+      post('setQuery', { query: '' });
+      event.preventDefault();
+    }
+    return;
+  }
+  if (quickMode && !view.state.quickDetail && (quickSearch || !editing)
+      && ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
+    const records = view.live.records;
+    if (!records.length) return;
+    event.preventDefault();
+    if (event.key === 'Enter') {
+      const record = records.find(item => String(item.id) === String(view.state.quickSelection));
+      if (record) post(record.type === 'note' ? 'quickOpen' : 'quickCopy', { id: record.id });
+      return;
+    }
+    const current = records.findIndex(item => String(item.id) === String(view.state.quickSelection));
+    const next = Math.max(0, Math.min(records.length - 1, (current < 0 ? 0 : current) + (event.key === 'ArrowDown' ? 1 : -1)));
+    post('quickSelect', { id: records[next].id });
+    return;
+  }
+  if (editing) return;
+  if (quickMode) return;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    moveSelection(event.key === 'ArrowDown' ? 1 : -1, event.shiftKey);
+    return;
+  }
+  if (event.key === 'Enter' || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c')) {
+    const id = view.state.selection;
+    if (id) { event.preventDefault(); post('copy', { id }); }
+  }
+});
+
+document.addEventListener('dblclick', event => {
+  const row = event.target.closest('.record-row[data-kind="file"]');
+  if (row) post('openFile', { id: row.dataset.value });
+});
+
+document.addEventListener('error', event => {
+  if (event.target.matches('.preview-image')) event.target.classList.add('is-missing');
+}, true);
+
+document.addEventListener('dragstart', event => {
+  const row = event.target.closest('.record-row');
+  if (!row || !view.live.records.length) return;
+  const record = recordByID(row.dataset.value);
+  if (!record) return;
+  event.dataTransfer.effectAllowed = 'copy';
+  if (record.type === 'text') {
+    event.dataTransfer.setData('text/plain', record.body || '');
+  } else if (record.type === 'file' && record.dragURL) {
+    event.dataTransfer.setData('text/uri-list', record.dragURL);
+    event.dataTransfer.setData('text/plain', record.dragPath || record.dragURL);
+  } else {
+    event.preventDefault();
+  }
+});
+
+window.ZaFeApp = {
+  ready: true,
+  applyState(patch) { view.setState(patch); view.render(); },
+  applySnapshot(snapshot) { view.applySnapshot(snapshot); },
+  applyQuickSnapshot(snapshot) { view.applyQuickSnapshot(snapshot); },
+  applyPreviewSnapshot(snapshot) { view.applyPreviewSnapshot(snapshot); },
+  applySettingsSnapshot(snapshot) { view.applySettingsSnapshot(snapshot); },
+  applyTranslationSnapshot(snapshot) { view.applyTranslationSnapshot(snapshot); },
+  setNativeWindow(enabled) { document.documentElement.classList.toggle('native-window', Boolean(enabled)); },
+  flushPendingNote() { flushNote(); },
+  render() { view.render(); }
+};
+window.ZAFE_READY = true;
+})();

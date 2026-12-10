@@ -1,0 +1,272 @@
+/* Product shell: keep the prototype's `.desktop` content scope so scoped rules
+   (for example the 34×34 titlebar icon buttons) apply, but drop the preview-only
+   desktop background, border, radius, shadow and decorative pseudo-elements. */
+#app.desktop {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: visible;
+}
+
+#app.desktop::before,
+#app.desktop::after {
+  content: none;
+}
+
+/* Layout switching keeps the same DOM: hide the rail or filter select instead of re-rendering. */
+.layout-dual .rail,
+.layout-stack .rail {
+  display: none;
+}
+
+.layout-columns .searchbar .form-select {
+  display: none;
+}
+
+/* Native window mode: the macOS title bar provides the frame and traffic lights. */
+html.native-window,
+html.native-window body,
+html.native-window #app.desktop {
+  height: 100%;
+}
+
+html.native-window body {
+  background: var(--canvas);
+}
+
+html.native-window .window {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html.native-window .traffic {
+  display: none;
+}
+
+html.native-window .titlebar {
+  padding-left: 14px;
+}
+
+/* Quick panel mode: a transparent panel hosts the prototype's glass window. */
+html.quick-mode,
+html.quick-mode body,
+html.quick-mode #app.desktop {
+  height: 100%;
+  background: transparent !important;
+}
+
+html.quick-mode #app.desktop {
+  display: block;
+}
+
+html.quick-mode .quick-window {
+  width: min(100%, 466px);
+  height: 100%;
+  min-height: 0;
+  margin: 0 auto;
+}
+
+/* Translation panel mode: transparent panel hosts the prototype's translate window. */
+html.translation-mode,
+html.translation-mode body,
+html.translation-mode #app.desktop {
+  height: 100%;
+  background: transparent !important;
+}
+
+html.translation-mode #app.desktop {
+  display: block;
+}
+
+html.translation-mode .translate-window {
+  width: 100%;
+  height: 100%;
+}
+
+html.translation-mode .translate-main .section-label {
+  margin-bottom: 5px;
+}
+
+html.translation-mode .translate-source {
+  width: 100%;
+  min-height: 73px;
+  resize: vertical;
+}
+
+html.translation-mode .translate-dictionary {
+  display: grid;
+  gap: 6px;
+}
+
+html.translation-mode .translate-dictionary h4 {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: -.03em;
+}
+
+html.translation-mode .translation-definition {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+html.translation-mode .translation-detail {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+html.translation-mode .translation-output {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+html.translation-mode .translation-notice {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+}
+
+html.translation-mode .translation-notice h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+html.translation-mode .translation-notice p {
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (max-width: 755px) {
+  html.translation-mode .titlebar { flex-wrap: nowrap; gap: 11px; }
+  html.translation-mode .titlebar .traffic { display: flex; }
+  html.translation-mode .titlebar h2 { font-size: 13px; }
+  html.translation-mode .translate-main { padding: 11px 13px; }
+}
+
+/* The quick panel is a 466pt component in the prototype's wide studio page.
+   Restore the desktop rules that the prototype's narrow-viewport media queries hide. */
+@media (max-width: 1050px) {
+  html.quick-mode .titlebar { gap: 11px; }
+  html.quick-mode .detail-content { padding: 20px 23px; }
+  html.quick-mode .record-row time { display: block; }
+}
+
+@media (max-width: 755px) {
+  html.quick-mode .titlebar { flex-wrap: nowrap; gap: 11px; }
+  html.quick-mode .titlebar .traffic { display: flex; }
+  html.quick-mode .titlebar h2 { font-size: 13px; }
+  html.quick-mode .row-summary { display: block; }
+  html.quick-mode .record-row .fav { display: inline; }
+  html.quick-mode .type-mark { width: 33px; height: 33px; }
+  html.quick-mode .type-mark svg { width: 17px; height: 17px; }
+  html.quick-mode .searchbar { padding: 11px 12px 8px; gap: 8px; flex-wrap: nowrap; }
+  html.quick-mode .list-title { padding: 0 13px; }
+  html.quick-mode .detail-content { padding: 20px 23px; }
+  html.quick-mode .detail-content h3 { font-size: 24px; }
+  html.quick-mode .detail-foot { padding: 7px 13px; }
+  html.quick-mode .form-row { gap: 10px; }
+  html.quick-mode .form-row .form-select { max-width: 190px; }
+}
+
+html.native-window ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+html.native-window ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html.native-window ::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: var(--scroll-round);
+}
+
+html.native-window ::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-active);
+}
+
+/* Preview window mode: real note attachment images. */
+html.preview-mode .titlebar {
+  flex-wrap: nowrap;
+  gap: 11px;
+}
+
+html.preview-mode .titlebar h2 {
+  font-size: 13px;
+}
+
+.preview-body .preview-zoom {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+}
+
+.preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.preview-image.is-missing {
+  display: none;
+}
+
+/* Real record content that the prototype used sample placeholders for. */
+.record-image {
+  margin-top: 13px;
+}
+
+.record-image img {
+  display: block;
+  width: 100%;
+  max-height: 440px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.note-readonly {
+  margin-top: 12px;
+  line-height: 1.9;
+  white-space: normal;
+}
+
+.note-readonly .note-text-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note-readonly .note-image-block {
+  margin: 12px 0;
+}
+
+.note-readonly .note-inline-image {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.note-readonly figcaption {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+

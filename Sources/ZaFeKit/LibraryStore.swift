@@ -28,6 +28,8 @@ enum ClipboardPayload {
 final class LibraryStore {
     private(set) var records: [LibraryRecord] = []
     private(set) var notice: LibraryNotice?
+    /// 任意记录内容变化都会递增，供网页宿主等非 SwiftUI 观察者刷新。
+    private(set) var revision = 0
     let settings: AppSettings
     @ObservationIgnored let container: ModelContainer
     @ObservationIgnored private let context: ModelContext
@@ -130,6 +132,7 @@ final class LibraryStore {
             try context.save()
             do { try reload() }
             catch { notify("已保存，但列表刷新失败：\(error.localizedDescription)", level: .warning, action: .retrySave) }
+            revision &+= 1
             return true
         } catch {
             context.rollback()
@@ -167,6 +170,7 @@ final class LibraryStore {
                 existing.isFavorite = previousFavorite
                 throw error
             }
+            revision &+= 1
             cleanup(now: now)
             return existing
         }
@@ -192,6 +196,7 @@ final class LibraryStore {
             record.isFavorite = favorite
             context.insert(record)
             try context.save()
+            revision &+= 1
             attachment = nil
             do { try reload() }
             catch {
@@ -243,6 +248,7 @@ final class LibraryStore {
             record.byteCount = body.utf8.count
         }
         record.touchedAt = .now
+        revision &+= 1
         scheduleNoteSave()
     }
 
@@ -255,6 +261,7 @@ final class LibraryStore {
             record.body = document.plainText
             record.byteCount = record.body.utf8.count + document.images.reduce(0) { $0 + $1.byteCount }
             record.touchedAt = .now
+            revision &+= 1
             scheduleNoteSave()
             return true
         } catch {
@@ -318,6 +325,7 @@ final class LibraryStore {
         do {
             try context.save()
             try reload()
+            revision &+= 1
             return true
         } catch {
             record.lastCopiedAt = previous

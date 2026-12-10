@@ -1,0 +1,392 @@
+import AppKit
+import WebKit
+
+/// 快捷面板的 Web 宿主：透明 NSPanel 内承载原型 quick 页面，接真实资料库。
+@MainActor
+final class WebQuickPanelController: NSObject {
+    private let controller: AppController
+    private let bridge = WebQuickMessageBridge()
+    private let schemeHandler: ZaFeResourceSchemeHandler
+    private let host: WebWorkspaceHost
+    let panel: QuickPanel
+
+    private var snapshotTask: Task<Void, Never>?
+    private var accessibilityObserver: NSObjectProtocol?
+    private var isLoading = false
+    private var isLoaded = false
+    private var pendingFocus: String?
+    private(set) var isEditingText = false
+
+    init(controller: AppController, panel: QuickPanel) {
+        self.controller = controller
+        self.panel = panel
+        schemeHandler = ZaFeResourceSchemeHandler(store: controller.store)
+
+        let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(schemeHandler, forURLScheme: ZaFeResourceSchemeHandler.scheme)
+        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "zafe")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.ZAFE_BOOT={mode:'quick',window:'panel'};",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        let bounds = panel.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 466, height: 590)
+        host = WebWorkspaceHost(frame: NSRect(origin: .zero, size: bounds.size), configuration: configuration)
+        super.init()
+
+        bridge.owner = self
+        host.onFilesDropped = { [weak self] urls, isLocal in
+            guard let self else { return false }
+            return self.controller.addDroppedFiles(urls, isLocal: isLocal, origin: .quickPanel)
+        }
+
+        let container = NSView(frame: bounds)
+        container.wantsLayer = true
+        container.layer?.cornerRadius = QuickPanel.cornerRadius
+        container.layer?.masksToBounds = true
+        host.webView.frame = container.bounds
+        host.webView.autoresizingMask = [.width, .height]
+        host.webView.underPageBackgroundColor = .clear
+        container.addSubview(host.webView)
+        panel.contentView = container
+        panel.backgroundColor = .clear
+
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleSnapshot() }
+        }
+        startObserving()
+    }
+
+    func show() {
+        if isLoaded {
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(host.webView)
+            scheduleSnapshot()
+            return
+        }
+        guard !isLoading else { return }
+        isLoading = true
+        Task { @MainActor in
+            do {
+                try await host.loadProduct()
+                isLoaded = true
+                isLoading = false
+                await pushSnapshot()
+                panel.makeFirstResponder(host.webView)
+            } catch {
+                isLoading = false
+                controller.store.notify("快捷面板网页加载失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func close() {
+        snapshotTask?.cancel()
+        snapshotTask = nil
+        if let accessibilityObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver)
+            self.accessibilityObserver = nil
+        }
+        host.webView.configuration.userContentController.removeScriptMessageHandler(forName: "zafe")
+        host.close()
+        panel.orderOut(nil)
+        panel.contentView = nil
+    }
+
+    func flushPendingNote() {
+        guard isLoaded else { return }
+        Task { @MainActor in
+            try? await host.evaluateAsync("if (window.ZaFeApp) window.ZaFeApp.flushPendingNote(); return true;")
+            try? await Task.sleep(for: .milliseconds(40))
+            _ = controller.store.flush()
+        }
+    }
+
+    // MARK: - Observation
+
+    private func startObserving() {
+        withObservationTracking {
+            _ = controller.store.records
+            _ = controller.store.revision
+            _ = controller.quickFilter
+            _ = controller.quickQuery
+            _ = controller.quickSelection
+            _ = controller.quickDetail
+            _ = controller.copiedRecordID
+            _ = controller.store.notice
+            _ = controller.settings.workspaceTheme
+            _ = controller.settings.quickPanelTransparency
+            _ = controller.clipboard.state
+            _ = controller.isPinned
+            _ = controller.isAdjustingPanelAppearance
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.scheduleSnapshot()
+                self.startObserving()
+            }
+        }
+    }
+
+    private func scheduleSnapshot() {
+        snapshotTask?.cancel()
+        snapshotTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(20))
+            guard !Task.isCancelled, let self else { return }
+            await self.pushSnapshot()
+        }
+    }
+
+    private func pushSnapshot() async {
+        guard isLoaded else { return }
+        let focus = pendingFocus
+        pendingFocus = nil
+        let snapshot = WebQuickSnapshotBuilder.make(controller: controller, focus: focus)
+        do {
+            let data = try JSONEncoder().encode(snapshot)
+            let object = try JSONSerialization.jsonObject(with: data)
+            try await host.evaluateAsync(
+                "if (window.ZaFeApp) window.ZaFeApp.applyQuickSnapshot(payload); return true;",
+                arguments: ["payload": object]
+            )
+        } catch {
+            pendingFocus = focus
+        }
+    }
+
+    // MARK: - Messages
+
+    func handle(_ body: Any) async -> [String: Any] {
+        guard let message = body as? [String: Any],
+              let action = message["action"] as? String else {
+            return ["ok": false, "error": "无效的请求"]
+        }
+        let payload = message["payload"] as? [String: Any] ?? [:]
+        do {
+            switch action {
+            case "quickSelect": try quickSelect(payload)
+            case "quickOpen": try quickOpen(payload)
+            case "quickBack": controller.closeQuickDetail()
+            case "quickFilter": try quickFilter(payload)
+            case "quickQuery": try quickQuery(payload)
+            case "quickCopy": try quickCopy(payload)
+            case "copy": try copy(payload)
+            case "toggleFavorite": try toggleFavorite(payload)
+            case "delete": try delete(payload)
+            case "newNote": newNote()
+            case "chooseFiles": controller.chooseFiles(origin: .quickPanel)
+            case "preview": try preview(payload)
+            case "saveImage": try saveImage(payload)
+            case "convertToNote": try convertToNote(payload)
+            case "openNativeNoteEditor", "attach": try openNativeNoteEditor(payload)
+            case "openFile": try openFile(payload)
+            case "revealFile": try revealFile(payload)
+            case "openManager": controller.showManager()
+            case "openSettings": controller.showSettings()
+            case "closeQuickPanel": controller.closeQuickPanel()
+            case "togglePin": controller.isPinned.toggle()
+            case "toggleAppearance": controller.toggleQuickPanelAppearance()
+            case "setTheme": try setTheme(payload)
+            case "setTransparency": try setTransparency(payload)
+            case "updateNoteTitle": try updateNoteTitle(payload)
+            case "updateNoteBody": try updateNoteBody(payload)
+            case "resumeClipboard": controller.clipboard.resumeByUser()
+            case "openClipboardSettings": openClipboardSettings()
+            case "editorFocus": isEditingText = payload["focused"] as? Bool == true
+            default: return ["ok": false, "error": "未知操作：\(action)"]
+            }
+            scheduleSnapshot()
+            return ["ok": true]
+        } catch {
+            return ["ok": false, "error": error.localizedDescription]
+        }
+    }
+
+    // MARK: - Actions
+
+    private func quickSelect(_ payload: [String: Any]) throws {
+        let id = try recordIDs(payload)[0]
+        guard controller.quickRecords.contains(where: { $0.id == id }) else { return }
+        controller.quickSelection = id
+    }
+
+    private func quickOpen(_ payload: [String: Any]) throws {
+        let record = try record(payload)
+        controller.showQuickDetail(record)
+    }
+
+    private func quickFilter(_ payload: [String: Any]) throws {
+        guard let value = payload["filter"] as? String,
+              let filter = LibraryFilter(webID: value) else {
+            throw WebLibraryActionError.invalidRequest
+        }
+        if controller.quickDetail != nil { controller.closeQuickDetail() }
+        controller.quickFilter = filter
+        controller.quickSelection = nil
+    }
+
+    private func quickQuery(_ payload: [String: Any]) throws {
+        controller.quickQuery = try string(payload, key: "query", maxBytes: 2_000)
+        if controller.quickDetail == nil { controller.quickSelection = nil }
+    }
+
+    private func quickCopy(_ payload: [String: Any]) throws {
+        controller.activateFromQuick(try record(payload))
+    }
+
+    private func copy(_ payload: [String: Any]) throws {
+        _ = controller.copy(try record(payload), pathsOnly: payload["pathsOnly"] as? Bool == true)
+    }
+
+    private func toggleFavorite(_ payload: [String: Any]) throws {
+        let record = try record(payload)
+        controller.store.setFavorite(record, !record.isFavorite)
+    }
+
+    private func delete(_ payload: [String: Any]) throws {
+        let record = try record(payload)
+        if record.isProtected {
+            controller.store.delete(record)
+            if controller.store.notice == nil {
+                controller.store.notify("已移到最近删除", level: .success)
+            }
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "彻底删除？此操作无法恢复。"
+        alert.informativeText = "普通剪贴板历史删除后无法恢复。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "彻底删除")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        controller.store.clearNotice()
+        if controller.store.delete(record), controller.store.notice == nil {
+            controller.store.notify("已删除", level: .success)
+        }
+    }
+
+    private func newNote() {
+        pendingFocus = "note-title"
+        controller.newNote(origin: .quickPanel)
+    }
+
+    private func preview(_ payload: [String: Any]) throws {
+        controller.preview(try record(payload), origin: .quickPanel)
+    }
+
+    private func saveImage(_ payload: [String: Any]) throws {
+        controller.saveImage(try record(payload), origin: .quickPanel)
+    }
+
+    private func convertToNote(_ payload: [String: Any]) throws {
+        controller.convertToNote(try record(payload), origin: .quickPanel)
+    }
+
+    private func openNativeNoteEditor(_ payload: [String: Any]) throws {
+        let record = try record(payload)
+        guard record.kind == .note, record.deletedAt == nil else {
+            throw WebLibraryActionError.invalidRequest
+        }
+        controller.openNoteEditor(record)
+    }
+
+    private func openFile(_ payload: [String: Any]) throws {
+        controller.openFile(try record(payload))
+    }
+
+    private func revealFile(_ payload: [String: Any]) throws {
+        controller.revealFile(try record(payload))
+    }
+
+    private func setTheme(_ payload: [String: Any]) throws {
+        guard let value = payload["theme"] as? String,
+              let theme = WorkspaceTheme(rawValue: value) else {
+            throw WebLibraryActionError.invalidRequest
+        }
+        controller.changeWorkspaceTheme(theme)
+    }
+
+    private func setTransparency(_ payload: [String: Any]) throws {
+        guard let value = payload["value"] as? Double else {
+            throw WebLibraryActionError.invalidRequest
+        }
+        controller.settings.quickPanelTransparency = min(
+            max(value / 100, 0),
+            AppSettings.maximumQuickPanelTransparency
+        )
+    }
+
+    private func updateNoteTitle(_ payload: [String: Any]) throws {
+        let record = try record(payload)
+        guard record.kind == .note else { throw WebLibraryActionError.invalidRequest }
+        controller.store.updateNote(record, title: try string(payload, key: "title", maxBytes: 10_000))
+    }
+
+    private func updateNoteBody(_ payload: [String: Any]) throws {
+        let record = try record(payload)
+        guard record.kind == .note, record.deletedAt == nil else {
+            throw WebLibraryActionError.invalidRequest
+        }
+        if let data = record.noteDocumentData {
+            guard let document = try? NoteDocument.decode(data), document.images.isEmpty else {
+                throw WebLibraryActionError.readOnlyNote
+            }
+        }
+        controller.store.updateNote(record, body: try string(payload, key: "body", maxBytes: HistoryLimits.maximumItemBytes))
+    }
+
+    private func openClipboardSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func recordIDs(_ payload: [String: Any]) throws -> [UUID] {
+        if let values = payload["ids"] as? [String] {
+            let ids = values.compactMap(UUID.init(uuidString:))
+            guard !ids.isEmpty, ids.count <= 5_000 else { throw WebLibraryActionError.invalidRequest }
+            return ids
+        }
+        guard let value = payload["id"] as? String,
+              let id = UUID(uuidString: value) else {
+            throw WebLibraryActionError.invalidRequest
+        }
+        return [id]
+    }
+
+    private func record(_ payload: [String: Any]) throws -> LibraryRecord {
+        let id = try recordIDs(payload)[0]
+        guard let record = controller.store.records.first(where: { $0.id == id }) else {
+            throw WebLibraryActionError.missingRecord
+        }
+        return record
+    }
+
+    private func string(_ payload: [String: Any], key: String, maxBytes: Int) throws -> String {
+        let value = payload[key] as? String ?? ""
+        guard value.utf8.count <= maxBytes else { throw WebLibraryActionError.invalidRequest }
+        return value
+    }
+}
+
+@MainActor
+final class WebQuickMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
+    weak var owner: WebQuickPanelController?
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        guard message.frameInfo.isMainFrame else {
+            return (["ok": false, "error": "subframe"], nil)
+        }
+        guard let owner else {
+            return (["ok": false, "error": "closed"], nil)
+        }
+        return (await owner.handle(message.body), nil)
+    }
+}

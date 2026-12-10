@@ -7,7 +7,7 @@ import Translation
 
 @MainActor @Observable
 final class TranslationController: NSObject, NSWindowDelegate {
-    private static let normalPanelHeight: CGFloat = 400
+    private static let normalPanelHeight: CGFloat = 560
     private static let minimumPanelHeight: CGFloat = 380
     private static let maximumPanelHeight: CGFloat = 760
     let model: TranslationModel
@@ -15,8 +15,10 @@ final class TranslationController: NSObject, NSWindowDelegate {
     private(set) var issue: Issue?
     private var collapsedRuns: [TranslationEngineID: UUID] = [:]
     var isPinned = false
+    @ObservationIgnored var onManageEngines: (() -> Void)?
     @ObservationIgnored private let clipboard: ClipboardMonitor
     @ObservationIgnored private var panel: QuickPanel?
+    @ObservationIgnored private var web: WebTranslationPanelController?
     @ObservationIgnored private var isDismissing = false
     @ObservationIgnored private var returnApplication: NSRunningApplication?
     @ObservationIgnored private weak var returnWindow: NSWindow?
@@ -41,6 +43,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     }
 
     var isKey: Bool { panel?.isKeyWindow == true }
+    var isComposing: Bool { web?.isComposing == true }
 
     func open(_ origin: TranslationOrigin, from application: NSRunningApplication?, menuAnchor: CGRect?) {
         selectionTask?.cancel()
@@ -181,6 +184,8 @@ final class TranslationController: NSObject, NSWindowDelegate {
 
     func stop() {
         dismiss(returnFocus: false)
+        web?.close()
+        web = nil
         panel?.contentView = nil
         panel?.close()
         panel = nil
@@ -234,7 +239,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
         }
         hasPresented = true
         if panel == nil {
-            let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: Self.normalPanelHeight),
+            let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 510, height: Self.normalPanelHeight),
                                     styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
             window.title = "ZaFe 翻译"
             window.titleVisibility = .hidden
@@ -249,25 +254,8 @@ final class TranslationController: NSObject, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.delegate = self
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
-            let container = NSView(frame: window.contentView?.bounds ?? .zero)
-            // 与快捷面板一致：裁掉玻璃边缘的高光边。
-            container.wantsLayer = true
-            container.layer?.cornerRadius = QuickPanel.cornerRadius
-            container.layer?.masksToBounds = true
-            let glass = NSGlassEffectView(frame: container.bounds)
-            // 与快捷面板一致：玻璃承担背景，内容作为玻璃的 contentView。
-            glass.style = .clear
-            glass.cornerRadius = QuickPanel.cornerRadius
-            glass.autoresizingMask = [.width, .height]
-            window.glassView = glass
-            let content = PanelHostingView(rootView: TranslationPanelView(controller: self))
-            content.themeProvider = { [settings] in settings.workspaceTheme }
-            content.safeAreaRegions = []
-            content.frame = glass.bounds
-            content.autoresizingMask = [.width, .height]
-            glass.contentView = content
-            container.addSubview(glass)
-            window.contentView = container
+            let web = WebTranslationPanelController(translation: self, panel: window)
+            self.web = web
             window.applyWorkspaceTheme(settings.workspaceTheme)
             panel = window
         }
@@ -279,6 +267,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
             panel.setFrame(Self.frame(in: screen.visibleFrame, anchor: menuAnchor,
                                       pointer: point, compact: compact), display: true)
         } else { panel.center() }
+        web?.prepare()
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         panel.makeFirstResponder(nil)
@@ -286,7 +275,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
 
     static func frame(in visible: CGRect, anchor: CGRect?, pointer: CGPoint, compact: Bool) -> CGRect {
         let available = visible.insetBy(dx: 8, dy: 8)
-        let width = min(compact ? 334 : 460, available.width)
+        let width = min(compact ? 334 : 510, available.width)
         let height = min(compact ? 150 : normalPanelHeight, available.height)
         let x = (anchor?.midX ?? pointer.x) - width / 2
         let below = (anchor?.minY ?? pointer.y) - height - 8

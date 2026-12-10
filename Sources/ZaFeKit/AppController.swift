@@ -59,10 +59,16 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var copyFeedbackTask: Task<Void, Never>?
     @ObservationIgnored private var copyHighlightTask: Task<Void, Never>?
     @ObservationIgnored private var panel: QuickPanel?
+    @ObservationIgnored private var quickWeb: WebQuickPanelController?
+    @ObservationIgnored private var noteEditorWindow: NSWindow?
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored private var mainWindow: NSWindow?
+    @ObservationIgnored private var webManager: WebLibraryController?
     @ObservationIgnored private var settingsWindow: NSWindow?
+    @ObservationIgnored private var settingsWeb: WebSettingsController?
+    @ObservationIgnored private var translationSettingsWindow: NSWindow?
     @ObservationIgnored private var notePreviewWindow: NSWindow?
+    @ObservationIgnored private var previewWeb: WebPreviewController?
     @ObservationIgnored private weak var notePreviewReturnWindow: NSWindow?
     @ObservationIgnored private weak var notePreviewReturnResponder: NSResponder?
     @ObservationIgnored private var previousApplication: NSRunningApplication?
@@ -82,6 +88,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         translation = TranslationController(settings: settings, clipboard: clipboard)
         super.init()
         nextResponder = NSApp
+        translation.onManageEngines = { [weak self] in self?.openTranslationSettings() }
         captureTools.prepareCapture = { [weak self] in
             guard let self else { return false }
             self.closeQuickPanel(returnFocus: false)
@@ -154,6 +161,16 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         copyHighlightTask?.cancel()
         temporaryContent.cleanup()
         notePreviewWindow?.close()
+        noteEditorWindow?.close()
+        noteEditorWindow = nil
+        translationSettingsWindow?.close()
+        translationSettingsWindow = nil
+        settingsWeb?.close()
+        settingsWeb = nil
+        quickWeb?.close()
+        quickWeb = nil
+        webManager?.close()
+        webManager = nil
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
     }
@@ -163,11 +180,14 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         if (responder as? NSTextView)?.hasMarkedText() == true { return event }
         if translation.isKey {
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            if translation.isComposing, [36, 76, 53].contains(event.keyCode) { return event }
             if event.keyCode == 53, modifiers.isEmpty { translation.dismiss(); return nil }
             if [36, 76].contains(event.keyCode), modifiers == .command { translation.submit(); return nil }
             return event
         }
         let isEditingText = responder is NSTextView || responder is NSTextField
+        if NSApp.keyWindow === mainWindow, webManager?.isEditingText == true { return event }
+        if NSApp.keyWindow === panel, quickWeb?.isEditingText == true { return event }
         if NSApp.keyWindow === panel {
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
             if isAdjustingPanelAppearance {
@@ -217,6 +237,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func changeWorkspaceLayout(_ layout: WorkspaceLayout) {
         guard layout != settings.workspaceLayout else { return }
+        if webManager != nil {
+            guard store.flush() else { return }
+            settings.workspaceLayout = layout
+            return
+        }
         if let mainWindow, !mainWindow.makeFirstResponder(nil) { return }
         guard store.flush() else { return }
         settings.workspaceLayout = layout
@@ -228,10 +253,16 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         theme.apply(to: mainWindow, opaque: true)
         theme.apply(to: settingsWindow, opaque: true)
         theme.apply(to: notePreviewWindow)
+        previewWeb?.applyTheme()
+        theme.apply(to: noteEditorWindow, opaque: true)
+        theme.apply(to: settingsWindow, opaque: true)
+        theme.apply(to: translationSettingsWindow, opaque: true)
         panel?.applyWorkspaceTheme(theme)
         translation.applyWorkspaceTheme()
         captureTools.applyWorkspaceTheme()
         floatingBall?.applyWorkspaceTheme(theme)
+        webManager?.applyTheme(theme)
+        settingsWeb?.applyTheme(theme)
     }
 
     private func showQuickPanel() {
@@ -245,7 +276,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             previousApplication = application
         }
         if panel == nil {
-            let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 600),
+            let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 466, height: 590),
                                     styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
             window.title = "ZaFe"
             window.titleVisibility = .hidden
@@ -261,28 +292,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             window.minSize = QuickPanel.minimumSize
             window.delegate = self
             window.nextResponder = self
-            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
-            let container = NSView(frame: window.contentView?.bounds ?? .zero)
-            // 液态玻璃会在上下边缘绘制高光边；面板接近实色时它像一条突兀的亮线，裁掉玻璃边缘即可。
-            container.wantsLayer = true
-            container.layer?.cornerRadius = QuickPanel.cornerRadius
-            container.layer?.masksToBounds = true
-            let glass = NSGlassEffectView(frame: container.bounds)
-            // 玻璃承担背景；文本靠内容层的薄遮罩保底，保持通透观感。
-            glass.style = .clear
-            glass.cornerRadius = QuickPanel.cornerRadius
-            glass.autoresizingMask = [.width, .height]
-            window.glassView = glass
-            let content = PanelHostingView(rootView: QuickPanelView(controller: self))
-            content.themeProvider = { [settings] in settings.workspaceTheme }
-            // The panel draws its own header across the full glass surface.
-            content.safeAreaRegions = []
-            content.frame = glass.bounds
-            content.autoresizingMask = [.width, .height]
-            // 只有 contentView 保证位于玻璃内部，兄弟视图的 z 序不受保证。
-            glass.contentView = content
-            container.addSubview(glass)
-            window.contentView = container
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(button)?.isHidden = true
+            }
+            let web = WebQuickPanelController(controller: self, panel: window)
+            quickWeb = web
             window.applyWorkspaceTheme(settings.workspaceTheme)
             panel = window
             if savedFrame == nil { positionPanel() }
@@ -293,6 +307,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             panel.setFrame(QuickPanel.constrainedFrame(savedFrame ?? panel.frame, visibleFrames: NSScreen.screens.map(\.visibleFrame), fallback: fallback), display: false)
         }
+        quickWeb?.show()
         reveal(panel)
         savePanelFrame()
     }
@@ -329,6 +344,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func closeQuickPanel(returnFocus: Bool = true) {
         panel?.makeFirstResponder(nil)
+        quickWeb?.flushPendingNote()
         guard store.flush() else { return }
         savePanelFrame()
         isAdjustingPanelAppearance = false
@@ -385,6 +401,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func windowDidResignKey(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === panel {
             if notePreviewWindow?.isVisible == true { return }
+            quickWeb?.flushPendingNote()
             window.makeFirstResponder(nil)
             if !isPinned, store.flush() {
                 savePanelFrame()
@@ -421,8 +438,18 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === notePreviewWindow else { return }
+        guard let window = notification.object as? NSWindow else { return }
+        if window === noteEditorWindow {
+            noteEditorWindow = nil
+            return
+        }
+        if window === translationSettingsWindow {
+            translationSettingsWindow = nil
+            return
+        }
+        guard window === notePreviewWindow else { return }
         notePreviewWindow = nil
+        previewWeb = nil
         if let returnWindow = notePreviewReturnWindow, returnWindow.isVisible {
             returnWindow.makeKeyAndOrderFront(nil)
             if let responder = notePreviewReturnResponder { returnWindow.makeFirstResponder(responder) }
@@ -433,47 +460,49 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func showManager() {
         closeQuickPanel(returnFocus: false)
-        if mainWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1140, height: 740),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = "ZaFe"
-            window.titleVisibility = .hidden
-            window.minSize = NSSize(width: 880, height: 560)
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            window.nextResponder = self
-            let content = PanelHostingView(rootView: ManagerView(controller: self))
-            content.themeProvider = { [settings] in settings.workspaceTheme }
-            window.contentView = content
-            settings.workspaceTheme.apply(to: window, opaque: true)
-            window.center()
-            mainWindow = window
+        if webManager == nil {
+            let manager = WebLibraryController(controller: self)
+            webManager = manager
+            mainWindow = manager.window
         }
         NSApp.activate()
-        mainWindow?.makeKeyAndOrderFront(nil)
-        mainWindow?.makeFirstResponder(nil)
+        webManager?.show()
     }
 
     func showSettings() {
         closeQuickPanel(returnFocus: false)
         loginItems.refresh()
-        if settingsWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
-                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = "设置"
-            window.isReleasedWhenClosed = false
-            let content = PanelHostingView(rootView: SettingsView(controller: self))
-            content.themeProvider = { [settings] in settings.workspaceTheme }
-            window.contentView = content
-            settings.workspaceTheme.apply(to: window, opaque: true)
-            window.center()
-            settingsWindow = window
+        if settingsWeb == nil {
+            let web = WebSettingsController(controller: self)
+            settingsWeb = web
+            settingsWindow = web.window
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        settingsWindow?.makeFirstResponder(nil)
         NSApp.activate()
-        // App activation can be pending while the existing window is still behind other apps.
-        settingsWindow?.orderFrontRegardless()
+        settingsWeb?.show()
+    }
+
+    /// 翻译设置较复杂，保留原生表单（含引擎管理和快捷键录制）。
+    func openTranslationSettings() {
+        if let translationSettingsWindow {
+            translationSettingsWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
+                              styleMask: [.titled, .closable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "翻译设置"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        let content = PanelHostingView(rootView: Form {
+            TranslationSettingsSections(controller: self)
+        }.formStyle(.grouped))
+        content.themeProvider = { [settings] in settings.workspaceTheme }
+        window.contentView = content
+        settings.workspaceTheme.apply(to: window, opaque: true)
+        window.center()
+        translationSettingsWindow = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
     }
 
     func newNote(origin: OperationOrigin = .quickPanel) {
@@ -512,10 +541,66 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         }
     }
 
+    /// 富文本便签专用原生编辑器；网页中的“在原生编辑器打开”落到这里。
+    func openNoteEditor(_ record: LibraryRecord) {
+        guard record.kind == .note, record.deletedAt == nil else { return }
+        _ = store.flush()
+        if let noteEditorWindow {
+            noteEditorWindow.close()
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
+                              styleMask: [.titled, .closable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = record.displayTitle
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        let content = PanelHostingView(rootView: RecordDetailView(record: record, controller: self, origin: .manager))
+        content.themeProvider = { [settings] in settings.workspaceTheme }
+        window.contentView = content
+        settings.workspaceTheme.apply(to: window, opaque: true)
+        window.center()
+        noteEditorWindow = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
+    }
+
     func reconcileMainSelection() {
         let visible = mainRecords
         mainSelectedIDs.formIntersection(visible.map(\.id))
         if mainSelectedIDs.isEmpty, let first = visible.first { mainSelection = first.id }
+    }
+
+    /// 网页内容库的单击/⌘/Shift 多选入口。
+    func selectRecord(_ id: UUID, extending: Bool = false, toggling: Bool = false) {
+        let records = mainRecords
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        if extending, let anchor = mainSelection,
+           let anchorIndex = records.firstIndex(where: { $0.id == anchor }) {
+            let range = anchorIndex <= index ? anchorIndex...index : index...anchorIndex
+            mainSelectedIDs = Set(records[range].map(\.id))
+            mainPrimarySelection = id
+        } else if toggling {
+            if mainSelectedIDs.contains(id) {
+                mainSelectedIDs.remove(id)
+                if mainPrimarySelection == id { mainPrimarySelection = mainSelectedIDs.first }
+            } else {
+                mainSelectedIDs.insert(id)
+                mainPrimarySelection = id
+            }
+        } else {
+            mainSelection = id
+        }
+    }
+
+    var isManagerKey: Bool { mainWindow?.isKeyWindow == true }
+
+    func newNoteFromMenu() {
+        newNote(origin: isManagerKey ? .manager : .quickPanel)
+    }
+
+    func addFilesFromMenu() {
+        chooseFiles(origin: isManagerKey ? .manager : .background)
     }
 
     func showQuickDetail(_ record: LibraryRecord) {
@@ -655,35 +740,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             notePreviewReturnWindow = returnWindow
             notePreviewReturnResponder = returnWindow?.firstResponder
         }
-        let window: NoteImagePreviewWindow
-        if let existing = notePreviewWindow as? NoteImagePreviewWindow {
-            window = existing
-        } else {
-            window = NoteImagePreviewWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
-                                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.backgroundColor = .black
-            window.level = .statusBar
-            window.minSize = NSSize(width: 480, height: 360)
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                window.standardWindowButton(button)?.isHidden = true
-            }
-            window.center()
-            notePreviewWindow = window
+        if previewWeb == nil || notePreviewWindow == nil {
+            let web = WebPreviewController(store: store, settings: settings)
+            web.window.delegate = self
+            previewWeb = web
+            notePreviewWindow = web.window
         }
-        window.title = image.originalName
-        let content = PanelHostingView(rootView: NoteAttachmentPreviewView(record: record, metadata: image, store: store) { [weak self] in
-            self?.notePreviewWindow?.close()
-        })
-        content.themeProvider = { [settings] in settings.workspaceTheme }
-        window.contentView = content
-        settings.workspaceTheme.apply(to: window)
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)
+        previewWeb?.show(record: record, image: image)
     }
 
     private func presentPreview(_ urls: [URL], origin: OperationOrigin) {
@@ -835,7 +898,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 }
 
-private final class NoteImagePreviewWindow: NSWindow {
+final class NoteImagePreviewWindow: NSWindow {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { close() } else { super.keyDown(with: event) }
     }
@@ -1118,8 +1181,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             MainActor.assumeIsolated { self?.controller?.showSettings() }
         }
     }
-    @objc private func newNote() { controller?.newNote() }
-    @objc private func addFiles() { controller?.chooseFiles() }
+    @objc private func newNote() { controller?.newNoteFromMenu() }
+    @objc private func addFiles() { controller?.addFilesFromMenu() }
     @objc private func captureCommand(_ sender: NSMenuItem) {
         if let action = HotKeyAction(rawValue: UInt32(sender.tag)) { controller?.performShortcut(action) }
     }

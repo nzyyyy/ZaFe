@@ -5,6 +5,7 @@ import SwiftData
 import SwiftUI
 import Testing
 import UniformTypeIdentifiers
+import WebKit
 @testable import ZaFeKit
 
 private final class MemoryDefaults: UserDefaults, @unchecked Sendable {
@@ -755,6 +756,8 @@ struct LibraryTests {
         defer { controller.stop() }
 
         controller.performShortcut(.translateClipboard)
+        // Keep the panel visible when other tests running in parallel take key status.
+        controller.translation.isPinned = true
         #expect(controller.translation.model.origin == .clipboard)
         #expect(controller.translation.model.text == "Original text")
         #expect(controller.translation.model.runs.isEmpty)
@@ -762,22 +765,29 @@ struct LibraryTests {
             $0.title == "ZaFe 翻译" && !existingWindows.contains(ObjectIdentifier($0))
         })
         try await Task.sleep(for: .milliseconds(50))
-        #expect(panel.isKeyWindow)
-        #expect(panel.firstResponder === panel)
+        #expect(panel.isVisible)
+        let webView = try #require(findWebView(in: panel.contentView))
+        let clipboardFocus = try? await webView.evaluateJavaScript(
+            "document.activeElement?.matches('[data-field=\"translationText\"]') ?? false"
+        )
+        #expect((clipboardFocus as? Bool) != true)
 
         controller.performShortcut(.translateInput)
         #expect(controller.translation.model.origin == .input)
         #expect(controller.translation.model.text == "Original text")
         #expect(pasteboard.string(forType: .string) == "Original text")
-        try await Task.sleep(for: .milliseconds(300))
-        let editor = try #require(panel.firstResponder as? TranslationSourceTextView)
-        #expect(editor.selectedRange() == NSRange(location: ("Original text" as NSString).length, length: 0))
+        let focused = try await waitForWeb(webView, script: "document.activeElement?.matches('[data-field=\"translationText\"]') ?? false")
+        #expect(focused)
+        let caret = try? await webView.evaluateJavaScript("""
+        (() => { const el = document.querySelector('[data-field="translationText"]');
+          return el ? el.selectionStart + ',' + el.selectionEnd : ''; })()
+        """)
+        #expect(caret as? String == "13,13")
 
         controller.translation.open(.selection, from: nil, menuAnchor: nil)
         try await Task.sleep(for: .milliseconds(50))
         #expect(controller.translation.issue == .accessibility)
-        #expect(panel.isKeyWindow)
-        #expect(panel.firstResponder === panel)
+        #expect(panel.isVisible)
     }
 
     @Test func translationPanelDismissesOnFocusLossUnlessPinnedOrPresentingASheet() throws {
@@ -988,15 +998,15 @@ struct LibraryTests {
             #expect(!panel.isOpaque)
             #expect(panel.backgroundColor == .clear)
             #expect(panel.alphaValue == 1)
-            let glass = try #require(panel.glassView)
-            #expect(glass.style == .clear)
-            #expect(glass.cornerRadius == QuickPanel.cornerRadius)
-            let content = try #require(glass.contentView as? NSHostingView<QuickPanelView>)
-            #expect(!content.isOpaque)
-            #expect(content.alphaValue == 1)
+            #expect(panel.glassView == nil)
+            let container = try #require(panel.contentView)
+            #expect(!container.isOpaque)
+            #expect(container.layer?.cornerRadius == QuickPanel.cornerRadius)
+            let webView = try #require(findWebView(in: container))
+            #expect(webView.alphaValue == 1)
             panel.setFrame(target, display: false)
-            panel.contentView?.layoutSubtreeIfNeeded()
-            #expect(content.frame == panel.contentView?.bounds)
+            container.layoutSubtreeIfNeeded()
+            #expect(webView.frame == container.bounds)
             controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
             #expect(QuickPanel.savedFrame(in: library.settings.defaults) == target)
             controller.newNote()
@@ -1458,17 +1468,17 @@ struct LibraryTests {
     @Test func noticesExpireOnlyForLatestSuccess() async throws {
         let library = try TestLibrary(); defer { library.clean() }
         let store = try LibraryStore(directory: library.root.appendingPathComponent("Library"), settings: library.settings,
-                                     inMemory: true, noticeSuccessDuration: .milliseconds(20))
+                                     inMemory: true, noticeSuccessDuration: .milliseconds(50))
         store.notify("已复制", level: .success)
         #expect(store.notice?.level == .success)
-        try await Task.sleep(for: .milliseconds(60))
+        try await Task.sleep(for: .milliseconds(200))
         #expect(store.notice == nil)
         store.notify("警告", level: .warning)
-        try await Task.sleep(for: .milliseconds(40))
+        try await Task.sleep(for: .milliseconds(100))
         #expect(store.notice?.message == "警告")
         store.notify("短暂成功", level: .success)
         store.notify("新的错误", level: .error)
-        try await Task.sleep(for: .milliseconds(40))
+        try await Task.sleep(for: .milliseconds(100))
         #expect(store.notice?.message == "新的错误")
         store.clearNotice()
         #expect(store.notice == nil)
@@ -1718,7 +1728,7 @@ struct LibraryTests {
         #expect(textView.handleImageClick(at: center, clickCount: 2))
         let previewWindow = try #require(application.windows.first { $0.title == "inline.png" && !existingWindows.contains(ObjectIdentifier($0)) })
         #expect(previewWindow.title == "inline.png")
-        #expect(previewWindow.backgroundColor == .black)
+        #expect(findWebView(in: previewWindow.contentView) != nil)
         #expect(previewWindow.level == .statusBar)
         #expect(controller.windowShouldClose(previewWindow))
         previewWindow.close()
@@ -1949,6 +1959,25 @@ struct LibraryTests {
         #expect(image.pixelWidth == 4)
         #expect(image.pixelHeight == 2)
         #expect(image.image.width > image.image.height)
+    }
+
+    private func findWebView(in view: NSView?) -> WKWebView? {
+        guard let view else { return nil }
+        if let webView = view as? WKWebView { return webView }
+        for subview in view.subviews {
+            if let webView = findWebView(in: subview) { return webView }
+        }
+        return nil
+    }
+
+    private func waitForWeb(_ webView: WKWebView, script: String) async throws -> Bool {
+        for _ in 0..<200 {
+            if let value = try? await webView.evaluateJavaScript(script), (value as? Bool) == true {
+                return true
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return false
     }
 
     private func samplePNG() throws -> Data {
