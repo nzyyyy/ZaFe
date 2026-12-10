@@ -33,8 +33,23 @@ final class CaptureTools {
         self.clipboard = clipboard
         self.pasteboard = pasteboard
         pins = PinShelf(directory: store.directory.appendingPathComponent("Pins", isDirectory: true))
+        pins.workspaceTheme = store.settings.workspaceTheme
         pins.report = { [weak self] error in self?.store.notify(error.localizedDescription) }
         pins.onCommand = { [weak self] command, canvas, window in self?.perform(command, canvas: canvas, host: window) }
+    }
+
+    func applyWorkspaceTheme() {
+        let theme = store.settings.workspaceTheme
+        pins.workspaceTheme = theme
+        for panel in panels {
+            theme.apply(to: panel)
+            (panel.contentView as? CaptureSelection)?.workspaceTheme = theme
+        }
+        ocrWindow?.applyWorkspaceTheme(theme)
+        recorder?.workspaceTheme = theme
+        for playback in playbacks.values { playback.workspaceTheme = theme }
+        theme.apply(to: annotationSettingsWindow, opaque: true)
+        (annotationSettingsWindow?.contentViewController as? CaptureOptions)?.workspaceTheme = theme
     }
 
     func begin(returnTo fallback: NSRunningApplication? = nil) {
@@ -63,6 +78,7 @@ final class CaptureTools {
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { continue }
             let selection = CaptureSelection(displayID: id, frame: screen.frame, windowRects: windows,
                                              smartSelectionEnabled: smartSelectionEnabled)
+            selection.workspaceTheme = store.settings.workspaceTheme
             overlays.append(Overlay(screen: screen, panel: makePanel(frame: screen.frame, selection: selection),
                                     selection: selection))
         }
@@ -166,6 +182,7 @@ final class CaptureTools {
 
     private func makePanel(frame: CGRect, selection: CaptureSelection) -> CapturePanel {
         let panel = CapturePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        store.settings.workspaceTheme.apply(to: panel)
         panel.isOpaque = false
         panel.backgroundColor = NSColor.black.withAlphaComponent(0.06)
         panel.hasShadow = false
@@ -286,11 +303,13 @@ final class CaptureTools {
         if annotationSettingsWindow == nil {
             let settings = CaptureAnnotationSettings()
             let controller = CaptureOptions(build: settings.build)
+            controller.workspaceTheme = store.settings.workspaceTheme
             let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 335, height: 460),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.title = "截图标注设置"
             window.contentViewController = controller
+            store.settings.workspaceTheme.apply(to: window, opaque: true)
             window.setContentSize(CGSize(width: 335, height: 460))
             window.center()
             annotationSettingsWindow = window
@@ -382,6 +401,7 @@ final class CaptureTools {
             }
         })
         ocrWindow = window
+        window.applyWorkspaceTheme(store.settings.workspaceTheme)
         window.onClose = { [weak host, weak window] in
             guard window?.isVisible != true else { return }
             if isSelection {
@@ -401,6 +421,7 @@ final class CaptureTools {
         let frame = host.convertToScreen(selection.convert(rect, to: nil))
         let recorder = CaptureRecording(displayID: selection.displayID, rect: rect, pixelSize: pixels,
                                         directory: store.directory.appendingPathComponent("Recording Work", isDirectory: true))
+        recorder.workspaceTheme = store.settings.workspaceTheme
         recorder.canceled = { [weak self] in
             self?.recorder = nil
             self?.onCaptureActivityChanged?()
@@ -416,6 +437,7 @@ final class CaptureTools {
         recorder = nil
         onCaptureActivityChanged?()
         let playback = RecordingPlayback(source: source)
+        playback.workspaceTheme = store.settings.workspaceTheme
         playback.onClose = { [weak self] in self?.playbacks.removeValue(forKey: source) }
         playback.onFavorite = { [weak self] file in
             _ = self?.store.addFiles([file], favorite: true)

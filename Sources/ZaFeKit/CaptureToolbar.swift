@@ -10,6 +10,18 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
     private var popover: NSPopover?
     private weak var optionsAnchor: NSView?
     private var lastOptionsTool: MarkupTool?
+    var workspaceTheme: WorkspaceTheme = .native {
+        didSet {
+            appearance = NSAppearance(named: workspaceTheme.appearanceName ?? .darkAqua)
+            bar.applyTheme(workspaceTheme)
+            settings.applyTheme(workspaceTheme)
+            sizeBadge.applyTheme(workspaceTheme)
+            pixelLabel.textColor = workspaceTheme.palette?.ink ?? .labelColor
+            updateButtonThemes(in: self)
+            (popover?.contentViewController as? CaptureOptions)?.workspaceTheme = workspaceTheme
+            popover?.appearance = appearance
+        }
+    }
     private lazy var preferences = CaptureAnnotationSettings { [weak self] layoutChanged in
         guard let self else { return }
         if layoutChanged { buildMainRow() }
@@ -26,9 +38,9 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
     var preferredHeight: CGFloat { settings.isHidden ? 49 : 93 }
     var preferredWidth: CGFloat { max(300, mainRow.fittingSize.width + 14) }
 
-    private let bar = NSVisualEffectView()
-    private let settings = NSVisualEffectView()
-    private let sizeBadge = NSVisualEffectView()
+    private let bar = CaptureToolbarSurface(radius: 12)
+    private let settings = CaptureToolbarSurface(radius: 9)
+    private let sizeBadge = CaptureToolbarSurface(radius: 6)
     private let mainRow = NSStackView()
     private let settingsRow = NSStackView()
     private let pixelLabel = NSTextField(labelWithString: "")
@@ -91,9 +103,12 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         self.embedded = embedded
         super.init(frame: frame)
         appearance = NSAppearance(named: .darkAqua)
-        configure(bar, with: mainRow, radius: 12)
-        configure(settings, with: settingsRow, radius: 9)
-        configure(sizeBadge, with: pixelLabel, radius: 6)
+        bar.addSubview(mainRow)
+        settings.addSubview(settingsRow)
+        sizeBadge.addSubview(pixelLabel)
+        addSubview(bar)
+        addSubview(settings)
+        addSubview(sizeBadge)
         pixelLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         pixelLabel.setAccessibilityLabel("选区像素尺寸")
         sizeBadge.isHidden = embedded
@@ -117,6 +132,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
     }
 
     func refreshTool() {
+        updateButtonThemes(in: self)
         let tool = canvas?.tool
         var groups = CaptureAnnotationPreferences.current.groups ?? Self.defaultGroups
         if let tool, let index = groups.firstIndex(where: { $0.contains(tool) }), toolButtons.indices.contains(index),
@@ -291,18 +307,13 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         if optionsAnchor?.isHidden == true { closeOptions() }
     }
 
-    private func configure(_ background: NSVisualEffectView, with content: NSView, radius: CGFloat) {
-        background.material = .hudWindow
-        background.blendingMode = .withinWindow
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = radius
-        background.layer?.masksToBounds = true
-        background.layer?.borderWidth = 1
-        background.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
-        background.layer?.backgroundColor = NSColor(srgbRed: 0.13, green: 0.15, blue: 0.19, alpha: 0.9).cgColor
-        background.addSubview(content)
-        addSubview(background)
+    private func updateButtonThemes(in view: NSView) {
+        for child in view.subviews {
+            if let button = child as? CaptureToolbarButton, button.workspaceTheme != workspaceTheme {
+                button.workspaceTheme = workspaceTheme
+            }
+            if !child.subviews.isEmpty { updateButtonThemes(in: child) }
+        }
     }
 
     private func buildMainRow() {
@@ -672,11 +683,12 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         let placement = Self.optionPlacement(anchor: anchor, within: visible)
         let options = CaptureOptions(inspector: true, maximumHeight: placement.height, build: build)
         options.document = canvas?.document
+        options.workspaceTheme = workspaceTheme
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
         options.attach(to: popover)
-        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.appearance = appearance
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         optionsAnchor = button
         self.popover = popover
@@ -950,6 +962,36 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
 }
 
 @MainActor
+private final class CaptureToolbarSurface: NSView {
+    private let glass = NSVisualEffectView()
+    private let radius: CGFloat
+
+    init(radius: CGFloat) {
+        self.radius = radius
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        glass.material = .hudWindow
+        glass.blendingMode = .withinWindow
+        glass.state = .active
+        glass.autoresizingMask = [.width, .height]
+        addSubview(glass)
+        applyTheme(.native)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func applyTheme(_ theme: WorkspaceTheme) {
+        let palette = theme.palette
+        glass.isHidden = palette != nil
+        layer?.cornerRadius = palette == nil ? radius : theme.panelRadius
+        layer?.borderWidth = theme == .deco || theme == .comic ? 2 : 1
+        layer?.borderColor = (palette?.line ?? NSColor.white.withAlphaComponent(0.15)).cgColor
+        layer?.backgroundColor = (palette?.surface ?? NSColor(srgbRed: 0.13, green: 0.15, blue: 0.19, alpha: 0.9)).cgColor
+    }
+}
+
+@MainActor
 private final class CaptureToolbarButton: NSButton {
     private static let accent = NSColor(srgbRed: 0.47, green: 0.74, blue: 1, alpha: 1)
     private let buttonSize: CGSize
@@ -959,6 +1001,7 @@ private final class CaptureToolbarButton: NSButton {
     private var tracking: NSTrackingArea?
     private var isHovered = false
     private var preview: NSImage?
+    var workspaceTheme: WorkspaceTheme = .native { didSet { updateTint() } }
     var swatch: NSColor? { didSet { needsDisplay = true } }
     var isChosen = false { didSet { updateTint(); setAccessibilityValue(isChosen ? 1 : 0) } }
     var isProminent = false { didSet { updateTint() } }
@@ -1025,17 +1068,26 @@ private final class CaptureToolbarButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let inlineSelection = isChosen && swatch == nil && buttonSize.height == 29
+        let palette = workspaceTheme.palette
+        let inlineSelection = isChosen && swatch == nil && (palette != nil || buttonSize.height == 29)
         if isProminent || inlineSelection || ((isHovered || isHighlighted) && !isChosen) {
-            let fill = isProminent ? Self.accent.blended(withFraction: isHovered ? 0.30 : 0.15, of: .white) ?? Self.accent
-                : inlineSelection ? Self.accent.withAlphaComponent(0.17) : NSColor.white.withAlphaComponent(0.12)
+            let fill = isProminent ? palette?.accent ?? Self.accent.blended(withFraction: isHovered ? 0.30 : 0.15, of: .white) ?? Self.accent
+                : inlineSelection ? palette?.selection ?? Self.accent.withAlphaComponent(0.17) : palette?.control ?? NSColor.white.withAlphaComponent(0.12)
             fill.setFill()
             let inset: CGFloat = 4
             let size = CGSize(width: buttonSize.width - (buttonSize.width == buttonSize.height ? 2 * inset : 0),
                               height: buttonSize.height - 2 * inset)
             let background = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
                                     width: size.width, height: size.height)
-            NSBezierPath(roundedRect: background, xRadius: 7, yRadius: 7).fill()
+            let radius = palette == nil ? 7 : workspaceTheme.buttonRadius
+            let path = NSBezierPath(roundedRect: background, xRadius: radius, yRadius: radius)
+            path.fill()
+            if let palette, inlineSelection {
+                palette.accent.setStroke()
+                path.lineWidth = workspaceTheme == .deco ? 2 : 1
+                if workspaceTheme == .blueprint { path.setLineDash([3, 2], count: 2, phase: 0) }
+                path.stroke()
+            }
         }
         super.draw(dirtyRect)
         if let preview {
@@ -1050,13 +1102,14 @@ private final class CaptureToolbarButton: NSButton {
             let circle = CGRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
             swatch.setFill()
             NSBezierPath(ovalIn: circle).fill()
-            NSColor.white.withAlphaComponent(isChosen ? 1 : 0.4).setStroke()
+            (palette?.ink ?? .white).withAlphaComponent(isChosen ? 1 : 0.4).setStroke()
             NSBezierPath(ovalIn: circle.insetBy(dx: isChosen ? -2.5 : 0, dy: isChosen ? -2.5 : 0)).stroke()
         }
     }
 
     private func updateTint() {
-        contentTintColor = isProminent ? .black : isChosen ? Self.accent : .white
+        let palette = workspaceTheme.palette
+        contentTintColor = isProminent ? palette?.onAccent ?? .black : isChosen ? palette?.ink ?? Self.accent : palette?.ink ?? .white
         needsDisplay = true
     }
 

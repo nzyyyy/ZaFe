@@ -47,11 +47,17 @@ final class StatusDropPanel: NSPanel {
     }
 
     func setTargeted(_ targeted: Bool) { feedback.isTargeted = targeted }
+
+    func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
+        theme.apply(to: self)
+        feedback.theme = theme
+    }
 }
 
 @Observable @MainActor
 private final class DropFeedback {
     var isTargeted = false
+    var theme: WorkspaceTheme = .native
 }
 
 private struct StatusDropView: View {
@@ -61,11 +67,12 @@ private struct StatusDropView: View {
 
     var body: some View {
         let targeted = feedback.isTargeted
-        let shape = RoundedRectangle(cornerRadius: 17)
+        let theme = feedback.theme
+        let shape = RoundedRectangle(cornerRadius: theme == .native ? 17 : theme.panelRadius)
         HStack(spacing: 12) {
             Image(systemName: "tray.and.arrow.down")
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(targeted ? Color.accentColor : Color.primary)
+                .foregroundStyle(targeted ? theme.accent : theme.ink)
                 .scaleEffect(targeted && !reduceMotion ? 1.14 : 1)
                 .frame(width: 28)
                 .accessibilityHidden(true)
@@ -85,8 +92,9 @@ private struct StatusDropView: View {
             .font(.system(size: 14, weight: .semibold))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(reduceTransparency ? AnyShapeStyle(.background) : AnyShapeStyle(.regularMaterial), in: shape)
-        .overlay { shape.strokeBorder(targeted ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: targeted ? 1.5 : 1) }
+        .background(theme != .native ? AnyShapeStyle(theme.canvas)
+                    : reduceTransparency ? AnyShapeStyle(.background) : AnyShapeStyle(.regularMaterial), in: shape)
+        .overlay { shape.strokeBorder(targeted ? theme.accent : theme.line, lineWidth: targeted ? 1.5 : 1) }
         .padding(.top, 7)
     }
 }

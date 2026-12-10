@@ -64,6 +64,9 @@ final class PinShelf: NSObject, NSWindowDelegate {
     var hasVisibleWindows: Bool { windows.values.contains { $0.isVisible } }
     var onCommand: ((CaptureCommand, CaptureCanvas, NSWindow) -> Void)?
     var report: ((Error) -> Void)?
+    var workspaceTheme: WorkspaceTheme = .native {
+        didSet { for panel in windows.values { panel.applyWorkspaceTheme(workspaceTheme) } }
+    }
 
     init(directory: URL) { archive = PinArchive(directory: directory) }
 
@@ -139,6 +142,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
 
     private func present(_ record: PinRecord, key: Bool) throws {
         let panel = PinPanel(record: record, frame: Self.visibleFrame(record.frame))
+        panel.applyWorkspaceTheme(workspaceTheme)
         panel.delegate = self
         panel.onReport = { [weak self] in self?.report?($0) }
         panel.onChange = { [weak self, weak panel] in
@@ -262,6 +266,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     private var annotationTools: CaptureToolbar?
     private var textView: NSTextView?
     private var file: FileReference?
+    private var workspaceTheme: WorkspaceTheme = .native
 
     override var canBecomeKey: Bool { true }
 
@@ -293,6 +298,16 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
 
     required init?(coder: NSCoder) { nil }
 
+    func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
+        workspaceTheme = theme
+        theme.apply(to: self, opaque: true)
+        annotationTools?.workspaceTheme = theme
+        textView?.backgroundColor = theme.palette?.canvas ?? .textBackgroundColor
+        textView?.textColor = theme.palette?.ink ?? .labelColor
+        if let scroll = textView?.enclosingScrollView { PanelScrollStyling.apply(to: scroll, theme: theme) }
+        bodyView.needsDisplay = true
+    }
+
     func showImage(_ document: MarkupDocument) {
         let canvas = CaptureCanvas(document: document, directEditing: true)
         canvas.changed = { [weak self] in self?.onChange?() }
@@ -321,6 +336,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         bodyView.addSubview(scroll)
         bodyView.body = scroll
         textView = view
+        applyWorkspaceTheme(workspaceTheme)
     }
 
     func showFile(_ file: FileReference) {
@@ -431,6 +447,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
             canvas.defaultSizeChanged = nil
         } else {
             let tools = CaptureToolbar(frame: .zero, embedded: true)
+            tools.workspaceTheme = workspaceTheme
             tools.canvas = canvas
             tools.onCommand = { [weak self, weak canvas] command in
                 guard let self, let canvas else { return }

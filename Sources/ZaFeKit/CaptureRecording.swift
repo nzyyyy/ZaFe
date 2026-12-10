@@ -213,6 +213,8 @@ final class CaptureRecording {
     var hasUnsavedWork: Bool { phase == .recording || phase == .paused || phase == .finishing }
     var systemAudio = true
     var microphone = false
+    var showMouseClicks = false
+    var workspaceTheme: WorkspaceTheme = .native { didSet { workspaceTheme.apply(to: panel) } }
     var message: String?
     var completed: ((URL) -> Void)?
     var canceled: (() -> Void)?
@@ -250,7 +252,7 @@ final class CaptureRecording {
         outline.orderFrontRegardless()
 
         let view = NSHostingView(rootView: RecordingBar(recording: self))
-        let size = CGSize(width: 392, height: 78)
+        let size = RecordingBar.size
         let windowFrame = CGRect(x: frame.minX, y: frame.minY - size.height - 5, width: size.width, height: size.height)
         let panel = CapturePanel(contentRect: PinShelf.visibleFrame(windowFrame), styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
@@ -270,6 +272,7 @@ final class CaptureRecording {
             return true
         }
         self.panel = panel
+        workspaceTheme.apply(to: panel)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(nil)
     }
@@ -305,6 +308,7 @@ final class CaptureRecording {
                 configuration.queueDepth = 5
                 configuration.pixelFormat = kCVPixelFormatType_32BGRA
                 configuration.showsCursor = true
+                configuration.showMouseClicks = showMouseClicks
                 configuration.capturesAudio = systemAudio
                 configuration.excludesCurrentProcessAudio = true
                 configuration.sampleRate = 48_000
@@ -411,9 +415,11 @@ final class CaptureRecording {
 }
 
 private struct RecordingBar: View {
+    static let size = CGSize(width: 460, height: 78)
     @Bindable var recording: CaptureRecording
 
     var body: some View {
+        let theme = recording.workspaceTheme
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 switch recording.phase {
@@ -421,6 +427,8 @@ private struct RecordingBar: View {
                     Toggle("系统声", isOn: $recording.systemAudio)
                         .disabled(recording.phase == .starting)
                     Toggle("麦克风", isOn: $recording.microphone)
+                        .disabled(recording.phase == .starting)
+                    Toggle("显示点击", isOn: $recording.showMouseClicks)
                         .disabled(recording.phase == .starting)
                     Spacer()
                     Button("取消") { recording.cancel() }
@@ -445,7 +453,10 @@ private struct RecordingBar: View {
             }
         }
         .padding(12)
-        .frame(width: 392, height: 78)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(theme == .native ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(theme.surface),
+                    in: RoundedRectangle(cornerRadius: theme.panelRadius))
+        .overlay { RoundedRectangle(cornerRadius: theme.panelRadius).strokeBorder(theme.line).allowsHitTesting(false) }
+        .workspaceTheme(theme)
     }
 }

@@ -10,6 +10,10 @@ final class CaptureOptions: NSViewController {
     private var picker: ((CaptureOptions) -> Void)?
     private weak var popover: NSPopover?
     var document: MarkupDocument?
+    var workspaceTheme: WorkspaceTheme = .native {
+        didSet { if isViewLoaded { applyTheme() } }
+    }
+    private static let headingID = NSUserInterfaceItemIdentifier("WorkspaceAnnotationHeading")
 
     init(inspector: Bool = false, maximumHeight: CGFloat = 420, build: @escaping (CaptureOptions) -> Void) {
         self.inspector = inspector
@@ -28,7 +32,6 @@ final class CaptureOptions: NSViewController {
 
     override func loadView() {
         let scroll = NSScrollView()
-        if inspector { scroll.appearance = NSAppearance(named: .darkAqua) }
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         rows.orientation = .vertical
@@ -37,6 +40,7 @@ final class CaptureOptions: NSViewController {
         rows.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
         scroll.documentView = rows
         view = scroll
+        applyTheme()
         rebuild()
     }
 
@@ -60,6 +64,7 @@ final class CaptureOptions: NSViewController {
         popover?.contentSize = preferredContentSize
         if let scroll = view as? NSScrollView {
             scroll.hasVerticalScroller = needsScroller
+            PanelScrollStyling.apply(to: scroll, theme: workspaceTheme)
             scroll.tile()
             let clip = scroll.contentView
             let y = rows.isFlipped ? 0 : max(0, rows.frame.height - clip.bounds.height)
@@ -71,9 +76,21 @@ final class CaptureOptions: NSViewController {
     func heading(_ title: String) {
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = CaptureStylePreview.accent
+        label.identifier = Self.headingID
+        label.textColor = workspaceTheme.palette?.accent ?? CaptureStylePreview.accent
         rows.addArrangedSubview(label)
         rows.setCustomSpacing(7, after: label)
+    }
+
+    private func applyTheme() {
+        let theme = workspaceTheme
+        view.appearance = (theme.appearanceName ?? (inspector ? .darkAqua : nil)).flatMap(NSAppearance.init(named:))
+        view.wantsLayer = true
+        view.layer?.backgroundColor = theme.palette?.canvas.cgColor
+        if let scroll = view as? NSScrollView { PanelScrollStyling.apply(to: scroll, theme: theme) }
+        for label in rows.arrangedSubviews.compactMap({ $0 as? NSTextField }) where label.identifier == Self.headingID {
+            label.textColor = theme.palette?.accent ?? CaptureStylePreview.accent
+        }
     }
 
     func gallery(_ title: String, choices: [CaptureStyleChoice], selected: Int? = nil, action: @escaping (Int) -> Void) {

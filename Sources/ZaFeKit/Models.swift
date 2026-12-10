@@ -286,6 +286,8 @@ final class AppSettings {
     var hotKeyCode: UInt32 { didSet { defaults.set(Int(hotKeyCode), forKey: "hotKeyCode") } }
     var hotKeyModifiers: UInt32 { didSet { defaults.set(Int(hotKeyModifiers), forKey: "hotKeyModifiers") } }
     var hotKeyLabel: String { didSet { defaults.set(hotKeyLabel, forKey: "hotKeyLabel") } }
+    var workspaceLayout: WorkspaceLayout { didSet { defaults.set(workspaceLayout.rawValue, forKey: "workspaceLayout") } }
+    var workspaceTheme: WorkspaceTheme { didSet { defaults.set(workspaceTheme.rawValue, forKey: "workspaceTheme") } }
     var quickPanelTransparency: Double { didSet { defaults.set(quickPanelTransparency, forKey: "quickPanelTransparency") } }
     /// 玻璃之上保底遮罩的不透明度。
     var quickPanelScrimOpacity: Double { Self.quickPanelScrimOpacity(for: quickPanelTransparency) }
@@ -322,6 +324,8 @@ final class AppSettings {
         hotKeyCode = UInt32(clamping: defaults.object(forKey: "hotKeyCode") == nil ? 49 : defaults.integer(forKey: "hotKeyCode"))
         hotKeyModifiers = UInt32(clamping: defaults.object(forKey: "hotKeyModifiers") == nil ? 6144 : defaults.integer(forKey: "hotKeyModifiers"))
         hotKeyLabel = defaults.string(forKey: "hotKeyLabel") ?? "⌃⌥Space"
+        workspaceLayout = defaults.string(forKey: "workspaceLayout").flatMap(WorkspaceLayout.init(rawValue:)) ?? .columns
+        workspaceTheme = defaults.string(forKey: "workspaceTheme").flatMap(WorkspaceTheme.init(rawValue:)) ?? .native
         captureShortcuts = defaults.data(forKey: "captureShortcuts")
             .flatMap { try? JSONDecoder().decode([UInt32: HotKeyCombination].self, from: $0) } ?? [:]
         translationShortcuts = defaults.data(forKey: "translationShortcuts")

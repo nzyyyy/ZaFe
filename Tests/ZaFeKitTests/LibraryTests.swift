@@ -297,6 +297,74 @@ struct LibraryTests {
         #expect(AppSettings(defaults: defaults).quickPanelTransparency == 0.65)
     }
 
+    @Test func workspaceAppearancePreferencesRoundTripIndependently() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.workspaceTheme == .native)
+        #expect(settings.workspaceLayout == .columns)
+        for layout in WorkspaceLayout.allCases {
+            settings.workspaceLayout = layout
+            for theme in WorkspaceTheme.allCases {
+                settings.workspaceTheme = theme
+                let restored = AppSettings(defaults: defaults)
+                #expect(restored.workspaceLayout == layout)
+                #expect(restored.workspaceTheme == theme)
+            }
+        }
+        defaults.set("unrecognized", forKey: "workspaceTheme")
+        defaults.set("unknown-layout", forKey: "workspaceLayout")
+        #expect(AppSettings(defaults: defaults).workspaceTheme == .native)
+        #expect(AppSettings(defaults: defaults).workspaceLayout == .columns)
+    }
+
+    @Test func switchingWorkspaceAppearancePreservesSelectionAndSavesNote() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store(inMemory: false)
+        let pasteboard = NSPasteboard(name: .init("ZaFeWorkspaceTests-" + UUID().uuidString))
+        let controller = AppController(store: store, settings: library.settings, pasteboard: pasteboard)
+        defer { controller.stop() }
+        let note = try #require(store.newNote())
+        let another = try #require(store.newNote())
+        controller.mainFilter = .notes
+        controller.mainQuery = "样例"
+        controller.mainSelection = note.id
+        controller.mainSelectedIDs.insert(another.id)
+        controller.quickQuery = "最近"
+        controller.quickSelection = another.id
+        store.updateNote(note, title: "样例", body: "保留这段编辑")
+
+        controller.changeWorkspaceLayout(.stack)
+        controller.changeWorkspaceTheme(.blueprint)
+
+        #expect(controller.mainFilter == .notes)
+        #expect(controller.mainQuery == "样例")
+        #expect(controller.mainSelection == note.id)
+        #expect(controller.mainSelectedIDs == [note.id, another.id])
+        #expect(controller.quickQuery == "最近")
+        #expect(controller.quickSelection == another.id)
+        #expect(library.settings.workspaceLayout == .stack)
+        #expect(library.settings.workspaceTheme == .blueprint)
+        let reloaded = try library.store(inMemory: false)
+        #expect(reloaded.records.first { $0.id == note.id }?.body == "保留这段编辑")
+    }
+
+    @Test func workspaceNoteHeightExpandsAndReflowsForEveryTheme() {
+        let editor = NoteTextView(frame: .zero)
+        editor.font = .systemFont(ofSize: 14)
+        editor.textContainer?.widthTracksTextView = false
+        editor.textContainer?.heightTracksTextView = false
+        editor.textContainer?.containerSize = NSSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
+        for theme in WorkspaceTheme.allCases {
+            editor.workspaceTheme = theme
+            editor.string = "短便签"
+            #expect(editor.measuredHeight(forWidth: 330) == 140)
+            editor.string = String(repeating: "需要折行的文本和附件下方的内容。", count: 35) + "\n\n"
+            let wide = editor.measuredHeight(forWidth: 330)
+            #expect(wide > 140)
+            #expect(editor.measuredHeight(forWidth: 210) > wide)
+        }
+    }
+
     @Test func quickPanelScrimTracksTransparency() {
         func scrim(_ value: Double) -> Double { AppSettings.quickPanelScrimOpacity(for: value) }
         #expect(abs(scrim(0) - 0.90) < 0.001)

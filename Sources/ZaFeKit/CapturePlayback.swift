@@ -174,6 +174,7 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
     var start = 0.0
     var end = 0.0
     var format: RecordingFormat = .mp4
+    var workspaceTheme: WorkspaceTheme = .native { didSet { workspaceTheme.apply(to: window, opaque: true) } }
     var message: String?
     private(set) var exporting = false
     private(set) var lastExport: URL?
@@ -199,6 +200,7 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentView = view
+        workspaceTheme.apply(to: window, opaque: true)
         window.center()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -293,6 +295,7 @@ private struct RecordingPlaybackView: View {
     @Bindable var playback: RecordingPlayback
 
     var body: some View {
+        let theme = playback.workspaceTheme
         VStack(alignment: .leading, spacing: 12) {
             VideoPlayer(player: playback.player)
                 .background(.black)
@@ -326,7 +329,10 @@ private struct RecordingPlaybackView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(playback.duration < 0.01 || playback.exporting)
             }
-        }.padding(16)
+        }
+        .padding(16)
+        .background(theme.canvas)
+        .workspaceTheme(theme)
     }
 
     private func stamp(_ seconds: Double) -> some View {

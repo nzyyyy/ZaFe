@@ -31,6 +31,23 @@ final class DesktopFloatingBall: NSPanel {
     private var press: (pointer: CGPoint, center: CGPoint)?
     private var moved = false
 
+    func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
+        theme.apply(to: self)
+        let palette = theme.palette
+        surface.wantsLayer = true
+        surface.layer?.masksToBounds = true
+        let radius = theme == .native || theme == .geometry ? Self.diameter / 2 : theme.panelRadius
+        surface.layer?.cornerRadius = radius
+        surface.layer?.backgroundColor = palette?.surface.cgColor
+        surface.layer?.borderColor = palette?.line.cgColor
+        surface.layer?.borderWidth = palette == nil ? 0 : 1
+        (contentView as? NSGlassEffectView)?.cornerRadius = radius
+        handle.contentTintColor = palette?.accent
+        countdown.contentTintColor = palette?.ink
+        dropLabel.textColor = palette?.ink ?? .labelColor
+        for button in tools { button.contentTintColor = palette?.ink }
+    }
+
     init(defaults: UserDefaults) {
         self.defaults = defaults
         if let value = defaults.string(forKey: Self.positionKey) {

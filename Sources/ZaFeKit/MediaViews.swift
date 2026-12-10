@@ -4,6 +4,7 @@ struct ZoomableImageView: View {
     let image: RecordImage
     let detail: String
     @Binding var zoom: CGFloat
+    @Environment(\.workspaceTheme) private var theme
 
     var body: some View {
         GeometryReader { proxy in
@@ -44,9 +45,11 @@ struct ZoomableImageView: View {
             Text("\(image.pixelWidth)×\(image.pixelHeight) · \(detail)")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(WorkspaceControlStyle())
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(.regularMaterial, in: Capsule())
+        .background(theme == .native ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(theme.surface),
+                    in: RoundedRectangle(cornerRadius: theme == .native ? 24 : theme.buttonRadius))
+        .overlay { RoundedRectangle(cornerRadius: theme == .native ? 24 : theme.buttonRadius).strokeBorder(theme.line).allowsHitTesting(false) }
         .padding(12)
         .frame(maxWidth: .infinity)
     }
@@ -116,29 +119,32 @@ struct NoteAttachmentPreviewView: View {
     }
 
     var body: some View {
+        let theme = store.settings.workspaceTheme
         ZStack {
-            Color.black.ignoresSafeArea()
+            (theme == .native ? Color.black : theme.canvas).ignoresSafeArea()
             if let loaded {
                 ZoomableImageView(image: loaded, detail: ByteCountFormatter.string(fromByteCount: Int64(metadata.byteCount), countStyle: .file), zoom: $zoom)
             } else if failed {
                 ContentUnavailableView("找不到图片", systemImage: "photo.badge.exclamationmark")
             } else {
-                ProgressView().tint(.white)
+                ProgressView().tint(theme == .native ? .white : theme.accent)
             }
             VStack {
                 HStack {
-                    Button { onClose() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 24)) }
-                        .buttonStyle(.borderless).foregroundStyle(.white.opacity(0.85))
+                    Button { onClose() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 20)) }
+                        .buttonStyle(WorkspaceControlStyle())
                         .help("关闭").accessibilityLabel("关闭图片预览")
                     Spacer()
-                    Text(metadata.originalName).font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    Text(metadata.originalName).font(theme.titleFont(14)).foregroundStyle(theme == .native ? .white : theme.chromeInk).lineLimit(1)
                     Spacer()
                     Color.clear.frame(width: 24, height: 24)
                 }.padding(16)
+                    .background(theme == .native ? .clear : theme.chrome)
                 Spacer()
             }
         }
-        .colorScheme(.dark)
+        .preferredColorScheme(theme == .native || theme.appearanceName == .darkAqua ? .dark : .light)
+        .workspaceTheme(theme)
         .task(id: metadata.id.uuidString + "-\(decodeSize)") { await load() }
     }
 

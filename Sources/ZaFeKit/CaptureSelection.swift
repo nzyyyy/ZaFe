@@ -119,6 +119,9 @@ final class CaptureSelection: NSView {
     private var copyAfterSnapshot = false
     private var tracking: NSTrackingArea?
     private var toolbar: CaptureToolbar?
+    var workspaceTheme: WorkspaceTheme = .native {
+        didSet { toolbar?.workspaceTheme = workspaceTheme; needsDisplay = true }
+    }
     private let captureDate = Date()
     var isCurrentDisplay = false { didSet { needsDisplay = true } }
     var showsEntryHint: Bool {
@@ -222,12 +225,21 @@ final class CaptureSelection: NSView {
         NSColor.black.withAlphaComponent(0.37).setFill()
         mask.fill()
         if let active {
-            NSColor.controlAccentColor.setStroke()
+            let outlineColor = workspaceTheme.palette?.accent ?? .controlAccentColor
+            outlineColor.setStroke()
             let lineWidth: CGFloat = 3
             let frame = active.insetBy(dx: -0.5, dy: -0.5)
             let outline = NSBezierPath(rect: frame.intersection(bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)))
             outline.lineWidth = lineWidth
             outline.stroke()
+            if workspaceTheme == .blueprint, selection != nil {
+                outlineColor.setFill()
+                for x in [frame.minX, frame.maxX] where x >= bounds.minX + 3 && x <= bounds.maxX - 3 {
+                    for y in [frame.minY, frame.maxY] where y >= bounds.minY + 3 && y <= bounds.maxY - 3 {
+                        NSRect(x: x - 3, y: y - 3, width: 6, height: 6).fill()
+                    }
+                }
+            }
         }
         if showsEntryHint { drawEntryHint() }
     }
@@ -417,6 +429,7 @@ final class CaptureSelection: NSView {
         view.frame = rect
         view.captureDate = captureDate
         let toolbar = CaptureToolbar(frame: bounds)
+        toolbar.workspaceTheme = workspaceTheme
         toolbar.onCommand = { [weak self] in self?.onCommand?($0) }
         toolbar.onCancel = { [weak self] in self?.onCancel?() }
         addSubview(view)

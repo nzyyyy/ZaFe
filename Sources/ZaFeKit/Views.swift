@@ -9,6 +9,8 @@ private enum Appearance {
 }
 
 private extension LibraryFilter {
+    static let workspaceFilters: [Self] = [.all, .clipboard, .files, .notes, .favorites, .trash]
+
     var emptyTitle: String {
         switch self {
         case .all: "留住有用的内容"
@@ -121,6 +123,7 @@ struct RecordRow: View {
     let record: LibraryRecord
     let store: LibraryStore
     var compact = false
+    @Environment(\.workspaceTheme) private var theme
     @State private var thumbnail: RecordImage?
     @State private var filePresentation: FileRowPresentation?
 
@@ -129,25 +132,35 @@ struct RecordRow: View {
             recordIcon
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
-                    Text(record.displayTitle).font(.body.weight(.medium)).lineLimit(1)
-                    if record.isFavorite { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.secondary) }
+                    Text(record.displayTitle).font(.body.weight(.medium)).foregroundStyle(theme.ink).lineLimit(1)
+                    if record.isFavorite { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(theme.muted) }
                 }
                 Text(subtitle)
-                    .font(.callout).foregroundStyle(.secondary).lineLimit(compact ? 1 : 2)
+                    .font(.callout).foregroundStyle(theme.muted).lineLimit(compact ? 1 : 2)
             }
             Spacer(minLength: 3)
             if !compact {
                 Text(record.touchedAt, format: .dateTime.month(.twoDigits).day(.twoDigits))
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(theme.muted)
             }
         }
-        .padding(.vertical, compact ? 5 : 8)
+        .padding(.vertical, compact ? min(5, theme.rowPadding) : theme.rowPadding)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var recordIcon: some View {
-        if record.kind == .image {
+        if theme == .geometry && record.kind == .text {
+            WorkspaceTriangle().fill(Color(nsColor: WorkspaceTheme.Palette.color(0xffe274)))
+                .overlay(alignment: .bottom) {
+                    Image(systemName: record.kind.symbol).font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.ink).padding(.bottom, 5)
+                }
+                .frame(width: Appearance.iconSize, height: Appearance.iconSize)
+                .accessibilityHidden(true)
+        } else if theme == .pixel || theme == .geometry {
+            icon { WorkspaceRecordIcon(theme: theme, kind: record.kind) }
+        } else if record.kind == .image {
             icon {
                 if let thumbnail {
                     Image(decorative: thumbnail.image, scale: 1).resizable().scaledToFill()
@@ -172,12 +185,20 @@ struct RecordRow: View {
     }
 
     private func icon<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: Appearance.corner).fill(.quaternary.opacity(0.8))
+        let isCircle = theme == .geometry && record.kind == .note
+        let radius = isCircle ? Appearance.iconSize / 2 : theme == .native ? Appearance.corner : theme.buttonRadius
+        let shape = RoundedRectangle(cornerRadius: radius)
+        let fill = theme == .geometry ? (record.kind == .image ? Color(nsColor: WorkspaceTheme.Palette.color(0xad2a31)) : theme.accent)
+            : theme.palette.map { Color(nsColor: $0.control) } ?? Color.primary.opacity(0.08)
+        return ZStack {
+            shape.fill(fill)
+            if theme == .pixel || theme == .blueprint || theme == .comic || theme == .deco {
+                shape.strokeBorder(theme.line, style: StrokeStyle(lineWidth: theme == .deco ? 2 : 1, dash: theme == .blueprint ? [2, 2] : []))
+            }
             content()
         }
         .frame(width: Appearance.iconSize, height: Appearance.iconSize)
-        .clipShape(RoundedRectangle(cornerRadius: Appearance.corner))
+        .clipShape(shape)
         .accessibilityHidden(true)
     }
 
@@ -369,6 +390,7 @@ struct QuickPanelView: View {
     @State private var dropTargeted = false
     @State private var hoveredFilter: LibraryFilter?
     @State private var hoveredRowID: UUID?
+    private var theme: WorkspaceTheme { controller.settings.workspaceTheme }
 
     var body: some View {
         let record = controller.quickDetail
@@ -379,8 +401,8 @@ struct QuickPanelView: View {
                         .help("返回列表 Esc")
                         .modifier(PanelHover())
                 } else {
-                    Image(systemName: "square.stack.3d.up").font(.system(size: 17, weight: .medium))
-                    Text("ZaFe").font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "square.stack.3d.up").font(.system(size: 17, weight: .medium)).foregroundStyle(theme.chromeInk)
+                    Text("ZaFe").font(theme.titleFont(15)).foregroundStyle(theme.chromeInk)
                 }
                 Spacer()
                 if record != nil {
@@ -399,13 +421,14 @@ struct QuickPanelView: View {
                     .help("打开管理窗口").accessibilityLabel("打开管理窗口")
                     .modifier(PanelHover())
             }
-            .buttonStyle(.borderless).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 9)
+            .buttonStyle(WorkspaceControlStyle()).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 9)
+            .background(theme == .native ? .clear : theme.chrome)
             appearanceControls
 
             ZStack {
                 if let record {
                     VStack(spacing: 0) {
-                        Divider()
+                        WorkspaceDivider()
                         RecordDetailView(record: record, controller: controller, origin: .quickPanel, showsBackground: false)
                             .id(record.id)
                         StatusArea(controller: controller)
@@ -421,7 +444,8 @@ struct QuickPanelView: View {
         .frame(minWidth: QuickPanel.minimumSize.width, maxWidth: .infinity,
                minHeight: QuickPanel.minimumSize.height, maxHeight: .infinity)
         .environment(\.quickPanelHover, true)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : controller.settings.quickPanelScrimOpacity))
+        .background(theme == .native ? theme.surface.opacity(reduceTransparency ? 1 : controller.settings.quickPanelScrimOpacity) : theme.canvas)
+        .workspaceTheme(theme)
         .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 2).padding(6).allowsHitTesting(false) } }
         .fileDropDestination(controller: controller, origin: .quickPanel, isTargeted: $dropTargeted)
         .deletionConfirmation(controller: controller, origin: .quickPanel)
@@ -456,21 +480,25 @@ struct QuickPanelView: View {
         @Bindable var settings = controller.settings
         if controller.isAdjustingPanelAppearance {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    Text("通透度").font(.system(size: 12))
-                    Slider(value: $settings.quickPanelTransparency, in: 0...AppSettings.maximumQuickPanelTransparency)
-                        .disabled(reduceTransparency)
-                        .accessibilityLabel("通透度")
-                        .accessibilityValue(controller.settings.quickPanelTransparency.formatted(.percent.precision(.fractionLength(0))))
-                    Text(controller.settings.quickPanelTransparency, format: .percent.precision(.fractionLength(0)))
-                        .font(.system(size: 12)).monospacedDigit().frame(width: 38, alignment: .trailing)
-                }
-                if reduceTransparency {
-                    Text("系统已开启“减少透明度”，暂时使用实色背景。")
-                        .font(.caption).foregroundStyle(.secondary)
+                WorkspaceAppearancePickers(controller: controller).pickerStyle(.menu)
+                if theme == .native {
+                    HStack(spacing: 12) {
+                        Text("通透度").font(.system(size: 12))
+                        Slider(value: $settings.quickPanelTransparency, in: 0...AppSettings.maximumQuickPanelTransparency)
+                            .disabled(reduceTransparency)
+                            .accessibilityLabel("通透度")
+                            .accessibilityValue(controller.settings.quickPanelTransparency.formatted(.percent.precision(.fractionLength(0))))
+                        Text(controller.settings.quickPanelTransparency, format: .percent.precision(.fractionLength(0)))
+                            .font(.system(size: 12)).monospacedDigit().frame(width: 38, alignment: .trailing)
+                    }
+                    if reduceTransparency {
+                        Text("系统已开启“减少透明度”，暂时使用实色背景。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
-            .padding(.horizontal, 16).padding(.bottom, 12)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(theme.surface)
         }
     }
 
@@ -512,11 +540,7 @@ struct QuickPanelView: View {
         }
         .tag(record.id)
         .contentShape(Rectangle())
-        .listRowBackground(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color.primary.opacity(hoveredRowID == record.id && !isSelected ? 0.05 : 0))
-                .padding(.horizontal, 4)
-        )
+        .listRowBackground(WorkspaceRowFill(theme: theme, selected: isSelected, hovered: hoveredRowID == record.id))
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.12)) {
                 if hovering { hoveredRowID = record.id }
@@ -540,7 +564,7 @@ struct QuickPanelView: View {
                         .modifier(PanelHover())
                 }
             }
-            .padding(11).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            .padding(11).modifier(WorkspaceFieldSurface())
             .padding(.horizontal, 16)
 
             HStack(spacing: 4) {
@@ -556,9 +580,9 @@ struct QuickPanelView: View {
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
                         .padding(.horizontal, 9).padding(.vertical, 6)
                         .background(selected
-                                    ? AnyShapeStyle(Color.accentColor.opacity(0.16))
+                                    ? AnyShapeStyle(theme.selection)
                                     : AnyShapeStyle(Color.primary.opacity(hoveredFilter == filter ? 0.06 : 0)),
-                                    in: Capsule())
+                                    in: RoundedRectangle(cornerRadius: theme.buttonRadius))
                     }.buttonStyle(.plain)
                         .accessibilityLabel(count > 0 ? "\(filter.label)，\(count) 项" : filter.label)
                         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -640,86 +664,24 @@ struct ManagerView: View {
     var body: some View {
         let records = controller.mainRecords
         let visibleIDs = records.map(\.id)
-        NavigationSplitView {
-            VStack(spacing: 12) {
-                HStack(spacing: 10) {
-                    Image(systemName: "square.stack.3d.up.fill").font(.system(size: 23)).foregroundStyle(.secondary)
-                    Text("ZaFe").font(.system(size: 20, weight: .semibold))
-                    Spacer()
-                }.padding(.horizontal, 18).padding(.top, 22).padding(.bottom, 8)
-                List(selection: $controller.mainFilter) {
-                    Section {
-                        ForEach([LibraryFilter.all, .clipboard, .files, .notes]) { filter in sidebarRow(filter) }
-                    }
-                    Section {
-                        sidebarRow(.favorites)
-                        sidebarRow(.trash)
-                    }
-                }.listStyle(.sidebar)
-                HStack {
-                    Button { controller.showSettings() } label: { Image(systemName: "gearshape") }.help("设置").accessibilityLabel("设置")
-                    Spacer()
-                    Text("仅在本机").font(.subheadline).foregroundStyle(.secondary)
-                }.buttonStyle(.borderless).padding(16)
-            }.navigationSplitViewColumnWidth(min: 166, ideal: 184, max: 220)
-        } content: {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索", text: $controller.mainQuery).textFieldStyle(.plain).accessibilityLabel("搜索内容库")
-                    if !controller.mainQuery.isEmpty {
-                        Button { controller.mainQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(.tertiary).accessibilityLabel("清除搜索")
-                    }
-                }.padding(11).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8)).padding(12)
-                HStack {
-                    Text((controller.mainFilter ?? .all).label).font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    if controller.mainFilter == .trash, !records.isEmpty {
-                        Toggle("全选", sources: records.map { trashCheck(for: $0.id) }, isOn: \.self)
-                            .toggleStyle(.checkbox)
-                            .font(.system(size: 12))
-                    }
-                    Text("\(records.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                }.padding(.horizontal, 16).padding(.bottom, 10)
-                Divider()
-                if records.isEmpty {
-                    ContentUnavailableView {
-                        Label(controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).emptyTitle : "没有找到记录",
-                              systemImage: controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).symbol : "magnifyingglass")
-                    } description: {
-                        Text(controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).emptyDescription : "尝试其他关键词，或清除搜索。")
-                    } actions: {
-                        if !controller.mainQuery.isEmpty {
-                            Button("清除搜索") { controller.mainQuery = "" }
-                        } else if controller.mainFilter == .notes {
-                            Button("新建便签") { controller.newNote(origin: .manager) }
-                        } else if controller.mainFilter == .files {
-                            Button("添加文件") { controller.chooseFiles(origin: .manager) }
-                        } else if controller.mainFilter != .all && controller.mainFilter != .trash {
-                            Button("查看全部") { controller.mainFilter = .all }
-                        }
-                    }
-                    .frame(maxHeight: .infinity)
-                } else if controller.mainFilter == .trash {
-                    List(records, selection: $trashDetailSelection) { record in
-                        trashRow(record, visibleIDs: visibleIDs).tag(record.id)
-                    }
-                    .listStyle(.inset).scrollContentBackground(.hidden)
-                } else {
-                    List(records, selection: $controller.mainSelectedIDs) { record in
-                        managerRecordRow(record)
-                    }.listStyle(.inset).scrollContentBackground(.hidden)
-                    // Avoid diffing hundreds of unrelated rows when changing filters.
-                    .id(controller.mainFilter)
+        VStack(spacing: 0) {
+            managerHeader
+            WorkspaceDivider()
+            if controller.settings.workspaceLayout == .stack {
+                VSplitView {
+                    managerRecords(records, visibleIDs: visibleIDs).frame(minHeight: 185, idealHeight: 258)
+                    managerDetail(records: records, visibleIDs: visibleIDs).frame(minHeight: 240)
                 }
-                StatusArea(controller: controller)
+            } else {
+                HSplitView {
+                    if controller.settings.workspaceLayout == .columns { managerSidebar }
+                    managerRecords(records, visibleIDs: visibleIDs).frame(minWidth: 240, idealWidth: 335, maxWidth: 510)
+                    managerDetail(records: records, visibleIDs: visibleIDs).frame(minWidth: 275)
+                }
             }
-            .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 430)
-        } detail: {
-            managerDetail(records: records, visibleIDs: visibleIDs)
         }
-        .navigationTitle("ZaFe")
+        .background(theme.canvas)
+        .workspaceTheme(theme)
         .onAppear { controller.reconcileMainSelection() }
         .onChange(of: visibleIDs) { _, visibleIDs in
             checkedTrashIDs.formIntersection(visibleIDs)
@@ -741,20 +703,126 @@ struct ManagerView: View {
                             titleVisibility: .visible, presenting: pendingTrashDeletion) { ids in
             Button("彻底删除", role: .destructive) { controller.store.permanentlyDeleteTrashed(ids) }
         }
-        .toolbar {
-            ToolbarItemGroup {
-                AddFilesMenu(controller: controller, origin: .manager)
-                Button { controller.newNote(origin: .manager) } label: { Label("新建便签", systemImage: "square.and.pencil") }
-                    .help("新建便签 ⌘N")
-            }
-        }
         .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 2).padding(6).allowsHitTesting(false) } }
         .fileDropDestination(controller: controller, origin: .manager, isTargeted: $dropTargeted)
         .deletionConfirmation(controller: controller, origin: .manager)
     }
 
+    private var theme: WorkspaceTheme { controller.settings.workspaceTheme }
+
+    private var managerHeader: some View {
+        HStack(spacing: 10) {
+            Label("ZaFe · 内容库", systemImage: "square.stack.3d.up")
+                .font(theme.titleFont(15))
+                .foregroundStyle(theme.chromeInk)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            AddFilesMenu(controller: controller, origin: .manager)
+            Button("新建便签", systemImage: "square.and.pencil") { controller.newNote(origin: .manager) }
+                .help("新建便签 ⌘N")
+            Menu("外观与布局", systemImage: "slider.horizontal.3") {
+                WorkspaceAppearancePickers(controller: controller, includesLayout: true)
+            }
+            Button("设置", systemImage: "gearshape") { controller.showSettings() }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(WorkspaceControlStyle())
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(theme.chrome)
+    }
+
+    private var managerSidebar: some View {
+        VStack(spacing: 8) {
+            List(selection: $controller.mainFilter) {
+                Section {
+                    ForEach([LibraryFilter.all, .clipboard, .files, .notes]) { filter in sidebarRow(filter) }
+                } header: { Text("内容库").foregroundStyle(theme.muted) }
+                Section {
+                    sidebarRow(.favorites)
+                    sidebarRow(.trash)
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            Label("仅在本机", systemImage: "checkmark.shield")
+                .font(.caption).foregroundStyle(theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 15).padding(.bottom, 12)
+        }
+        .background { WorkspaceRailSurface(theme: theme) }
+        .frame(minWidth: 144, idealWidth: 172, maxWidth: 220)
+    }
+
+    private func managerRecords(_ records: [LibraryRecord], visibleIDs: [UUID]) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索", text: $controller.mainQuery).textFieldStyle(.plain).accessibilityLabel("搜索内容库")
+                if !controller.mainQuery.isEmpty {
+                    Button { controller.mainQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.tertiary).accessibilityLabel("清除搜索")
+                }
+                if controller.settings.workspaceLayout != .columns {
+                    Picker("分类", selection: $controller.mainFilter) {
+                        ForEach(LibraryFilter.workspaceFilters) { filter in
+                            Label(filter.label, systemImage: filter.symbol).tag(Optional(filter))
+                        }
+                    }
+                    .labelsHidden().fixedSize()
+                    .accessibilityLabel("记录分类")
+                }
+            }
+            .padding(10).modifier(WorkspaceFieldSurface()).padding(12)
+            HStack {
+                Text((controller.mainFilter ?? .all).label).font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if controller.mainFilter == .trash, !records.isEmpty {
+                    Toggle("全选", sources: records.map { trashCheck(for: $0.id) }, isOn: \.self)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12))
+                }
+                Text("\(records.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }.padding(.horizontal, 16).padding(.bottom, 10)
+            WorkspaceDivider()
+            if records.isEmpty {
+                ContentUnavailableView {
+                    Label(controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).emptyTitle : "没有找到记录",
+                          systemImage: controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).symbol : "magnifyingglass")
+                } description: {
+                    Text(controller.mainQuery.isEmpty ? (controller.mainFilter ?? .all).emptyDescription : "尝试其他关键词，或清除搜索。")
+                } actions: {
+                    if !controller.mainQuery.isEmpty {
+                        Button("清除搜索") { controller.mainQuery = "" }
+                    } else if controller.mainFilter == .notes {
+                        Button("新建便签") { controller.newNote(origin: .manager) }
+                    } else if controller.mainFilter == .files {
+                        Button("添加文件") { controller.chooseFiles(origin: .manager) }
+                    } else if controller.mainFilter != .all && controller.mainFilter != .trash {
+                        Button("查看全部") { controller.mainFilter = .all }
+                    }
+                }
+                .frame(maxHeight: .infinity)
+            } else if controller.mainFilter == .trash {
+                List(records, selection: $trashDetailSelection) { record in
+                    trashRow(record, visibleIDs: visibleIDs).tag(record.id)
+                }
+                .listStyle(.inset).scrollContentBackground(.hidden)
+            } else {
+                List(records, selection: $controller.mainSelectedIDs) { record in
+                    managerRecordRow(record)
+                }.listStyle(.inset).scrollContentBackground(.hidden)
+                // Avoid diffing hundreds of unrelated rows when changing filters.
+                .id(controller.mainFilter)
+            }
+            StatusArea(controller: controller)
+        }
+        .background(theme == .paper || theme == .geometry ? theme.canvas : theme.surface)
+    }
+
     @ViewBuilder private func managerRecordRow(_ record: LibraryRecord) -> some View {
         let row = RecordRow(record: record, store: controller.store).tag(record.id)
+            .listRowBackground(WorkspaceRowFill(theme: theme, selected: controller.mainSelectedIDs.contains(record.id),
+                                                 multi: controller.mainSelectedIDs.count > 1))
             .contextMenu { RecordMenu(record: record, controller: controller, origin: .manager) }
         let drag = RecordDrag(record: record, controller: controller, delaysPrimaryMouseButtonEvents: false)
         if record.kind == .note { row }
@@ -859,6 +927,8 @@ struct ManagerView: View {
     private func sidebarRow(_ filter: LibraryFilter) -> some View {
         Label(filter.label, systemImage: filter.symbol).tag(filter)
             .padding(.vertical, 3)
+            .foregroundStyle(theme.ink)
+            .listRowBackground(WorkspaceRowFill(theme: theme, selected: controller.mainFilter == filter))
     }
 }
 
@@ -869,6 +939,7 @@ struct RecordDetailView: View {
     var showsBackground = true
     @State private var confirmPermanentDelete = false
     @State private var noteEditor = NoteEditorController()
+    @Environment(\.workspaceTheme) private var theme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -918,8 +989,9 @@ struct RecordDetailView: View {
                         .help(record.deletionTitle).accessibilityLabel(record.deletionTitle)
                         .modifier(PanelHover())
                 }
-            }.buttonStyle(.borderless).padding(.horizontal, 24).padding(.vertical, 17)
-            Divider()
+            }.buttonStyle(WorkspaceControlStyle()).padding(.horizontal, 17).padding(.vertical, 10)
+                .background(theme == .native ? .clear : theme.surface)
+            WorkspaceDivider()
             if let deletedAt = record.deletedAt {
                 HStack {
                     Image(systemName: "clock")
@@ -928,14 +1000,14 @@ struct RecordDetailView: View {
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.top, 14)
             }
             detailContent.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            Divider()
+            WorkspaceDivider()
             HStack {
                 Text(record.touchedAt, format: .dateTime.year().month().day().hour().minute())
                 Spacer()
                 if record.kind == .note || record.kind == .text { Text("\(record.body.count) 字") }
             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.vertical, 12)
         }
-        .background(showsBackground ? Color(nsColor: .textBackgroundColor) : .clear)
+        .background(showsBackground ? theme.canvas : .clear)
         .confirmationDialog("彻底删除？此操作无法恢复。", isPresented: $confirmPermanentDelete, titleVisibility: .visible) {
             Button("彻底删除", role: .destructive) { controller.store.permanentlyDeleteTrashed([record.id]) }
         }
@@ -944,13 +1016,21 @@ struct RecordDetailView: View {
     @ViewBuilder private var detailContent: some View {
         switch record.kind {
         case .note:
-            VStack(alignment: .leading, spacing: 16) {
-                TextField("标题", text: Binding(get: { record.title }, set: { controller.store.updateNote(record, title: $0) }))
-                    .font(.system(size: 24, weight: .semibold)).textFieldStyle(.plain).disabled(record.deletedAt != nil)
-                    .accessibilityLabel("便签标题")
-                RichNoteEditor(record: record, controller: controller, origin: origin, editor: noteEditor)
-                    .accessibilityLabel("便签正文")
-            }.padding(24)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    TextField("标题", text: Binding(get: { record.title }, set: { controller.store.updateNote(record, title: $0) }))
+                        .font(theme.titleFont(25)).foregroundStyle(theme.ink).textFieldStyle(.plain).disabled(record.deletedAt != nil)
+                        .accessibilityLabel("便签标题")
+                    if theme == .geometry || theme == .deco {
+                        Rectangle().fill(theme.accent).frame(width: 32, height: theme == .geometry ? 4 : 1)
+                            .accessibilityHidden(true)
+                    }
+                    RichNoteEditor(record: record, controller: controller, origin: origin, editor: noteEditor)
+                        .accessibilityLabel("便签正文")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(24)
+            }
         case .text:
             ScrollView {
                 Text(record.body).font(.system(size: 14)).lineSpacing(6).textSelection(.enabled)
@@ -1006,6 +1086,16 @@ struct RecordDetailView: View {
                     .buttonStyle(.link).font(.caption)
             }
         }
+        .padding(12)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.buttonRadius))
+        .overlay { RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.line).allowsHitTesting(false) }
+        .overlay(alignment: .topLeading) {
+            if theme == .collage {
+                Rectangle().fill(Color(nsColor: WorkspaceTheme.Palette.color(0xebd081)))
+                    .frame(width: 38, height: 10).rotationEffect(.degrees(-7)).offset(x: 13, y: -4)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -1014,53 +1104,116 @@ struct SettingsView: View {
     @State private var days = 30
     @State private var count = 1000
     @State private var megabytes = 1000
+    @State private var page = Page.appearance
+
+    private enum Page: String, CaseIterable, Identifiable {
+        case general = "通用", history = "剪贴板历史", capture = "屏幕捕获", translation = "翻译", appearance = "外观"
+        var id: Self { self }
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .history: "clipboard"
+            case .capture: "viewfinder"
+            case .translation: "character.book.closed"
+            case .appearance: "slider.horizontal.3"
+            }
+        }
+    }
 
     var body: some View {
         @Bindable var settings = controller.settings
-        VStack(spacing: 0) {
-            Form {
-                Section("通用") {
-                    LabeledContent("快捷面板") {
-                        HotKeyRecorder(label: controller.settings.hotKeyLabel) { controller.changeHotKey($0) }.frame(width: 160, height: 25)
+        let theme = settings.workspaceTheme
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Page.allCases) { item in
+                    Button {
+                        page = item
+                    } label: {
+                        Label(item.rawValue, systemImage: item.symbol)
+                            .foregroundStyle(theme.ink)
+                            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                            .background { WorkspaceRowFill(theme: theme, selected: page == item) }
                     }
-                    Toggle("登录时启动", isOn: Binding(get: { controller.loginItems.enabled }, set: { controller.loginItems.setEnabled($0) }))
-                    if controller.loginItems.needsApproval {
-                        Button("在系统设置中允许启动…") { controller.loginItems.openSystemSettings() }
-                    }
-                    if let error = controller.loginItems.error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(page == item ? [.isSelected] : [])
                 }
-                Section("屏幕捕获") {
-                    Toggle("桌面悬浮球", isOn: Binding(get: { controller.settings.desktopFloatingBallEnabled },
-                                                    set: { controller.setDesktopFloatingBallEnabled($0) }))
-                    Toggle("智能选区", isOn: $settings.smartSelectionEnabled)
-                    ForEach(HotKeyAction.captureActions) { action in
-                        LabeledContent(action.title) {
-                            HotKeyRecorder(label: controller.settings.shortcut(for: action).label, actionTitle: action.title) {
-                                controller.changeHotKey($0, for: action)
-                            }.frame(width: 160, height: 25)
+                Spacer()
+            }
+            .padding(10).frame(width: 145)
+            .background { WorkspaceRailSurface(theme: theme) }
+            VStack(spacing: 0) {
+                Label(page.rawValue, systemImage: page.symbol)
+                    .font(theme.titleFont(17)).foregroundStyle(theme.chromeInk)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(13)
+                    .background(theme.chrome)
+                WorkspaceDivider()
+                Form {
+                    switch page {
+                    case .general:
+                        Section("通用") {
+                            LabeledContent("快捷面板") {
+                                HotKeyRecorder(label: controller.settings.hotKeyLabel) { controller.changeHotKey($0) }.frame(width: 160, height: 25)
+                            }
+                            Toggle("登录时启动", isOn: Binding(get: { controller.loginItems.enabled }, set: { controller.loginItems.setEnabled($0) }))
+                            if controller.loginItems.needsApproval {
+                                Button("在系统设置中允许启动…") { controller.loginItems.openSystemSettings() }
+                            }
+                            if let error = controller.loginItems.error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+                        }
+                        Section {
+                            LabeledContent("资料库", value: "本机存储")
+                            Button("在 Finder 中显示资料库") { NSWorkspace.shared.activateFileViewerSelecting([controller.store.directory]) }
+                        }
+                    case .history:
+                        Section("普通剪贴板历史") {
+                            limitField("保留天数", value: $days, suffix: "天")
+                            limitField("最多条目", value: $count, suffix: "条")
+                            limitField("容量上限", value: $megabytes, suffix: "MB")
+                            HStack {
+                                Text("收藏与手动内容不自动清理").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("应用") { applyLimits() }
+                            }
+                        }
+                    case .capture:
+                        Section("屏幕捕获") {
+                            Toggle("桌面悬浮球", isOn: Binding(get: { controller.settings.desktopFloatingBallEnabled },
+                                                            set: { controller.setDesktopFloatingBallEnabled($0) }))
+                            Toggle("智能选区", isOn: $settings.smartSelectionEnabled)
+                            ForEach(HotKeyAction.captureActions) { action in
+                                LabeledContent(action.title) {
+                                    HotKeyRecorder(label: controller.settings.shortcut(for: action).label, actionTitle: action.title) {
+                                        controller.changeHotKey($0, for: action)
+                                    }.frame(width: 160, height: 25)
+                                }
+                            }
+                            Button("截图标注设置…") { controller.captureTools.openAnnotationSettings() }
+                            Button("在系统设置中管理智能选区授权…") { controller.captureTools.openAccessibilitySettings() }
+                        }
+                    case .translation:
+                        TranslationSettingsSections(controller: controller)
+                    case .appearance:
+                        Section {
+                            WorkspaceAppearancePickers(controller: controller, includesLayout: true)
+                            if theme == .native {
+                                LabeledContent("快捷面板通透度") {
+                                    Slider(value: $settings.quickPanelTransparency, in: 0...AppSettings.maximumQuickPanelTransparency)
+                                        .accessibilityLabel("快捷面板通透度")
+                                }
+                            }
                         }
                     }
-                    Button("截图标注设置…") { controller.captureTools.openAnnotationSettings() }
-                    Button("在系统设置中管理智能选区授权…") { controller.captureTools.openAccessibilitySettings() }
                 }
-                TranslationSettingsSections(controller: controller)
-                Section("普通剪贴板历史") {
-                    limitField("保留天数", value: $days, suffix: "天")
-                    limitField("最多条目", value: $count, suffix: "条")
-                    limitField("容量上限", value: $megabytes, suffix: "MB")
-                    HStack {
-                        Text("收藏与手动内容不自动清理").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("应用") { applyLimits() }
-                    }
-                }
-                Section {
-                    LabeledContent("资料库", value: "本机存储")
-                    Button("在 Finder 中显示资料库") { NSWorkspace.shared.activateFileViewerSelecting([controller.store.directory]) }
-                }
-            }.formStyle(.grouped)
-            StatusArea(controller: controller)
-        }.frame(width: 500, height: 460)
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .id(page)
+                StatusArea(controller: controller)
+            }
+            .background(theme.canvas)
+        }
+        .frame(width: 680, height: 520)
+        .workspaceTheme(theme)
         .onAppear {
             days = controller.settings.historyDays
             count = controller.settings.historyCount
@@ -1154,6 +1307,7 @@ struct RichNoteEditor: NSViewRepresentable {
     let controller: AppController
     let origin: OperationOrigin
     let editor: NoteEditorController
+    @Environment(\.workspaceTheme) private var theme
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var isLoading = false
@@ -1161,6 +1315,7 @@ struct RichNoteEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard !isLoading, let textView = notification.object as? NoteTextView,
                   !textView.isLayingOut, !textView.isResizingImage else { return }
+            textView.invalidateIntrinsicContentSize()
             textView.commitDocument()
         }
         func load(_ textView: NoteTextView) {
@@ -1174,12 +1329,8 @@ struct RichNoteEditor: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
-        scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
-        scrollView.borderType = .noBorder
-        let textView = NoteTextView(frame: scrollView.contentView.bounds)
+    func makeNSView(context: Context) -> NoteTextView {
+        let textView = NoteTextView(frame: .zero)
         textView.store = controller.store
         textView.appController = controller
         textView.record = record
@@ -1189,26 +1340,31 @@ struct RichNoteEditor: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.minSize = .zero
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.isVerticallyResizable = true
+        textView.isVerticallyResizable = false
         textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = false
+        textView.textContainer?.heightTracksTextView = false
+        textView.textContainer?.containerSize = NSSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainerInset = .zero
         textView.isRichText = true
         textView.importsGraphics = true
         textView.allowsUndo = true
         textView.drawsBackground = false
+        textView.workspaceTheme = theme
         textView.setAccessibilityLabel("便签正文")
         textView.registerForDraggedTypes([.fileURL, .png, .tiff, .rtfd, .rtf, .string])
         editor.attach(textView)
-        scrollView.documentView = textView
         context.coordinator.load(textView)
-        return scrollView
+        return textView
     }
 
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NoteTextView else { return }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoteTextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        return CGSize(width: width, height: nsView.measuredHeight(forWidth: width))
+    }
+
+    func updateNSView(_ textView: NoteTextView, context: Context) {
+        textView.workspaceTheme = theme
         textView.origin = origin
         editor.attach(textView)
         let signature = Signature(record)
@@ -1349,6 +1505,9 @@ final class NoteTextView: NSTextView {
     var origin: OperationOrigin = .manager
     weak var editorController: NoteEditorController?
     weak var noteCoordinator: RichNoteEditor.Coordinator?
+    var workspaceTheme: WorkspaceTheme = .native {
+        didSet { if workspaceTheme != oldValue { needsDisplay = true } }
+    }
     private(set) var documentLoadFailed = false
     private(set) var isLayingOut = false
     private var hoveredAttachmentID: UUID?
@@ -1365,6 +1524,21 @@ final class NoteTextView: NSTextView {
 
     override func layout() {
         super.layout()
+        refreshAttachmentWidth()
+    }
+
+    func measuredHeight(forWidth width: CGFloat) -> CGFloat {
+        guard let textContainer, let layoutManager else { return 140 }
+        if abs(textContainer.containerSize.width - width) > 0.5 {
+            textContainer.containerSize.width = width
+            refreshAttachmentWidth()
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let textHeight = max(layoutManager.usedRect(for: textContainer).maxY, layoutManager.extraLineFragmentRect.maxY)
+        return max(140, ceil(textHeight + textContainerInset.height * 2 + 4))
+    }
+
+    private func refreshAttachmentWidth() {
         let width = availableWidth
         if abs(width - lastLayoutWidth) > 0.5 {
             lastLayoutWidth = width
@@ -1373,6 +1547,7 @@ final class NoteTextView: NSTextView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if workspaceTheme == .paper { drawPaperLines(in: dirtyRect) }
         super.draw(dirtyRect)
         for (attachment, range) in attachmentItems() {
             let id = attachment.metadata.id
@@ -1391,6 +1566,25 @@ final class NoteTextView: NSTextView {
                 path.stroke()
             }
         }
+    }
+
+    private func drawPaperLines(in dirtyRect: NSRect) {
+        guard let layoutManager, let textContainer, let color = workspaceTheme.palette?.line else { return }
+        let origin = textContainerOrigin
+        let endX = bounds.maxX - origin.x
+        let glyphs = layoutManager.glyphRange(forBoundingRect: dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+        let rules = NSBezierPath()
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, _, _ in
+            // Draw at the TextKit line boundary in document coordinates, including lines containing attachments.
+            let y = origin.y + fragment.maxY - 0.5
+            if y >= dirtyRect.minY && y <= dirtyRect.maxY {
+                rules.move(to: CGPoint(x: origin.x, y: y))
+                rules.line(to: CGPoint(x: endX, y: y))
+            }
+        }
+        color.setStroke()
+        rules.lineWidth = 0.55
+        rules.stroke()
     }
 
     func reloadFromRecord() {
@@ -1468,6 +1662,7 @@ final class NoteTextView: NSTextView {
         isLayingOut = true
         content.addAttribute(.attachment, value: attachment, range: range)
         layoutManager?.invalidateDisplay(forCharacterRange: range)
+        invalidateIntrinsicContentSize()
         needsDisplay = true
         isLayingOut = wasLayingOut
     }

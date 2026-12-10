@@ -8,6 +8,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     private let retryButton = NSButton()
     private let copySelectionButton = NSButton()
     private let copyAllButton = NSButton()
+    private let favoriteButton = NSButton()
     private let recognize: (CGImage) async throws -> CaptureOCRResult
     private let copyText: (String) -> Void
     private let favoriteText: (String) -> Void
@@ -15,6 +16,21 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     private var task: Task<Void, Never>?
     private var requestID: UUID?
     var onClose: (() -> Void)?
+
+    func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
+        theme.apply(to: self, opaque: true)
+        let palette = theme.palette
+        textView.backgroundColor = palette?.canvas ?? .textBackgroundColor
+        textView.textColor = palette?.ink ?? .labelColor
+        statusLabel.textColor = palette?.muted ?? .secondaryLabelColor
+        for button in [retryButton, copySelectionButton, copyAllButton, favoriteButton] {
+            button.contentTintColor = palette?.accent
+        }
+        if let scroll = textView.enclosingScrollView {
+            scroll.backgroundColor = palette?.canvas ?? .textBackgroundColor
+            PanelScrollStyling.apply(to: scroll, theme: theme)
+        }
+    }
 
     init(recognize: @escaping (CGImage) async throws -> CaptureOCRResult = CaptureOCR.recognize,
          copyText: @escaping (String) -> Void, favoriteText: @escaping (String) -> Void) {
@@ -65,7 +81,8 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         configure(retryButton, title: "重试", action: #selector(retry))
         configure(copySelectionButton, title: "复制所选", action: #selector(copySelection))
         configure(copyAllButton, title: "复制全文", action: #selector(copyAll))
-        let footer = NSStackView(views: [copySelectionButton, copyAllButton])
+        configure(favoriteButton, title: "收藏", action: #selector(favorite))
+        let footer = NSStackView(views: [copySelectionButton, copyAllButton, favoriteButton])
         footer.spacing = 8
         footer.translatesAutoresizingMaskIntoConstraints = false
         right.addSubview(footer)
@@ -165,6 +182,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         statusLabel.isHidden = status.isEmpty
         retryButton.isHidden = !canRetry
         copyAllButton.isEnabled = result != nil
+        favoriteButton.isEnabled = result != nil
     }
 
     private func select(_ range: NSRange, reveal endpoint: Int? = nil) {

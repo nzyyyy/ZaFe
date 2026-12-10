@@ -215,6 +215,25 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         isAdjustingPanelAppearance.toggle()
     }
 
+    func changeWorkspaceLayout(_ layout: WorkspaceLayout) {
+        guard layout != settings.workspaceLayout else { return }
+        if let mainWindow, !mainWindow.makeFirstResponder(nil) { return }
+        guard store.flush() else { return }
+        settings.workspaceLayout = layout
+    }
+
+    func changeWorkspaceTheme(_ theme: WorkspaceTheme) {
+        guard theme != settings.workspaceTheme else { return }
+        settings.workspaceTheme = theme
+        theme.apply(to: mainWindow, opaque: true)
+        theme.apply(to: settingsWindow, opaque: true)
+        theme.apply(to: notePreviewWindow)
+        panel?.applyWorkspaceTheme(theme)
+        translation.applyWorkspaceTheme()
+        captureTools.applyWorkspaceTheme()
+        floatingBall?.applyWorkspaceTheme(theme)
+    }
+
     private func showQuickPanel() {
         if panel?.isVisible == true {
             panel?.makeKeyAndOrderFront(nil)
@@ -255,6 +274,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             glass.autoresizingMask = [.width, .height]
             window.glassView = glass
             let content = PanelHostingView(rootView: QuickPanelView(controller: self))
+            content.themeProvider = { [settings] in settings.workspaceTheme }
             // The panel draws its own header across the full glass surface.
             content.safeAreaRegions = []
             content.frame = glass.bounds
@@ -263,6 +283,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             glass.contentView = content
             container.addSubview(glass)
             window.contentView = container
+            window.applyWorkspaceTheme(settings.workspaceTheme)
             panel = window
             if savedFrame == nil { positionPanel() }
         }
@@ -414,15 +435,17 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         closeQuickPanel(returnFocus: false)
         if mainWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1140, height: 740),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             window.title = "ZaFe"
-            window.titlebarAppearsTransparent = true
-            window.toolbarStyle = .unified
+            window.titleVisibility = .hidden
             window.minSize = NSSize(width: 880, height: 560)
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.nextResponder = self
-            window.contentView = NSHostingView(rootView: ManagerView(controller: self))
+            let content = PanelHostingView(rootView: ManagerView(controller: self))
+            content.themeProvider = { [settings] in settings.workspaceTheme }
+            window.contentView = content
+            settings.workspaceTheme.apply(to: window, opaque: true)
             window.center()
             mainWindow = window
         }
@@ -435,11 +458,14 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         closeQuickPanel(returnFocus: false)
         loginItems.refresh()
         if settingsWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 460),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "设置"
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: SettingsView(controller: self))
+            let content = PanelHostingView(rootView: SettingsView(controller: self))
+            content.themeProvider = { [settings] in settings.workspaceTheme }
+            window.contentView = content
+            settings.workspaceTheme.apply(to: window, opaque: true)
             window.center()
             settingsWindow = window
         }
@@ -649,9 +675,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             notePreviewWindow = window
         }
         window.title = image.originalName
-        window.contentView = NSHostingView(rootView: NoteAttachmentPreviewView(record: record, metadata: image, store: store) { [weak self] in
+        let content = PanelHostingView(rootView: NoteAttachmentPreviewView(record: record, metadata: image, store: store) { [weak self] in
             self?.notePreviewWindow?.close()
         })
+        content.themeProvider = { [settings] in settings.workspaceTheme }
+        window.contentView = content
+        settings.workspaceTheme.apply(to: window)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(nil)
@@ -795,6 +824,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         } else {
             if floatingBall == nil {
                 let ball = DesktopFloatingBall(defaults: settings.defaults)
+                ball.applyWorkspaceTheme(settings.workspaceTheme)
                 ball.onAction = { [weak self] in self?.performShortcut($0) }
                 ball.canDelayCapture = { [weak self] in self?.captureTools.canStartCapture == true }
                 ball.onDrop = { [weak self] in self?.captureTools.pinDrop($0) == true }
@@ -813,9 +843,15 @@ private final class NoteImagePreviewWindow: NSWindow {
 
 final class QuickPanel: NSPanel {
     static let minimumSize = NSSize(width: 380, height: 400)
-    static let cornerRadius: CGFloat = 12
+    nonisolated static let cornerRadius: CGFloat = 12
     static let frameKey = "quickPanelFrame"
     var glassView: NSGlassEffectView?
+
+    func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
+        theme.apply(to: self)
+        contentView?.layer?.cornerRadius = theme.panelRadius
+        glassView?.cornerRadius = theme.panelRadius
+    }
 
     static func savedFrame(in defaults: UserDefaults) -> NSRect? {
         guard let value = defaults.string(forKey: frameKey) else { return nil }
@@ -935,6 +971,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func showStatusDropPanel(below anchor: NSRect, in visible: NSRect) {
         let panel = statusDropPanel ?? StatusDropPanel()
+        panel.applyWorkspaceTheme(controller?.settings.workspaceTheme ?? .native)
         panel.delegate = self
         statusDropPanel = panel
         dismissStatusDrop?.cancel()
@@ -1020,6 +1057,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.target = self
         }
         app.addItem(.separator())
+        let appearance = NSMenu(title: "界面主题")
+        for theme in WorkspaceTheme.allCases {
+            let item = appearance.addItem(withTitle: theme.title, action: #selector(selectWorkspaceTheme(_:)), keyEquivalent: "")
+            item.representedObject = theme.rawValue
+            item.target = self
+        }
+        let appearanceItem = NSMenuItem(title: "界面主题", action: nil, keyEquivalent: "")
+        appearanceItem.submenu = appearance
+        app.addItem(appearanceItem)
         add("设置…", #selector(showSettings), key: ",")
         app.addItem(.separator())
         add("退出 ZaFe", #selector(quit), key: "q")
@@ -1037,6 +1083,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(selectWorkspaceTheme(_:)) {
+            guard let controller, let raw = menuItem.representedObject as? String else { return false }
+            menuItem.state = controller.settings.workspaceTheme.rawValue == raw ? .on : .off
+        }
         if menuItem.action == #selector(toggleDesktopFloatingBall) {
             guard let controller else { return false }
             menuItem.state = controller.settings.desktopFloatingBallEnabled ? .on : .off
@@ -1058,6 +1108,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         } else { controller?.toggleQuickPanel() }
     }
     @objc private func showManager() { controller?.showManager() }
+    @objc private func selectWorkspaceTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let theme = WorkspaceTheme(rawValue: raw) else { return }
+        controller?.changeWorkspaceTheme(theme)
+    }
     @objc private func showSettings() {
         // Wait for the status menu's event tracking to finish before activating ZaFe.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in

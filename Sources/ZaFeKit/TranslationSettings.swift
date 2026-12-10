@@ -198,11 +198,13 @@ struct TranslationEngineSettings: View {
     private var settings: AppSettings { controller.settings }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let theme = settings.workspaceTheme
+        VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("翻译引擎").font(.headline)
+                Label("翻译引擎管理", systemImage: "sparkles")
+                    .font(theme.titleFont(16)).foregroundStyle(theme.chromeInk)
                 Text("⌘↩ 使用排在最前的可用引擎")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(theme.chromeInk)
                 Spacer()
                 Button("添加模型…") {
                     selection = nil
@@ -210,35 +212,52 @@ struct TranslationEngineSettings: View {
                 }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            List(selection: $selection) {
-                ForEach(settings.translationEnginePreferences) { entry in
-                    HStack(spacing: 8) {
-                        Toggle("启用\(entry.title)", isOn: Binding(
-                            get: { settings.translationEnginePreferences.first { $0.id == entry.id }?.enabled == true },
-                            set: { controller.setEntry(entry.id, enabled: $0) }
-                        )).labelsHidden()
-                        Label(entry.title, systemImage: entry.engine.symbol).lineLimit(1)
-                        Spacer()
-                        Text(status(for: entry)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .buttonStyle(WorkspaceControlStyle())
+            .padding(12).background(theme.chrome)
+            WorkspaceDivider()
+            HSplitView {
+                List(selection: $selection) {
+                    ForEach(settings.translationEnginePreferences) { entry in
+                        HStack(spacing: 8) {
+                            Toggle("启用\(entry.title)", isOn: Binding(
+                                get: { settings.translationEnginePreferences.first { $0.id == entry.id }?.enabled == true },
+                                set: { controller.setEntry(entry.id, enabled: $0) }
+                            )).labelsHidden()
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label(entry.title, systemImage: entry.engine.symbol).foregroundStyle(theme.ink).lineLimit(1)
+                                Text(status(for: entry)).font(.caption).foregroundStyle(theme.muted).lineLimit(1)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .tag(entry.id)
+                        .listRowBackground(WorkspaceRowFill(theme: theme, selected: selection == entry.id))
                     }
-                    .tag(entry.id)
+                    .onMove { settings.moveTranslationEngines(from: $0, to: $1) }
                 }
-                .onMove { settings.moveTranslationEngines(from: $0, to: $1) }
-            }
-            .frame(height: 168)
-            Divider()
-            if let entry = settings.translationEnginePreferences.first(where: { $0.id == selection }) {
-                if let model = entry.configuration {
-                    modelEditor(model, isNew: false).id(model.id)
-                } else {
-                    TranslationEngineDetail(engine: entry.engine, settings: settings).id(entry.id)
+                .listStyle(.sidebar).scrollContentBackground(.hidden)
+                .background { WorkspaceRailSurface(theme: theme) }
+                .frame(minWidth: 180, idealWidth: 208, maxWidth: 250)
+                Group {
+                    if let entry = settings.translationEnginePreferences.first(where: { $0.id == selection }) {
+                        if let model = entry.configuration {
+                            modelEditor(model, isNew: false).id(model.id)
+                        } else {
+                            TranslationEngineDetail(engine: entry.engine, settings: settings).id(entry.id)
+                        }
+                    } else if let newModel {
+                        modelEditor(newModel, isNew: true).id(newModel.id)
+                    } else {
+                        ContentUnavailableView("选择引擎", systemImage: "sparkles")
+                    }
                 }
-            } else if let newModel {
-                modelEditor(newModel, isNew: true).id(newModel.id)
+                .frame(minWidth: 385, maxHeight: .infinity)
+                .padding(15)
+                .background(theme.canvas)
             }
         }
-        .padding(18)
-        .frame(width: 520, height: 620)
+        .frame(width: 720, height: 555)
+        .background(theme.canvas)
+        .workspaceTheme(theme)
         .onChange(of: selection) { if selection != nil { newModel = nil } }
     }
 

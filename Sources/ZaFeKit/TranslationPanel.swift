@@ -36,6 +36,10 @@ final class TranslationController: NSObject, NSWindowDelegate {
         self.model = model
     }
 
+    func applyWorkspaceTheme() {
+        panel?.applyWorkspaceTheme(settings.workspaceTheme)
+    }
+
     var isKey: Bool { panel?.isKeyWindow == true }
 
     func open(_ origin: TranslationOrigin, from application: NSRunningApplication?, menuAnchor: CGRect?) {
@@ -255,13 +259,16 @@ final class TranslationController: NSObject, NSWindowDelegate {
             glass.style = .clear
             glass.cornerRadius = QuickPanel.cornerRadius
             glass.autoresizingMask = [.width, .height]
-            let content = NSHostingView(rootView: TranslationPanelView(controller: self))
+            window.glassView = glass
+            let content = PanelHostingView(rootView: TranslationPanelView(controller: self))
+            content.themeProvider = { [settings] in settings.workspaceTheme }
             content.safeAreaRegions = []
             content.frame = glass.bounds
             content.autoresizingMask = [.width, .height]
             glass.contentView = content
             container.addSubview(glass)
             window.contentView = container
+            window.applyWorkspaceTheme(settings.workspaceTheme)
             panel = window
         }
         guard let panel else { return }
@@ -326,12 +333,13 @@ private struct TranslationPanelView: View {
 
     private var entries: [TranslationEnginePreference] { controller.settings.enabledTranslationEntries }
     private var enabledEngines: [TranslationEngine] { controller.settings.enabledTranslationEngines }
+    private var theme: WorkspaceTheme { controller.settings.workspaceTheme }
 
     var body: some View {
         @Bindable var model = controller.model
         VStack(spacing: 0) {
             header
-            Divider()
+            WorkspaceDivider()
             switch controller.issue {
             case .accessibility:
                 notice("允许 ZaFe 读取选中的文字", "划词翻译需要 macOS 辅助功能授权。", "打开系统设置") {
@@ -344,8 +352,8 @@ private struct TranslationPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.quickPanelHover, true)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : controller.settings.quickPanelScrimOpacity))
-        .clipShape(RoundedRectangle(cornerRadius: QuickPanel.cornerRadius))
+        .background(theme == .native ? theme.surface.opacity(reduceTransparency ? 1 : controller.settings.quickPanelScrimOpacity) : theme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius))
         .background {
             if let run = model.run(for: .builtIn(.apple)), run.isRunning {
                 Color.clear
@@ -358,6 +366,7 @@ private struct TranslationPanelView: View {
         .task { languages = await TranslationLanguages.supported() }
         .onChange(of: model.runs) { controller.stopSpeaking() }
         .sheet(isPresented: $showEngineSettings) { TranslationEngineSettings(controller: controller) }
+        .workspaceTheme(theme)
     }
 
     private nonisolated static func translate(_ job: TranslationJob, model: TranslationModel) -> @Sendable (TranslationSession) async -> Void {
@@ -375,9 +384,9 @@ private struct TranslationPanelView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "square.stack.3d.up").font(.system(size: 17, weight: .medium)).accessibilityHidden(true)
-            Text("ZaFe").font(.system(size: 15, weight: .semibold)).accessibilityHidden(true)
+            Text("ZaFe").font(theme.titleFont(15)).foregroundStyle(theme.chromeInk).accessibilityHidden(true)
             Divider().frame(height: 16)
-            Text("翻译").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            Text("翻译").font(theme.titleFont(14)).foregroundStyle(theme.chromeInk).accessibilityAddTraits(.isHeader)
             Spacer()
             if controller.issue != .accessibility {
                 Text(entries.isEmpty ? "未启用引擎" : "\(entries.count) 个引擎")
@@ -398,9 +407,10 @@ private struct TranslationPanelView: View {
             Button("关闭翻译", systemImage: "xmark") { controller.dismiss() }
                 .labelStyle(.iconOnly).help("关闭翻译 Esc").modifier(PanelHover())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(WorkspaceControlStyle())
         .padding(.horizontal, 16)
         .frame(height: 45)
+        .background(theme == .native ? .clear : theme.chrome)
     }
 
     private var editor: some View {
@@ -559,6 +569,7 @@ private struct TranslationPanelView: View {
 
 private struct TranslationEngineCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.workspaceTheme) private var theme
     let engine: TranslationEngine
     let title: String
     let run: TranslationRun?
@@ -580,7 +591,7 @@ private struct TranslationEngineCard: View {
                 HStack(spacing: 10) {
                     icon
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Text(title).font(theme.titleFont(13)).lineLimit(1)
                         if let protocolName, available {
                             Text(protocolName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         } else if !available {
@@ -601,6 +612,7 @@ private struct TranslationEngineCard: View {
                 .modifier(PanelHover())
             }
             .buttonStyle(.plain)
+            .background { WorkspaceRowFill(theme: theme, selected: expanded && theme != .native) }
             .disabled(!canTranslate || !available)
             .accessibilityLabel(run == nil ? "使用\(title)翻译" : "\(expanded ? "收起" : "展开") \(title)")
             .accessibilityValue(protocolName.map { "\($0)，\(statusText)" } ?? statusText)
@@ -612,8 +624,8 @@ private struct TranslationEngineCard: View {
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary).allowsHitTesting(false) }
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.buttonRadius))
+        .overlay { RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.line).allowsHitTesting(false) }
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
