@@ -91,6 +91,75 @@ struct WebBaselineTests {
         #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
     }
 
+    @Test @MainActor func engineWindowMatchesReference() async throws {
+        let reference = WebWorkspaceHost(frame: NSRect(x: 0, y: 0, width: 1500, height: 1000), attachesWindow: true)
+        let product = WebWorkspaceHost(frame: NSRect(x: 0, y: 0, width: 760, height: 520), attachesWindow: true)
+        defer { reference.close(); product.close() }
+        try await reference.loadReferenceDocument()
+        try await product.loadProduct()
+        try await reference.applyReferenceState(theme: .native, layout: .columns)
+        try await reference.evaluateAsync("""
+        state.page = 'engines';
+        state.theme = 'native';
+        state.chosenEngine = 'model';
+        const modelEntry = state.engines.find(engine => engine.id === 'model');
+        if (modelEntry) modelEntry.enabled = false;
+        document.activeElement?.blur?.();
+        const noAnimation = document.createElement('style');
+        noAnimation.textContent = '.window,.pin{animation:none!important}.titlebar .traffic{display:flex!important}';
+        document.head.appendChild(noAnimation);
+        render();
+        await Promise.race([
+          document.fonts.ready,
+          new Promise(resolve => setTimeout(resolve, 200))
+        ]);
+        return true;
+        """)
+        try await product.evaluateAsync("""
+        const view = window.ZaFeViews;
+        const noAnimation = document.createElement('style');
+        noAnimation.textContent = '.window,.pin{animation:none!important}.titlebar .traffic{display:flex!important}';
+        document.head.appendChild(noAnimation);
+        view.setDataSource('fixture');
+        view.setState({
+          theme: 'native', enginesSelected: 'model',
+          engines: [
+            { id: 'apple', title: 'Apple 翻译', tag: 'A', engine: 'apple', enabled: true, isModel: false, official: false, configured: true, canMoveUp: false, canMoveDown: true, status: '设备端' },
+            { id: 'youdao', title: '有道词典', tag: '有', engine: 'youdao', enabled: true, isModel: false, official: false, configured: false, canMoveUp: true, canMoveDown: true, status: '免密钥' },
+            { id: 'deepl', title: 'DeepL', tag: 'D', engine: 'deepL', enabled: true, isModel: false, official: false, configured: false, canMoveUp: true, canMoveDown: true, status: '免密钥' },
+            { id: 'model', title: '本地演示模型', tag: 'AI', engine: 'online', enabled: false, isModel: true, protocolName: 'OpenAI Chat Completions', address: 'https://example.invalid/v1', model: 'sample-model', official: false, configured: true, canMoveUp: true, canMoveDown: false, status: 'OpenAI Chat Completions' }
+          ]
+        });
+        document.documentElement.classList.add('engines-mode');
+        document.documentElement.dataset.theme = 'native';
+        document.documentElement.style.overflow = 'hidden';
+        document.body.style.overflow = 'hidden';
+        document.body.style.background = '#495478';
+        document.getElementById('app').innerHTML = view.renderEngines();
+        const engineWindow = document.querySelector('.engine-window');
+        if (engineWindow) engineWindow.style.height = '520px';
+        await Promise.race([
+          document.fonts.ready,
+          new Promise(resolve => setTimeout(resolve, 200))
+        ]);
+        return true;
+        """)
+        // Let the prototype's 0.17s window appearance animation settle on both sides.
+        try await Task.sleep(for: .milliseconds(300))
+        let referenceImage = try PixelImage(image: try await reference.windowSnapshot().image)
+        let productImage = try PixelImage(image: try await product.windowSnapshot().image)
+        let comparison = PixelComparison.compare(reference: referenceImage, candidate: productImage)
+        if !comparison.passed {
+            _ = try? SnapshotArtifacts.write(referenceImage, name: "reference.png", in: "engines-native")
+            _ = try? SnapshotArtifacts.write(productImage, name: "candidate.png", in: "engines-native")
+            _ = try? SnapshotArtifacts.write(
+                comparison.differenceImage(reference: referenceImage, candidate: productImage),
+                name: "difference.png", in: "engines-native"
+            )
+        }
+        #expect(comparison.passed, "\(comparison.message)")
+    }
+
     @Test @MainActor func onePixelShiftFailsTheComparison() async throws {
         let harness = try await WebSnapshotHarness()
         defer { harness.close() }
