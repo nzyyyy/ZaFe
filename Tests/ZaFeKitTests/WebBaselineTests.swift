@@ -160,6 +160,72 @@ struct WebBaselineTests {
         #expect(comparison.passed, "\(comparison.message)")
     }
 
+    @Test @MainActor func settingsGeneralMatchesReference() async throws {
+        let reference = WebWorkspaceHost(frame: NSRect(x: 0, y: 0, width: 1500, height: 1000), attachesWindow: true)
+        let product = WebWorkspaceHost(frame: NSRect(x: 0, y: 0, width: 760, height: 548), attachesWindow: true)
+        defer { reference.close(); product.close() }
+        try await reference.loadReferenceDocument()
+        try await product.loadProduct()
+        try await reference.applyReferenceState(theme: .native, layout: .columns)
+        try await reference.evaluateAsync("""
+        state.page = 'settings';
+        state.settingsTab = 'general';
+        state.preferences.login = false;
+        state.preferences.hotkey = '⌃⌥Space';
+        state.clipboard = 'ready';
+        document.activeElement?.blur?.();
+        const noAnimation = document.createElement('style');
+        noAnimation.textContent = '.window,.pin{animation:none!important}.titlebar .traffic{display:flex!important}';
+        document.head.appendChild(noAnimation);
+        render();
+        await Promise.race([
+          document.fonts.ready,
+          new Promise(resolve => setTimeout(resolve, 200))
+        ]);
+        return true;
+        """)
+        try await product.evaluateAsync("""
+        const view = window.ZaFeViews;
+        const noAnimation = document.createElement('style');
+        noAnimation.textContent = '.window,.pin{animation:none!important}.titlebar .traffic{display:flex!important}';
+        document.head.appendChild(noAnimation);
+        view.setDataSource('fixture');
+        view.setState({
+          theme: 'native', settingsTab: 'general', loginEnabled: false,
+          hotkeys: [{ action: 1, label: '⌃⌥Space' }],
+          clipboard: 'ready', historyDays: 30, historyCount: 1000, historyMegabytes: 1000,
+          loginNeedsApproval: false, loginError: null, notice: null, recordingHotKey: null,
+          layout: 'columns', transparency: 65, reduceTransparency: false
+        });
+        document.documentElement.classList.add('settings-mode');
+        document.documentElement.dataset.theme = 'native';
+        document.documentElement.style.overflow = 'hidden';
+        document.body.style.overflow = 'hidden';
+        document.body.style.background = '#495478';
+        document.getElementById('app').innerHTML = view.renderSettings();
+        const settingsWindow = document.querySelector('.set-window');
+        if (settingsWindow) settingsWindow.style.height = '548px';
+        await Promise.race([
+          document.fonts.ready,
+          new Promise(resolve => setTimeout(resolve, 200))
+        ]);
+        return true;
+        """)
+        try await Task.sleep(for: .milliseconds(300))
+        let referenceImage = try PixelImage(image: try await reference.windowSnapshot().image)
+        let productImage = try PixelImage(image: try await product.windowSnapshot().image)
+        let comparison = PixelComparison.compare(reference: referenceImage, candidate: productImage)
+        if !comparison.passed {
+            _ = try? SnapshotArtifacts.write(referenceImage, name: "reference.png", in: "settings-general")
+            _ = try? SnapshotArtifacts.write(productImage, name: "candidate.png", in: "settings-general")
+            _ = try? SnapshotArtifacts.write(
+                comparison.differenceImage(reference: referenceImage, candidate: productImage),
+                name: "difference.png", in: "settings-general"
+            )
+        }
+        #expect(comparison.passed, "\(comparison.message)")
+    }
+
     @Test @MainActor func onePixelShiftFailsTheComparison() async throws {
         let harness = try await WebSnapshotHarness()
         defer { harness.close() }
