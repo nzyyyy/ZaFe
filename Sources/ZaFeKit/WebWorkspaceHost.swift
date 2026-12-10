@@ -71,22 +71,6 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
         Self.mark("load ready \(url.lastPathComponent)")
     }
 
-    /// 切换产品页面的主题与布局，不重载 WebView。
-    func applyAppearance(theme: WorkspaceTheme, layout: WorkspaceLayout) async throws {
-        try await evaluateAsync("""
-        if (typeof ZaFeApp !== 'object') throw new Error('ZaFeApp is not ready');
-        ZaFeApp.applyState({
-          page: 'library', theme: '\(theme.rawValue)', layout: '\(layout.rawValue)',
-          filter: 'all', query: '', selection: 1, multi: [], clipboard: 'ready'
-        });
-        await Promise.race([
-          document.fonts.ready,
-          new Promise(resolve => setTimeout(resolve, 200))
-        ]);
-        return true;
-        """)
-    }
-
     /// 执行受控脚本；后续 Swift → 网页的状态推送也从这里下发。
     func evaluateAsync(_ body: String, arguments: [String: Any] = [:]) async throws {
         Self.mark("evaluateAsync begin")
@@ -94,7 +78,7 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
         Self.mark("evaluateAsync end")
     }
 
-    func windowRect() async throws -> CGRect {
+    static func windowRect(in webView: WKWebView) async throws -> CGRect {
         Self.mark("windowRect begin")
         let value = try await webView.callAsyncJavaScript(
             """
@@ -116,7 +100,7 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
-    func snapshot(rect: CGRect) async throws -> NSImage {
+    static func snapshot(in webView: WKWebView, rect: CGRect) async throws -> NSImage {
         Self.mark("snapshot begin \(rect)")
         let configuration = WKSnapshotConfiguration()
         configuration.rect = rect
@@ -135,12 +119,6 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
         }
         Self.mark("snapshot end")
         return image
-    }
-
-    func windowSnapshot() async throws -> (image: NSImage, rect: CGRect) {
-        let rect = try await windowRect()
-        let image = try await snapshot(rect: rect)
-        return (image, rect)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {

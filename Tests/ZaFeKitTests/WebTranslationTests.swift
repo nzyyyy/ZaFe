@@ -51,6 +51,13 @@ struct WebTranslationTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(translation.model.text == "Strength through adversity")
+        let permissions = try await webView.evaluateJavaScript("""
+        document.querySelector('[data-field="translationText"]').focus();
+        window.ZaFeApp.applyTranslationSnapshot({mode: 'selection', issue: 'accessibility'});
+        !!document.querySelector('[data-act="translate-accessibility"]') &&
+          !document.querySelector('[data-act="translate-permission"]');
+        """)
+        #expect(permissions as? Bool == true)
         translation.dismiss(returnFocus: false)
     }
 

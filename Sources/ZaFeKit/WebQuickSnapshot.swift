@@ -44,9 +44,16 @@ enum WebQuickSnapshotBuilder {
             theme: controller.settings.workspaceTheme.rawValue,
             clipboard: WebLibrarySnapshotBuilder.clipboardState(controller.clipboard.state),
             notice: controller.store.notice.map {
-                WebLibrarySnapshot.Notice(
+                let action: String? = switch $0.action {
+                case .retrySave: "retrySave"
+                case .relocate: "relocate"
+                case nil: nil
+                }
+                return WebLibrarySnapshot.Notice(
                     message: $0.message,
-                    level: WebLibrarySnapshotBuilder.noticeLevel($0.level)
+                    level: WebLibrarySnapshotBuilder.noticeLevel($0.level),
+                    id: $0.id.uuidString,
+                    action: action
                 )
             },
             copiedID: controller.copiedRecordID?.uuidString,

@@ -86,6 +86,78 @@ struct WebQuickPanelTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(note.body == "快捷更新正文")
+
+        environment.store.notify("测试保存失败", action: .retrySave)
+        let showsRetry = try await waitForBool(webView, script: """
+        document.querySelector('#quick-feedback')?.textContent.includes('测试保存失败') &&
+          !!document.querySelector('[data-act="quick-notice-action"]')
+        """)
+        try #require(showsRetry)
+        _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"quick-notice-action\"]').click()")
+        let retryClearsNotice = try await waitForBool(webView, script: """
+        !document.querySelector('#quick-feedback')?.textContent.includes('测试保存失败')
+        """)
+        #expect(retryClearsNotice)
+
+        let snapshot = WebQuickSnapshotBuilder.make(controller: environment.controller)
+        let payload = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any])
+        let showsPermission = try await webView.callAsyncJavaScript("""
+        window.ZaFeApp.applyQuickSnapshot({...snapshot, clipboard: 'waiting'});
+        return !!document.querySelector('#quick-feedback [data-act="clipboard-ready"]') &&
+          !!document.querySelector('#quick-feedback [data-act="permission"]');
+        """, arguments: ["snapshot": payload], contentWorld: .page)
+        #expect(showsPermission as? Bool == true)
+    }
+
+    @Test func clearsQuickSearchAndUpdatesFocusedAppearanceWithoutListNavigation() async throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+        _ = try environment.store.capture(.text("快捷列表"))
+        let controller = environment.controller
+        controller.quickFilter = .clipboard
+        controller.quickQuery = "找不到"
+        controller.isPinned = true
+        controller.isAdjustingPanelAppearance = true
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        controller.toggleQuickPanel()
+        let panel = try #require(NSApp.windows.first {
+            $0 is QuickPanel && !existing.contains(ObjectIdentifier($0))
+        })
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let webView = try #require(findWebView(in: panel.contentView))
+        let ready = try await waitForBool(webView, script: """
+        !!document.querySelector('[data-act="clear-search"]') &&
+          !!document.querySelector('#quick-controls [data-field="theme"]')
+        """)
+        try #require(ready)
+        _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"clear-search\"]').click()")
+        let restored = try await waitForBool(webView, script: """
+        document.querySelector('.record-row')?.textContent.includes('快捷列表') &&
+          document.querySelector('[data-field="quickQuery"]').value === ''
+        """)
+        #expect(restored)
+        #expect(controller.quickQuery.isEmpty)
+        #expect(controller.quickFilter == .clipboard)
+
+        let permitsDefaultKeys = try await webView.evaluateJavaScript("""
+        ['ArrowDown', 'Enter'].every(key => document.body.dispatchEvent(
+          new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})
+        ));
+        """)
+        #expect(permitsDefaultKeys as? Bool == true)
+        #expect(controller.quickSelection == nil)
+
+        _ = try await webView.evaluateJavaScript("""
+        const theme = document.querySelector('#quick-controls [data-field="theme"]');
+        theme.focus();
+        theme.value = 'paper';
+        theme.dispatchEvent(new Event('change', {bubbles: true}));
+        """)
+        let hidesTransparency = try await waitForBool(webView, script: """
+        document.documentElement.dataset.theme === 'paper' &&
+          !document.querySelector('#quick-controls [data-field="transparency"]')
+        """)
+        #expect(hidesTransparency)
     }
 
     private struct Environment {

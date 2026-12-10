@@ -45,7 +45,9 @@ struct WebLibraryIntegrationTests {
         let png = try samplePNG()
         let note = try #require(environment.store.newNote())
         let attachment = try environment.store.addNoteAttachment(to: note, data: png, originalName: "pixel.png")
-        #expect(environment.store.updateNote(note, document: NoteDocument(blocks: [.text("带图片的便签"), .image(attachment)])))
+        let text = String(repeating: "带图片的便签\n", count: 35)
+        #expect(environment.store.updateNote(note, document: NoteDocument(blocks: [.text(text), .image(attachment)])))
+        environment.controller.settings.workspaceTheme = .paper
         environment.controller.mainFilter = .notes
         environment.controller.mainSelection = note.id
 
@@ -56,9 +58,17 @@ struct WebLibraryIntegrationTests {
         let webView = try #require(web.window.contentView as? WKWebView)
 
         let readOnly = try await waitForBool(webView, script: "document.querySelector('.note-readonly') !== null")
-        #expect(readOnly)
-        let hasTextarea = try await waitForBool(webView, script: "document.querySelector('[data-field=\"note-body\"]') !== null")
-        #expect(hasTextarea == false)
+        try #require(readOnly)
+        let usesRuledPaper = try await webView.evaluateJavaScript("""
+        const text = document.querySelector('.note-sheet.note-readonly .note-text-block');
+        const detail = text.closest('.detail-content');
+        detail.scrollTop = detail.scrollHeight;
+        !document.querySelector('[data-field="note-body"]') &&
+          getComputedStyle(text).lineHeight === '28px' &&
+          getComputedStyle(text).backgroundImage.startsWith('repeating-linear-gradient') &&
+          detail.scrollTop > 0;
+        """)
+        #expect(usesRuledPaper as? Bool == true)
         let hasNativeButton = try await waitForBool(webView, script: "document.querySelector('[data-act=\"open-native-note\"]') !== null")
         #expect(hasNativeButton)
         let width = try await waitForNumber(webView, script: "document.querySelector('.note-inline-image')?.naturalWidth || 0")
@@ -148,7 +158,8 @@ struct WebLibraryIntegrationTests {
 
     private func waitForNumber(_ webView: WKWebView, script: String) async throws -> Double {
         for _ in 0..<120 {
-            if let value = try? await webView.evaluateJavaScript(script), let number = value as? NSNumber {
+            if let value = try? await webView.evaluateJavaScript(script), let number = value as? NSNumber,
+               number.doubleValue > 0 {
                 return number.doubleValue
             }
             try await Task.sleep(for: .milliseconds(50))

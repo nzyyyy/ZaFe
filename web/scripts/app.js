@@ -177,6 +177,8 @@ const actions = {
   'quick-pin': () => post('togglePin'),
   'quick-appearance': () => { flushNote(); post('toggleAppearance'); },
   'quick-copy': value => post('quickCopy', { id: value }),
+  'quick-notice-action': id => post('performNoticeAction', { id }),
+  'dismiss-quick-notice': id => post('dismissNotice', { id }),
   'settings-tab': value => post('setSettingsTab', { tab: value }),
   'close-settings': () => post('closeSettings'),
   'record-hotkey': value => {
@@ -244,9 +246,11 @@ const actions = {
   'bulk-delete': () => post('delete', { ids: selectedIDs() }),
   'bulk-restore': () => post('restore', { ids: selectedIDs() }),
   'clear-search': () => {
-    const input = document.querySelector('[data-field="query"]');
+    clearTimeout(queryTimer);
+    queryTimer = null;
+    const input = document.querySelector(quickMode ? '[data-field="quickQuery"]' : '[data-field="query"]');
     if (input) input.value = '';
-    post('setQuery', { query: '' });
+    post(quickMode ? 'quickQuery' : 'setQuery', { query: '' });
   },
   'add-file': () => post('chooseFiles'),
   'new-note': () => { flushNote(); post('newNote'); },
@@ -397,6 +401,7 @@ function handleHotKeyRecording(event) {
 }
 
 document.addEventListener('keydown', event => {
+  if (event.isComposing) return;
   if (recordingHotKey != null && settingsMode) { handleHotKeyRecording(event); return; }
   if (previewMode) {
     if (event.key === 'Escape') { event.preventDefault(); post('closePreview'); }
@@ -415,7 +420,6 @@ document.addEventListener('keydown', event => {
     return;
   }
   const editing = event.target.matches('input,textarea');
-  const quickSearch = event.target.matches('[data-field="quickQuery"]');
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
     event.preventDefault();
     const input = document.querySelector(quickMode ? '[data-field="quickQuery"]' : '[data-field="query"]');
@@ -445,23 +449,7 @@ document.addEventListener('keydown', event => {
     }
     return;
   }
-  if (quickMode && !view.state.quickDetail && (quickSearch || !editing)
-      && ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
-    const records = view.live.records;
-    if (!records.length) return;
-    event.preventDefault();
-    if (event.key === 'Enter') {
-      const record = records.find(item => String(item.id) === String(view.state.quickSelection));
-      if (record) post(record.type === 'note' ? 'quickOpen' : 'quickCopy', { id: record.id });
-      return;
-    }
-    const current = records.findIndex(item => String(item.id) === String(view.state.quickSelection));
-    const next = Math.max(0, Math.min(records.length - 1, (current < 0 ? 0 : current) + (event.key === 'ArrowDown' ? 1 : -1)));
-    post('quickSelect', { id: records[next].id });
-    return;
-  }
-  if (editing) return;
-  if (quickMode) return;
+  if (editing || quickMode) return;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     moveSelection(event.key === 'ArrowDown' ? 1 : -1, event.shiftKey);

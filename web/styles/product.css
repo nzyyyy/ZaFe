@@ -50,10 +50,6 @@ html.native-window .traffic {
   display: none;
 }
 
-html.native-window .titlebar {
-  padding-left: 14px;
-}
-
 /* Quick panel mode: a transparent panel hosts the prototype's glass window. */
 html.quick-mode,
 html.quick-mode body,
@@ -71,6 +67,15 @@ html.quick-mode .quick-window {
   height: 100%;
   min-height: 0;
   margin: 0 auto;
+}
+
+/* The desktop prototype's quick panel uses the wide-stage heading sizes. */
+html.quick-mode:is([data-theme=comic],[data-theme=collage],[data-theme=deco]) .detail-content h3 {
+  font-size: 34px;
+}
+
+html.quick-mode[data-theme=geometry] .detail-content h3 {
+  font-size: 35px;
 }
 
 /* Translation panel mode: transparent panel hosts the prototype's translate window. */
@@ -167,49 +172,6 @@ html.translation-mode .translation-notice p {
   html.translation-mode .titlebar .traffic { display: flex; }
   html.translation-mode .titlebar h2 { font-size: 13px; }
   html.translation-mode .translate-main { padding: 11px 13px; }
-}
-
-/* The quick panel is a 466pt component in the prototype's wide studio page.
-   Restore the desktop rules that the prototype's narrow-viewport media queries hide. */
-@media (max-width: 1050px) {
-  html.quick-mode .titlebar { gap: 11px; }
-  html.quick-mode .detail-content { padding: 20px 23px; }
-  html.quick-mode .record-row time { display: block; }
-}
-
-@media (max-width: 755px) {
-  html.quick-mode .titlebar { flex-wrap: nowrap; gap: 11px; }
-  html.quick-mode .titlebar .traffic { display: flex; }
-  html.quick-mode .titlebar h2 { font-size: 13px; }
-  html.quick-mode .row-summary { display: block; }
-  html.quick-mode .record-row .fav { display: inline; }
-  html.quick-mode .type-mark { width: 33px; height: 33px; }
-  html.quick-mode .type-mark svg { width: 17px; height: 17px; }
-  html.quick-mode .searchbar { padding: 11px 12px 8px; gap: 8px; flex-wrap: nowrap; }
-  html.quick-mode .list-title { padding: 0 13px; }
-  html.quick-mode .detail-content { padding: 20px 23px; }
-  html.quick-mode .detail-content h3 { font-size: 24px; }
-  html.quick-mode .detail-foot { padding: 7px 13px; }
-  html.quick-mode .form-row { gap: 10px; }
-  html.quick-mode .form-row .form-select { max-width: 190px; }
-}
-
-html.native-window ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-html.native-window ::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-html.native-window ::-webkit-scrollbar-thumb {
-  background: var(--scroll-thumb);
-  border-radius: var(--scroll-round);
-}
-
-html.native-window ::-webkit-scrollbar-thumb:hover {
-  background: var(--scroll-thumb-active);
 }
 
 /* Settings mode: keep the prototype's desktop grid at the 760pt window. */
@@ -335,8 +297,8 @@ html.preview-mode .titlebar h2 {
 }
 
 .note-readonly {
-  margin-top: 12px;
-  line-height: 1.9;
+  display: block;
+  line-height: var(--note-line);
   white-space: normal;
 }
 
@@ -362,5 +324,11 @@ html.preview-mode .titlebar h2 {
   font-size: 11px;
   color: var(--muted);
   margin-top: 4px;
+}
+
+#quick-feedback .notice-message {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 

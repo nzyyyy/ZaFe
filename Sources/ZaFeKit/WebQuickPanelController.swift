@@ -168,7 +168,6 @@ final class WebQuickPanelController: NSObject {
         let payload = message["payload"] as? [String: Any] ?? [:]
         do {
             switch action {
-            case "quickSelect": try quickSelect(payload)
             case "quickOpen": try quickOpen(payload)
             case "quickBack": controller.closeQuickDetail()
             case "quickFilter": try quickFilter(payload)
@@ -199,22 +198,37 @@ final class WebQuickPanelController: NSObject {
             case "updateNoteBody": try updateNoteBody(payload)
             case "resumeClipboard": controller.clipboard.resumeByUser()
             case "openClipboardSettings": openClipboardSettings()
+            case "performNoticeAction":
+                if controller.store.notice?.id.uuidString == payload["id"] as? String {
+                    performNoticeAction()
+                }
+            case "dismissNotice":
+                if controller.store.notice?.id.uuidString == payload["id"] as? String {
+                    controller.store.clearNotice()
+                }
             case "editorFocus": isEditingText = payload["focused"] as? Bool == true
             default: return ["ok": false, "error": "未知操作：\(action)"]
             }
             scheduleSnapshot()
             return ["ok": true]
         } catch {
+            controller.store.notify(error.localizedDescription)
             return ["ok": false, "error": error.localizedDescription]
         }
     }
 
     // MARK: - Actions
 
-    private func quickSelect(_ payload: [String: Any]) throws {
-        let id = try recordIDs(payload)[0]
-        guard controller.quickRecords.contains(where: { $0.id == id }) else { return }
-        controller.quickSelection = id
+    private func performNoticeAction() {
+        switch controller.store.notice?.action {
+        case .retrySave:
+            if controller.store.flush() { controller.store.clearNotice() }
+        case let .relocate(recordID, referenceID):
+            guard let record = controller.store.records.first(where: { $0.id == recordID && $0.deletedAt == nil }),
+                  let reference = record.references.first(where: { $0.id == referenceID }) else { return }
+            controller.relocate(record, reference: reference)
+        case nil: break
+        }
     }
 
     private func quickOpen(_ payload: [String: Any]) throws {

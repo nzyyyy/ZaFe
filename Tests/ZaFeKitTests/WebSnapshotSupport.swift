@@ -1,6 +1,8 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import Testing
+import WebKit
 @testable import ZaFeKit
 
 /// 统一的 sRGB 8-bit RGBA 位图，用于逐像素比较。
@@ -198,196 +200,229 @@ enum SnapshotArtifacts {
     }
 }
 
-/// 仅快照测试使用：加载设计稿原稿，并把它固定到可控背景与整数布局。
-@MainActor
-extension WebWorkspaceHost {
-    func loadReferenceDocument() async throws {
-        let reference = WebResources.referenceDocument
-        try await load(reference, allowingReadAccessTo: reference.deletingLastPathComponent())
-    }
-
-    func applyReferenceState(theme: WorkspaceTheme, layout: WorkspaceLayout) async throws {
-        try await evaluateAsync("""
-        if (typeof render !== 'function') throw new Error('renderer is not ready');
-        state.page = 'library';
-        state.theme = '\(theme.rawValue)';
-        state.layout = '\(layout.rawValue)';
-        state.filter = 'all';
-        state.query = '';
-        state.selection = 1;
-        state.multi = [];
-        state.clipboard = 'ready';
-        document.activeElement?.blur?.();
-        render();
-        document.querySelectorAll('.rows,.detail-content,.form-area,.translate-main').forEach(element => {
-          element.scrollTop = 0;
-          element.scrollLeft = 0;
-        });
-        let desktop = document.querySelector('.desktop');
-        if (desktop) desktop.style.background = '#495478';
-        let fixtureStyle = document.getElementById('zafe-reference-fixture');
-        if (!fixtureStyle) {
-          fixtureStyle = document.createElement('style');
-          fixtureStyle.id = 'zafe-reference-fixture';
-          fixtureStyle.textContent = `
-            .studio-head, .studio-side, .stage-caption, .stage-note, .menubar { display: none !important; }
-            .shell { display: block !important; }
-            .stage-wrap { padding: 0 !important; }
-            .desktop { min-height: 100vh !important; height: 100vh !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
-          `;
-          document.head.appendChild(fixtureStyle);
-        }
-        let backdropStyle = document.getElementById('zafe-snapshot-backdrop');
-        if (!backdropStyle) {
-          backdropStyle = document.createElement('style');
-          backdropStyle.id = 'zafe-snapshot-backdrop';
-          backdropStyle.textContent = '.desktop::before,.desktop::after{content:none!important}';
-          document.head.appendChild(backdropStyle);
-        }
-        await Promise.race([
-          document.fonts.ready,
-          new Promise(resolve => setTimeout(resolve, 200))
-        ]);
-        return true;
-        """)
-    }
-
-    func applySnapshotBackdrop(_ color: String) async throws {
-        try await evaluateAsync("document.body.style.background = '\(color)';")
-    }
-
-    func applyReferenceQuick(theme: WorkspaceTheme, detail: Bool = false) async throws {
-        try await applyReferenceState(theme: theme, layout: .columns)
-        try await evaluateAsync("""
-        state.page = 'quick';
-        state.quickFilter = 'all';
-        state.quickQuery = '';
-        state.quickSelection = 1;
-        state.quickDetail = \(detail ? "true" : "false");
-        state.quickAppearance = false;
-        state.pinned = false;
-        state.transparency = 65;
-        state.reduceTransparency = false;
-        state.clipboard = 'ready';
-        state.preferences.hotkey = '⌃⌥Space';
-        document.activeElement?.blur?.();
-        render();
-        document.querySelectorAll('.rows,.detail-content,.form-area,.translate-main').forEach(element => {
-          element.scrollTop = 0;
-          element.scrollLeft = 0;
-        });
-        await Promise.race([
-          document.fonts.ready,
-          new Promise(resolve => setTimeout(resolve, 200))
-        ]);
-        return true;
-        """)
-    }
-
-    func applyReferenceLibraryState(theme: WorkspaceTheme, script: String) async throws {
-        try await applyReferenceState(theme: theme, layout: .columns)
-        try await evaluateAsync("""
-        \(script)
-        document.activeElement?.blur?.();
-        render();
-        document.querySelectorAll('.rows,.detail-content').forEach(element => {
-          element.scrollTop = 0;
-          element.scrollLeft = 0;
-        });
-        await Promise.race([
-          document.fonts.ready,
-          new Promise(resolve => setTimeout(resolve, 200))
-        ]);
-        return true;
-        """)
-    }
-
-    func applyProductLibraryState(theme: WorkspaceTheme, script: String) async throws {
-        try await applyAppearance(theme: theme, layout: .columns)
-        try await evaluateAsync("""
-        const view = window.ZaFeViews;
-        \(script)
-        document.documentElement.dataset.theme = view.state.theme;
-        view.render();
-        document.body.style.background = '\(WebSnapshotHarness.backdrop)';
-        await Promise.race([
-          document.fonts.ready,
-          new Promise(resolve => setTimeout(resolve, 200))
-        ]);
-        return true;
-        """)
-    }
-
-    func applyProductQuick(theme: WorkspaceTheme, detail: Bool = false) async throws {
-        try await evaluateAsync("""
-        const view = window.ZaFeViews;
-        view.setDataSource('fixture');
-        view.setState({
-          theme: '\(theme.rawValue)', layout: 'columns', quickFilter: 'all', quickQuery: '',
-          quickSelection: 1, quickDetail: \(detail ? "true" : "false"), quickAppearance: false, pinned: false,
-          transparency: 65, reduceTransparency: false, clipboard: 'ready', hotkey: '⌃⌥Space'
-        });
-        document.documentElement.dataset.theme = view.state.theme;
-        document.getElementById('app').innerHTML = view.renderQuick();
-        // The production quick panel web view is 466×590; give the fixture a definite
-        // height so the percentage-based quick window resolves like it does in the panel.
-        document.getElementById('app').style.height = '590px';
-        document.body.style.background = '\(WebSnapshotHarness.backdrop)';
-        await Promise.race([
-          document.fonts.ready,
-          new Promise(resolve => setTimeout(resolve, 200))
-        ]);
-        return true;
-        """)
-    }
-}
-
+/// 原稿的页面以固定数据渲染。候选使用实际产品窗口和 Swift 快照入口。
 @MainActor
 final class WebSnapshotHarness {
-    /// 固定背景样例：两边的半透明窗口都合成在同一颜色上。
-    static let backdrop = "#495478"
+    enum Page: String {
+        case library, quick, settings, engines
 
-    let reference: WebWorkspaceHost
-    let product: WebWorkspaceHost
+        var selector: String {
+            switch self {
+            case .library: ".library-window"
+            case .quick: ".quick-window"
+            case .settings: ".set-window"
+            case .engines: ".engine-window"
+            }
+        }
 
-    init() async throws {
+        var snapshotMethod: String {
+            switch self {
+            case .library: "applySnapshot"
+            case .quick: "applyQuickSnapshot"
+            case .settings: "applySettingsSnapshot"
+            case .engines: "applyEnginesSnapshot"
+            }
+        }
+
+        var snapshotReady: String {
+            switch self {
+            case .library, .quick: "window.ZaFeViews?.live.initialized"
+            case .settings: "window.ZaFeViews?.state.settingsInitialized"
+            case .engines: "!!document.querySelector('.engine-grid')"
+            }
+        }
+    }
+
+    private let page: Page
+    private let reference: WebWorkspaceHost
+    private let product: WKWebView
+    private let closeProduct: () -> Void
+
+    init(page: Page) async throws {
+        self.page = page
         _ = NSApplication.shared
-        reference = WebWorkspaceHost(frame: NSRect(x: 0, y: 0, width: 1500, height: 1000), attachesWindow: true)
-        product = WebWorkspaceHost(frame: NSRect(x: 0, y: 0, width: 1200, height: 800), attachesWindow: true)
-        try await reference.loadReferenceDocument()
-        try await product.loadProduct()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ZaFePixels-" + UUID().uuidString)
+        let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
+        let pasteboard = NSPasteboard(name: .init(root.lastPathComponent))
+        let settings = AppSettings(defaults: defaults)
+        // 不让系统登录项等外部状态决定视觉基准的输入。
+        let store = try LibraryStore(directory: root, settings: settings, inMemory: true)
+        let controller = AppController(store: store, settings: settings, pasteboard: pasteboard)
+        controller.clipboard.stop()
+        let window: NSWindow
+        let closeWindow: () -> Void
+        switch page {
+        case .library:
+            let product = WebLibraryController(controller: controller)
+            product.show()
+            window = product.window
+            closeWindow = { product.close() }
+        case .quick:
+            let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+            controller.toggleQuickPanel()
+            window = try #require(NSApp.windows.first {
+                $0 is QuickPanel && !existing.contains(ObjectIdentifier($0))
+            })
+            closeWindow = {}
+        case .settings:
+            let product = WebSettingsController(controller: controller)
+            product.show()
+            window = product.window
+            closeWindow = { product.close() }
+        case .engines:
+            let product = WebEnginesController(controller: controller)
+            product.show()
+            window = product.window
+            closeWindow = { product.close() }
+        }
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let cleanup = {
+            closeWindow()
+            controller.stop()
+            pasteboard.releaseGlobally()
+            defaults.removePersistentDomain(forName: root.lastPathComponent)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let reference = WebWorkspaceHost(frame: NSRect(x: 0, y: 0, width: 1500, height: 1000), attachesWindow: true)
+        do {
+            product = try #require(Self.webView(in: window.contentView))
+            self.reference = reference
+            closeProduct = cleanup
+            let url = WebResources.referenceDocument
+            try await reference.load(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            let deadline = ContinuousClock.now + .seconds(15)
+            let readiness = "window.ZAFE_READY === true && !!document.querySelector('\(page.selector)') && \(page.snapshotReady)"
+            while ContinuousClock.now < deadline {
+                if (try? await product.evaluateJavaScript(readiness)) as? Bool == true {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let ready = try await product.evaluateJavaScript(readiness)
+            try #require(ready as? Bool == true)
+            // 两边冻结相同的动画。原稿移除预览舞台，系统标题栏用真实窗口边界裁掉，
+            // 因此其模拟红绿灯与外框也从原稿的内容区去除。
+            try await reference.evaluateAsync("""
+            const style = document.createElement('style');
+            style.textContent = `
+              .studio-head,.studio-side,.stage-caption,.stage-note,.menubar {display:none!important}
+              .shell {display:block!important}
+              .stage-wrap {padding:0!important}
+              .desktop {min-height:100vh!important;height:100vh!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#495478!important}
+              .desktop::before,.desktop::after {content:none!important}
+            ` + (page === 'quick' ? '' : `
+              .window {border:0!important;border-radius:0!important;box-shadow:none!important}
+              .titlebar .traffic {display:none!important}
+            `);
+            document.head.appendChild(style);
+            """, arguments: ["page": page.rawValue])
+            for webView in [reference.webView, product] {
+                _ = try await webView.callAsyncJavaScript("""
+                const style = document.createElement('style');
+                style.textContent = '*,*::before,*::after {animation:none!important;transition:none!important;caret-color:transparent!important}';
+                document.head.appendChild(style);
+                """, contentWorld: .page)
+            }
+            if page == .quick {
+                _ = try await product.evaluateJavaScript("document.body.style.setProperty('background', '#495478', 'important')")
+            }
+        } catch {
+            reference.close()
+            cleanup()
+            throw error
+        }
     }
 
     func close() {
         reference.close()
-        product.close()
+        closeProduct()
     }
 
-    func prepare(theme: WorkspaceTheme, layout: WorkspaceLayout) async throws {
-        try await reference.applyReferenceState(theme: theme, layout: layout)
-        try await product.applySnapshotBackdrop(Self.backdrop)
-        try await product.applyAppearance(theme: theme, layout: layout)
-        try await Task.sleep(for: .milliseconds(60))
+    func capture(theme: WorkspaceTheme = .native, layout: WorkspaceLayout = .columns,
+                 filter: String = "all", query: String = "", selection: Int = 5, multi: [Int] = [],
+                 detail: Bool = false) async throws -> (reference: PixelImage, product: PixelImage) {
+        let input: [String: Any] = [
+            "page": page.rawValue, "theme": theme.rawValue, "layout": layout.rawValue,
+            "filter": filter, "query": query, "selection": selection, "multi": multi, "detail": detail
+        ]
+        let payload = try await reference.webView.callAsyncJavaScript("""
+        const quick = input.page === 'quick';
+        Object.assign(state, input, {
+          quickFilter: input.filter, quickQuery: input.query, quickSelection: input.selection,
+          quickDetail: input.detail, quickAppearance: false, pinned: false, transparency: 65,
+          reduceTransparency: false, clipboard: 'ready', settingsTab: 'general', chosenEngine: 'model'
+        });
+        state.preferences.login = false;
+        state.preferences.hotkey = '⌃⌥Space';
+        const model = state.engines.find(engine => engine.id === 'model');
+        model.enabled = false;
+        render();
+        const libraryFields = {
+          records: listRecords(input.filter,input.query).map(record => ({
+            ...record, id: String(record.id), note: record.type === 'note' ? {editable: true, blocks: []} : null
+          })), filter: input.filter, query: input.query, selection: String(input.selection),
+          multi: input.multi.map(String), theme: input.theme, layout: input.layout, clipboard: 'ready'
+        };
+        if (quick) return {
+          ...libraryFields, detail: input.detail, pinned: false, appearance: false, transparency: 65,
+          reduceTransparency: false, hotkey: '⌃⌥Space',
+          counts: Object.fromEntries(filters.map(([id]) => [id, listRecords(id, input.query).length]))
+        };
+        if (input.page === 'settings') return {
+          ...libraryFields, tab: 'general', loginEnabled: false, loginNeedsApproval: false,
+          hotkeys: [{action: 1, label: '⌃⌥Space'}], transparency: 65, reduceTransparency: false
+        };
+        if (input.page === 'engines') return {
+          theme: input.theme, engines: state.engines.map((engine, index) => ({
+            ...engine, title: engine.name, engine: engine.id === 'deepl' ? 'deepL' : engine.id,
+            isModel: engine.id === 'model', protocolName: engine.protocol,
+            canMoveUp: index > 0, canMoveDown: index < state.engines.length - 1
+          }))
+        };
+        return libraryFields;
+        """, arguments: ["input": input], contentWorld: .page)
+        let snapshot = try #require(payload as? [String: Any])
+        _ = try await product.callAsyncJavaScript("""
+        window.ZaFeApp[method](snapshot);
+        if (method === 'applyEnginesSnapshot') document.querySelector('[data-act="engine-select"][data-value="model"]')?.click();
+        """, arguments: ["method": page.snapshotMethod, "snapshot": snapshot], contentWorld: .page)
+        let images = try await [capture(reference.webView), capture(product)]
+        return (images[0], images[1])
     }
 
-    func compare(theme: WorkspaceTheme, layout: WorkspaceLayout) async throws -> PixelComparison {
-        try await prepare(theme: theme, layout: layout)
+    private func capture(_ webView: WKWebView) async throws -> PixelImage {
+        _ = try await webView.callAsyncJavaScript("""
+        document.activeElement?.blur();
+        document.querySelectorAll('.rows,.detail-content,.form-area').forEach(element => {
+          element.scrollTop = 0;
+          element.scrollLeft = 0;
+        });
+        await document.fonts.ready;
+        await Promise.all([...document.images].map(image => image.decode().catch(() => {})));
+        await Promise.race([
+          new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          new Promise(resolve => setTimeout(resolve, 100))
+        ]);
+        """, contentWorld: .page)
+        let rect = try await WebWorkspaceHost.windowRect(in: webView)
+        return try await PixelImage(image: WebWorkspaceHost.snapshot(in: webView, rect: rect))
+    }
 
-        let referenceSnapshot = try await reference.windowSnapshot()
-        let productSnapshot = try await product.windowSnapshot()
-        let referenceImage = try PixelImage(image: referenceSnapshot.image)
-        let productImage = try PixelImage(image: productSnapshot.image)
-        let comparison = PixelComparison.compare(reference: referenceImage, candidate: productImage)
-
+    func compare(_ images: (reference: PixelImage, product: PixelImage), label: String) -> PixelComparison {
+        let comparison = PixelComparison.compare(reference: images.reference, candidate: images.product)
         if !comparison.passed {
-            let folder = "\(theme.rawValue)-\(layout.rawValue)"
-            _ = try? SnapshotArtifacts.write(referenceImage, name: "reference.png", in: folder)
-            _ = try? SnapshotArtifacts.write(productImage, name: "candidate.png", in: folder)
+            _ = try? SnapshotArtifacts.write(images.reference, name: "reference.png", in: label)
+            _ = try? SnapshotArtifacts.write(images.product, name: "candidate.png", in: label)
             _ = try? SnapshotArtifacts.write(
-                comparison.differenceImage(reference: referenceImage, candidate: productImage),
-                name: "difference.png", in: folder
+                comparison.differenceImage(reference: images.reference, candidate: images.product),
+                name: "difference.png", in: label
             )
         }
         return comparison
+    }
+
+    private static func webView(in view: NSView?) -> WKWebView? {
+        if let webView = view as? WKWebView { return webView }
+        return view?.subviews.lazy.compactMap { webView(in: $0) }.first
     }
 }

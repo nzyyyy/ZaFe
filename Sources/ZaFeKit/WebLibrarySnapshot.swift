@@ -57,6 +57,8 @@ struct WebLibrarySnapshot: Encodable, Equatable {
     struct Notice: Encodable, Equatable {
         let message: String
         let level: String
+        var id: String? = nil
+        var action: String? = nil
     }
 }
 

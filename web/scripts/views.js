@@ -214,16 +214,13 @@ function detail(record,quick=false) {
     ? blocks.map(block => block.type==='image'
         ? `<figure class="note-image-block"><img class="note-inline-image" src="${esc(block.url)}" alt="${esc(block.name||'')}" loading="lazy"><figcaption>${esc(block.name||'')}</figcaption></figure>`
         : `<div class="note-text-block">${esc(block.text||'')}</div>`).join('')
-    : `<p>${body}</p>`;
-   content=`<div class="note-readonly">${rendered}</div><div class="actions" style="margin-top:12px">${button('在原生编辑器打开','note','open-native-note',record.id)}</div>`;
+    : `<div class="note-text-block">${body}</div>`;
+   content=`<div class="note-sheet note-readonly">${rendered}</div><div class="actions" style="margin-top:12px">${button('在原生编辑器打开','note','open-native-note',record.id)}</div>`;
   } else {
    const editor=`<textarea class="note-edit" spellcheck="false" aria-label="便签正文" data-field="note-body" ${editableNote?'':'readonly'}>${body}</textarea>`;
    content=record.trash?`<p>${body}</p>`:`<div class="note-sheet" data-note-text="${body}">${editor}</div>`;
    if (record.attachment) {
     content+=`<button class="attach" data-act="attachment" data-value="${record.id}"><span class="type-mark">${i('image')}</span><span><b>发布清单.png</b><small>图片附件 · 点击查看</small></span></button>`;
-   }
-   if (liveMode && !record.trash) {
-    content+=`<div class="actions" style="margin-top:12px">${button('在原生编辑器打开','note','open-native-note',record.id)}</div>`;
    }
   }
  }
@@ -337,6 +334,14 @@ function quickStatus(){
   button('新建便签','note','new-note','','icon-btn ghost')+
   goButton('设置','settings','settings','icon-btn ghost'),'quick-status');
 }
+function quickFeedback(){
+ const notice=live.notice;
+ const action=notice?.action==='retrySave'?button('重试保存','refresh','quick-notice-action',notice.id,'mini-btn'):
+   notice?.action==='relocate'?button('重新定位','files','quick-notice-action',notice.id,'mini-btn'):'';
+ const color=notice?.level==='success'?'var(--success)':'var(--danger)';
+ return (state.quickDetail&&state.clipboard!=='ready'?clipboardNotice():'')+
+   (notice?status(`<span class="notice-message" style="color:${color}">${esc(notice.message)}</span>`,action+button('关闭提示','close','dismiss-quick-notice',notice.id,'icon-btn ghost')):'');
+}
 function quick(){
  const style=quickWindowStyle();
  return `<div class="window quick-window" ${style?`style="${style}"`:''}>
@@ -347,13 +352,17 @@ function quick(){
    goButton('打开内容库','columns','library','icon-btn'))}
  <div id="quick-controls">${quickAppearanceControls()}</div>
  <div id="quick-body" style="display:contents">${state.quickDetail?detail(item(state.quickSelection),true):libraryList(true)}</div>
+ <div id="quick-feedback">${quickFeedback()}</div>
  ${quickStatus()}</div>`;
 }
-function updateQuickWindowStyle(){
+function updateQuickChrome(controlsChanged){
  const element=document.querySelector('.quick-window');
- if(!element)return;
  const style=quickWindowStyle();
- element.style.background=style?style.slice('background:'.length):'';
+ if(element)element.style.background=style?style.slice('background:'.length):'';
+ if(controlsChanged)document.getElementById('quick-controls').innerHTML=quickAppearanceControls();
+ document.querySelector('[data-act="quick-appearance"]').setAttribute('aria-pressed',String(state.quickAppearance));
+ document.querySelector('[data-act="quick-pin"]').setAttribute('aria-pressed',String(state.pinned));
+ document.getElementById('quick-feedback').innerHTML=quickFeedback();
 }
 function applyQuickSnapshot(snapshot){
  const active=document.activeElement;
@@ -361,6 +370,8 @@ function applyQuickSnapshot(snapshot){
  const editingControl=active&&active.closest('#quick-controls');
  const search=active&&active.matches('[data-field="quickQuery"]');
  const start=search?active.selectionStart:null, end=search?active.selectionEnd:null;
+ const previousSelection=state.quickSelection, previousDetail=state.quickDetail;
+ const previousAppearance=state.quickAppearance, previousTheme=state.theme, previousReduceTransparency=state.reduceTransparency;
  dataSource='swift';
  live.records=snapshot.records||[];
  live.counts=snapshot.counts||{};
@@ -390,8 +401,11 @@ function applyQuickSnapshot(snapshot){
   focusSnapshotField(snapshot.focus);
   return;
  }
- if(editingNote||editingControl){
-  updateQuickWindowStyle();
+ const detailChanged=previousDetail!==state.quickDetail || (state.quickDetail&&previousSelection!==state.quickSelection);
+ if(!detailChanged&&(editingNote||editingControl)&&!snapshot.focus){
+  const controlsChanged=previousAppearance!==state.quickAppearance || previousTheme!==state.theme || previousReduceTransparency!==state.reduceTransparency;
+  updateQuickChrome(controlsChanged);
+  if (editingControl && !state.quickDetail) document.getElementById('quick-body').innerHTML=libraryList(true);
   return;
  }
  document.getElementById('app').innerHTML=quick();
@@ -564,7 +578,7 @@ function translationEngineCards(){
 }
 function translationIssueNotice(){
  const issue=state.translationIssue;
- if(issue==='accessibility')return `<div class="translation-notice"><h3>允许 ZaFe 读取选中的文字</h3><p>划词翻译需要 macOS 辅助功能授权。</p><div class="actions">${button('打开系统设置','shield','translation-accessibility','','mini-btn primary')}</div></div>`;
+ if(issue==='accessibility')return `<div class="translation-notice"><h3>允许 ZaFe 读取选中的文字</h3><p>划词翻译需要 macOS 辅助功能授权。</p><div class="actions">${button('打开系统设置','shield','translate-accessibility','','mini-btn primary')}</div></div>`;
  return '';
 }
 function translationClipboardHint(){
@@ -574,9 +588,7 @@ function translationClipboardHint(){
  return '';
 }
 function translationStatus(){
- const right=state.translationMode==='selection'
-  ?button('模拟权限状态','shield','translate-permission','','mini-btn')
-  :button('示例原文','text','translation-example','Release checklist','mini-btn');
+ const right=state.translationMode==='selection'?'':button('示例原文','text','translation-example','Release checklist','mini-btn');
  return status('<kbd>⌘↩</kbd> 使用首个可用引擎',right,'translation-status');
 }
 function translation(){
@@ -600,6 +612,7 @@ function translation(){
 function applyTranslationSnapshot(snapshot){
  const active=document.activeElement;
  const sourceFocused=active&&active.matches('[data-field="translationText"]');
+ const previousIssue=state.translationIssue, previousMode=state.translationMode;
  const selectionStart=sourceFocused?active.selectionStart:null, selectionEnd=sourceFocused?active.selectionEnd:null;
  state.translationOrigin=snapshot.origin||'原文';
  state.translationMode=snapshot.mode||'input';
@@ -621,7 +634,7 @@ function applyTranslationSnapshot(snapshot){
   document.getElementById('app').innerHTML=translation();
   return;
  }
- if(sourceFocused){
+ if(sourceFocused&&previousIssue===state.translationIssue&&previousMode===state.translationMode){
   const engines=document.getElementById('translation-engines');
   if(engines)engines.innerHTML=translationEngineCards();
   const statusHost=document.getElementById('translation-status');
