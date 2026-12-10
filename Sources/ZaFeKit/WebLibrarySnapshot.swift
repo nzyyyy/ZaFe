@@ -31,8 +31,8 @@ struct WebLibrarySnapshot: Encodable, Equatable {
         let references: [Reference]?
         let note: Note?
         let deletionTitle: String
-        let dragURL: String?
-        let dragPath: String?
+        let dragURLs: [String]
+        let dragPaths: [String]
     }
 
     struct Reference: Encodable, Equatable {
@@ -135,9 +135,11 @@ enum WebLibrarySnapshotBuilder {
                 available: store.fileIsAvailable(reference)
             )
         } : nil
-        let firstReference = record.kind == .files && record.deletedAt == nil ? record.references.first : nil
-        let dragURL = firstReference.map { reference in
-            ((try? reference.resolved().url) ?? URL(fileURLWithPath: reference.path)).absoluteString
+        let dragReferences = record.kind == .files && record.deletedAt == nil ? record.references : []
+        let dragTargets = dragReferences.compactMap { reference -> (URL, String)? in
+            guard store.fileIsAvailable(reference),
+                  let url = try? reference.resolved().url else { return nil }
+            return (url, reference.path)
         }
         return WebLibrarySnapshot.Record(
             id: record.id.uuidString,
@@ -155,8 +157,8 @@ enum WebLibrarySnapshotBuilder {
             references: references,
             note: record.kind == .note && isSelected ? notePayload(for: record) : nil,
             deletionTitle: record.deletionTitle,
-            dragURL: dragURL,
-            dragPath: firstReference?.path
+            dragURLs: dragTargets.map { $0.0.absoluteString },
+            dragPaths: dragTargets.map { $0.1 }
         )
     }
 

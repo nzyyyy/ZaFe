@@ -440,9 +440,10 @@ document.addEventListener('dragstart', event => {
   event.dataTransfer.effectAllowed = 'copy';
   if (record.type === 'text') {
     event.dataTransfer.setData('text/plain', record.body || '');
-  } else if (record.type === 'file' && record.dragURL) {
-    event.dataTransfer.setData('text/uri-list', record.dragURL);
-    event.dataTransfer.setData('text/plain', record.dragPath || record.dragURL);
+  } else if (record.dragURLs && record.dragURLs.length) {
+    event.dataTransfer.setData('text/uri-list', record.dragURLs.join('\r\n'));
+    const paths = record.dragPaths && record.dragPaths.length ? record.dragPaths : record.dragURLs;
+    event.dataTransfer.setData('text/plain', paths.join('\n'));
   } else {
     event.preventDefault();
   }
