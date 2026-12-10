@@ -15,6 +15,7 @@ struct WebTranslationTests {
 
         let snapshot = WebTranslationSnapshotBuilder.make(translation)
         #expect(snapshot.text == "Hello world")
+        #expect(snapshot.mode == "input")
         #expect(snapshot.targetLabel == "简体中文")
         #expect(snapshot.sourceLabel == "自动识别")
         #expect(snapshot.pinned)
