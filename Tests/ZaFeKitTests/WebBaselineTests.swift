@@ -59,6 +59,38 @@ struct WebBaselineTests {
         #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
     }
 
+    @Test @MainActor func libraryStatesMatchReference() async throws {
+        let harness = try await WebSnapshotHarness()
+        defer { harness.close() }
+        let states = [
+            ("search", "state.query='release'; state.selection=3; state.multi=[];",
+             "view.setState({ query: 'release', selection: 3, multi: [] });"),
+            ("empty", "state.query='zzzzz'; state.selection=999; state.multi=[];",
+             "view.setState({ query: 'zzzzz', selection: 999, multi: [] });"),
+            ("multi", "state.multi=[1,3]; state.selection=1;", "view.setState({ multi: [1,3], selection: 1 });"),
+            ("trash", "state.filter='trash'; state.selection=8; state.multi=[8];",
+             "view.setState({ filter: 'trash', selection: 8, multi: [8] });")
+        ]
+        var failures: [String] = []
+        for (name, referenceScript, productScript) in states {
+            try await harness.reference.applyReferenceLibraryState(theme: .native, script: referenceScript)
+            try await harness.product.applyProductLibraryState(theme: .native, script: productScript)
+            try await Task.sleep(for: .milliseconds(60))
+            let reference = try PixelImage(image: try await harness.reference.windowSnapshot().image)
+            let candidate = try PixelImage(image: try await harness.product.windowSnapshot().image)
+            let comparison = PixelComparison.compare(reference: reference, candidate: candidate)
+            guard !comparison.passed else { continue }
+            failures.append("\(name): \(comparison.message)")
+            _ = try? SnapshotArtifacts.write(reference, name: "reference.png", in: "library-\(name)")
+            _ = try? SnapshotArtifacts.write(candidate, name: "candidate.png", in: "library-\(name)")
+            _ = try? SnapshotArtifacts.write(
+                comparison.differenceImage(reference: reference, candidate: candidate),
+                name: "difference.png", in: "library-\(name)"
+            )
+        }
+        #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
+    }
+
     @Test @MainActor func onePixelShiftFailsTheComparison() async throws {
         let harness = try await WebSnapshotHarness()
         defer { harness.close() }

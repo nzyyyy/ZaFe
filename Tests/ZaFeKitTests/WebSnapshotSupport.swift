@@ -284,6 +284,40 @@ extension WebWorkspaceHost {
         """)
     }
 
+    func applyReferenceLibraryState(theme: WorkspaceTheme, script: String) async throws {
+        try await applyReferenceState(theme: theme, layout: .columns)
+        try await evaluateAsync("""
+        \(script)
+        document.activeElement?.blur?.();
+        render();
+        document.querySelectorAll('.rows,.detail-content').forEach(element => {
+          element.scrollTop = 0;
+          element.scrollLeft = 0;
+        });
+        await Promise.race([
+          document.fonts.ready,
+          new Promise(resolve => setTimeout(resolve, 200))
+        ]);
+        return true;
+        """)
+    }
+
+    func applyProductLibraryState(theme: WorkspaceTheme, script: String) async throws {
+        try await applyAppearance(theme: theme, layout: .columns)
+        try await evaluateAsync("""
+        const view = window.ZaFeViews;
+        \(script)
+        document.documentElement.dataset.theme = view.state.theme;
+        view.render();
+        document.body.style.background = '\(WebSnapshotHarness.backdrop)';
+        await Promise.race([
+          document.fonts.ready,
+          new Promise(resolve => setTimeout(resolve, 200))
+        ]);
+        return true;
+        """)
+    }
+
     func applyProductQuick(theme: WorkspaceTheme, detail: Bool = false) async throws {
         try await evaluateAsync("""
         const view = window.ZaFeViews;
