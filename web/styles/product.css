@@ -195,6 +195,47 @@ html.native-window ::-webkit-scrollbar-thumb:hover {
   background: var(--scroll-thumb-active);
 }
 
+/* Settings mode: keep the prototype's desktop grid at the 760pt window. */
+html.settings-mode .titlebar {
+  flex-wrap: nowrap;
+  gap: 11px;
+}
+
+html.settings-mode .titlebar h2 {
+  font-size: 13px;
+}
+
+html.settings-mode .settings-grid {
+  grid-template-columns: 144px minmax(0, 1fr);
+}
+
+html.settings-mode .rail {
+  padding: 16px 8px 10px;
+}
+
+html.settings-mode .rail button {
+  gap: 7px;
+  padding: 7px 8px;
+  font-size: 13px;
+}
+
+html.settings-mode .rail .ico {
+  width: 17px;
+  height: 17px;
+}
+
+html.settings-mode .form-area {
+  padding: 19px 21px;
+}
+
+html.settings-mode .form-row {
+  gap: 10px;
+}
+
+html.settings-mode .form-row .form-select {
+  max-width: 190px;
+}
+
 /* Engine management mode: keep the prototype's desktop grid at the 760pt window. */
 html.engines-mode .titlebar {
   flex-wrap: nowrap;

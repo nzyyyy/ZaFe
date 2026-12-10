@@ -183,6 +183,7 @@ final class WebSettingsController: NSObject {
             case "openAnnotationSettings": controller.captureTools.openAnnotationSettings()
             case "openAccessibilitySettings": controller.captureTools.openAccessibilitySettings()
             case "openTranslationSettings": controller.openTranslationSettings()
+            case "closeSettings": window.close()
             case "resumeClipboard": controller.clipboard.resumeByUser()
             case "openClipboardSettings": openClipboardSettings()
             default: return ["ok": false, "error": "未知操作：\(action)"]

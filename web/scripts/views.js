@@ -495,10 +495,10 @@ function settings(){
    +(state.reduceTransparency?formRow('减少透明度','<span class="hint">系统已开启“减少透明度”，暂时使用实色背景。</span>'):'');
  }
  const label=(settingsTabs.find(([id])=>id===tab)||settingsTabs[0])[1];
- return `<div class="window set-window">${windowBar('设置','settings')}
+ return `<div class="window set-window">${windowBar('设置','settings',button('返回内容库','back','close-settings','','mini-btn'))}
   <div class="settings-grid"><aside class="rail">${settingsTabs.map(([id,title,icon])=>`<button data-act="settings-tab" data-value="${id}" aria-pressed="${tab===id}">${i(icon)}${title}</button>`).join('')}</aside>
   <section class="form-area"><h3>${label}</h3><div class="setting-group">${rows}</div></section></div>
-  ${settingsStatus()}</div>`;
+  ${state.notice?settingsStatus():''}</div>`;
 }
 function applySettingsSnapshot(snapshot){
  const active=document.activeElement;

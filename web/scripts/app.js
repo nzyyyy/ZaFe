@@ -20,6 +20,7 @@ if (quickMode) document.documentElement.classList.add('quick-mode');
 if (translationMode) document.documentElement.classList.add('translation-mode');
 if (previewMode) document.documentElement.classList.add('preview-mode');
 if (enginesMode) document.documentElement.classList.add('engines-mode');
+if (settingsMode) document.documentElement.classList.add('settings-mode');
 
 if (enginesMode) {
   view.setDataSource('swift');
@@ -177,6 +178,7 @@ const actions = {
   'quick-appearance': () => { flushNote(); post('toggleAppearance'); },
   'quick-copy': value => post('quickCopy', { id: value }),
   'settings-tab': value => post('setSettingsTab', { tab: value }),
+  'close-settings': () => post('closeSettings'),
   'record-hotkey': value => {
     recordingHotKey = Number(value);
     view.state.recordingHotKey = recordingHotKey;
