@@ -66,7 +66,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var webManager: WebLibraryController?
     @ObservationIgnored private var settingsWindow: NSWindow?
     @ObservationIgnored private var settingsWeb: WebSettingsController?
-    @ObservationIgnored private var translationSettingsWindow: NSWindow?
+    @ObservationIgnored private var enginesWeb: WebEnginesController?
+    @ObservationIgnored private var translationModelWindow: NSWindow?
+    @ObservationIgnored private var translationCredentialWindow: NSWindow?
     @ObservationIgnored private var notePreviewWindow: NSWindow?
     @ObservationIgnored private var previewWeb: WebPreviewController?
     @ObservationIgnored private weak var notePreviewReturnWindow: NSWindow?
@@ -163,8 +165,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         notePreviewWindow?.close()
         noteEditorWindow?.close()
         noteEditorWindow = nil
-        translationSettingsWindow?.close()
-        translationSettingsWindow = nil
+        enginesWeb?.close()
+        enginesWeb = nil
+        translationModelWindow?.close()
+        translationModelWindow = nil
+        translationCredentialWindow?.close()
+        translationCredentialWindow = nil
         settingsWeb?.close()
         settingsWeb = nil
         quickWeb?.close()
@@ -256,7 +262,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         previewWeb?.applyTheme()
         theme.apply(to: noteEditorWindow, opaque: true)
         theme.apply(to: settingsWindow, opaque: true)
-        theme.apply(to: translationSettingsWindow, opaque: true)
+        enginesWeb?.applyTheme()
+        theme.apply(to: translationModelWindow, opaque: true)
+        theme.apply(to: translationCredentialWindow, opaque: true)
         panel?.applyWorkspaceTheme(theme)
         translation.applyWorkspaceTheme()
         captureTools.applyWorkspaceTheme()
@@ -443,8 +451,16 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             noteEditorWindow = nil
             return
         }
-        if window === translationSettingsWindow {
-            translationSettingsWindow = nil
+        if window === enginesWeb?.window {
+            enginesWeb = nil
+            return
+        }
+        if window === translationModelWindow {
+            translationModelWindow = nil
+            return
+        }
+        if window === translationCredentialWindow {
+            translationCredentialWindow = nil
             return
         }
         guard window === notePreviewWindow else { return }
@@ -481,28 +497,71 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         settingsWeb?.show()
     }
 
-    /// 翻译设置较复杂，保留原生表单（含引擎管理和快捷键录制）。
+    /// 翻译引擎管理使用网页列表；模型和凭据编辑仍打开原生安全表单。
     func openTranslationSettings() {
-        if let translationSettingsWindow {
-            translationSettingsWindow.makeKeyAndOrderFront(nil)
-            return
+        if enginesWeb == nil {
+            let web = WebEnginesController(controller: self)
+            web.window.delegate = self
+            enginesWeb = web
         }
+        enginesWeb?.show()
+    }
+
+    func openTranslationModelEditor(_ configuration: ModelTranslationConfiguration?) {
+        translationModelWindow?.close()
+        translationModelWindow = nil
+        let isNew = configuration == nil
+        let config = configuration ?? ModelTranslationConfiguration()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
                               styleMask: [.titled, .closable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "翻译设置"
+        window.title = isNew ? "添加翻译模型" : "编辑翻译模型"
         window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 460, height: 360)
         window.delegate = self
-        let content = PanelHostingView(rootView: Form {
-            TranslationSettingsSections(controller: self)
-        }.formStyle(.grouped))
+        let content = PanelHostingView(rootView: TranslationModelEditor(configuration: config, isNew: isNew) { [weak self] draft, key in
+            guard let self else { return }
+            try self.translation.saveModel(draft, key: key)
+            self.translationModelWindow?.close()
+            self.translationModelWindow = nil
+        } delete: { [weak self] in
+            guard let self else { return }
+            try self.translation.deleteModel(config.id)
+            self.translationModelWindow?.close()
+            self.translationModelWindow = nil
+        } cancelNew: { [weak self] in
+            self?.translationModelWindow?.close()
+            self?.translationModelWindow = nil
+        })
         content.themeProvider = { [settings] in settings.workspaceTheme }
         window.contentView = content
         settings.workspaceTheme.apply(to: window, opaque: true)
         window.center()
-        translationSettingsWindow = window
+        translationModelWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
+    }
+
+    func openTranslationCredentialEditor(_ engine: TranslationEngine) {
+        translationCredentialWindow?.close()
+        translationCredentialWindow = nil
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 420),
+                              styleMask: [.titled, .closable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "\(engine.title) 凭据"
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 420, height: 320)
+        window.delegate = self
+        let content = PanelHostingView(rootView: TranslationEngineDetail(engine: engine, settings: settings))
+        content.themeProvider = { [settings] in settings.workspaceTheme }
+        window.contentView = content
+        settings.workspaceTheme.apply(to: window, opaque: true)
+        window.center()
+        translationCredentialWindow = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
     }
 
     func newNote(origin: OperationOrigin = .quickPanel) {

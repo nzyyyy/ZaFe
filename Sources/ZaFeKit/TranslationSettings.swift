@@ -295,7 +295,7 @@ struct TranslationEngineSettings: View {
     }
 }
 
-private struct TranslationModelEditor: View {
+struct TranslationModelEditor: View {
     let configuration: ModelTranslationConfiguration
     let isNew: Bool
     let save: (ModelTranslationConfiguration, String) throws -> Void
@@ -396,7 +396,7 @@ private struct TranslationModelEditor: View {
     }
 }
 
-private struct TranslationEngineDetail: View {
+struct TranslationEngineDetail: View {
     let engine: TranslationEngine
     let settings: AppSettings
     @State private var deepLOfficial: Bool

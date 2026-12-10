@@ -11,6 +11,7 @@ const quickMode = boot.mode === 'quick' || params.get('mode') === 'quick';
 const settingsMode = boot.mode === 'settings' || params.get('mode') === 'settings';
 const translationMode = boot.mode === 'translation' || params.get('mode') === 'translation';
 const previewMode = boot.mode === 'preview' || params.get('mode') === 'preview';
+const enginesMode = boot.mode === 'engines' || params.get('mode') === 'engines';
 const nativeWindow = boot.window === 'native' || params.get('window') === 'native';
 const bridge = window.webkit && window.webkit.messageHandlers ? window.webkit.messageHandlers.zafe : null;
 
@@ -18,8 +19,16 @@ if (nativeWindow) document.documentElement.classList.add('native-window');
 if (quickMode) document.documentElement.classList.add('quick-mode');
 if (translationMode) document.documentElement.classList.add('translation-mode');
 if (previewMode) document.documentElement.classList.add('preview-mode');
+if (enginesMode) document.documentElement.classList.add('engines-mode');
 
-if (previewMode) {
+if (enginesMode) {
+  view.setDataSource('swift');
+  view.setState({
+    theme: params.get('theme') || 'native', engines: [], enginesSelected: null, enginesShortcut: ''
+  });
+  document.documentElement.dataset.theme = view.state.theme;
+  document.getElementById('app').innerHTML = view.renderEngines();
+} else if (previewMode) {
   view.setDataSource('swift');
   view.setState({
     theme: params.get('theme') || 'native', previewName: '', previewURL: '',
@@ -184,6 +193,17 @@ const actions = {
   'annotation-settings': () => post('openAnnotationSettings'),
   'accessibility-settings': () => post('openAccessibilitySettings'),
   'translation-settings': () => post('openTranslationSettings'),
+  'engine-select': value => {
+    view.setState({ enginesSelected: value });
+    document.getElementById('app').innerHTML = view.renderEngines();
+  },
+  'engine-up': value => post('moveEngine', { id: value, direction: 'up' }),
+  'engine-down': value => post('moveEngine', { id: value, direction: 'down' }),
+  'model-add': () => post('addModel'),
+  'model-edit': value => post('editModel', { id: value }),
+  'model-delete': value => post('deleteModel', { id: value }),
+  'engine-credentials': value => post('configureCredentials', { id: value }),
+  'close-engines': () => post('closeEngines'),
   'close-preview': () => post('closePreview'),
   'preview-zoom': value => {
     const next = Math.min(150, Math.max(50, (view.state.previewZoom || 100) + Number(value)));
@@ -281,6 +301,14 @@ document.addEventListener('change', event => {
   if (field === 'login') { post('setLogin', { enabled: event.target.checked }); return; }
   if (field === 'floatingBall') { post('setFloatingBall', { enabled: event.target.checked }); return; }
   if (field === 'smartSelection') { post('setSmartSelection', { enabled: event.target.checked }); return; }
+  if (field === 'engine-enabled') {
+    post('setEngineEnabled', { id: event.target.dataset.engine, enabled: event.target.checked });
+    return;
+  }
+  if (field === 'engine-official') {
+    post('setOfficialAPI', { id: event.target.dataset.engine, enabled: event.target.checked });
+    return;
+  }
   if (field === 'filter') { flushNote(); post('setFilter', { filter: event.target.value }); }
   if (field === 'trash-check') post('toggleTrashCheck', { id: event.target.value, checked: event.target.checked });
   if (field === 'trash-all') post('setTrashSelection', { all: event.target.checked });
@@ -361,6 +389,10 @@ document.addEventListener('keydown', event => {
   if (recordingHotKey != null && settingsMode) { handleHotKeyRecording(event); return; }
   if (previewMode) {
     if (event.key === 'Escape') { event.preventDefault(); post('closePreview'); }
+    return;
+  }
+  if (enginesMode) {
+    if (event.key === 'Escape') { event.preventDefault(); post('closeEngines'); }
     return;
   }
   if (translationMode) return;
@@ -475,6 +507,7 @@ window.ZaFeApp = {
   applySnapshot(snapshot) { view.applySnapshot(snapshot); },
   applyQuickSnapshot(snapshot) { view.applyQuickSnapshot(snapshot); },
   applyPreviewSnapshot(snapshot) { view.applyPreviewSnapshot(snapshot); },
+  applyEnginesSnapshot(snapshot) { view.applyEnginesSnapshot(snapshot); },
   applySettingsSnapshot(snapshot) { view.applySettingsSnapshot(snapshot); },
   applyTranslationSnapshot(snapshot) { view.applyTranslationSnapshot(snapshot); },
   setNativeWindow(enabled) { document.documentElement.classList.toggle('native-window', Boolean(enabled)); },

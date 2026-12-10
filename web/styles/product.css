@@ -195,6 +195,42 @@ html.native-window ::-webkit-scrollbar-thumb:hover {
   background: var(--scroll-thumb-active);
 }
 
+/* Engine management mode: keep the prototype's desktop grid at the 760pt window. */
+html.engines-mode .titlebar {
+  flex-wrap: nowrap;
+  gap: 11px;
+}
+
+html.engines-mode .titlebar h2 {
+  font-size: 13px;
+}
+
+html.engines-mode .engine-grid {
+  grid-template-columns: 180px minmax(0, 1fr);
+}
+
+html.engines-mode .rail {
+  padding: 16px 8px 10px;
+}
+
+html.engines-mode .rail button {
+  gap: 7px;
+  padding: 7px 8px;
+  font-size: 13px;
+}
+
+html.engines-mode .form-area {
+  padding: 19px 21px;
+}
+
+html.engines-mode .form-row {
+  gap: 10px;
+}
+
+html.engines-mode .form-row .form-select {
+  max-width: 190px;
+}
+
 /* Preview window mode: real note attachment images. */
 html.preview-mode .titlebar {
   flex-wrap: nowrap;

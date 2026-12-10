@@ -107,15 +107,18 @@ struct WebSettingsTests {
         #expect(environment.controller.settings.hotKeyLabel == "⌃⌥⇧F12")
     }
 
-    @Test func opensNativeTranslationSettingsWindow() throws {
+    @Test func opensWebTranslationEnginesWindow() async throws {
         let environment = try makeEnvironment()
         defer { environment.cleanUp() }
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         environment.controller.openTranslationSettings()
         let window = try #require(NSApp.windows.first {
-            $0.title == "翻译设置" && !existing.contains(ObjectIdentifier($0))
+            $0.title == "翻译引擎管理" && !existing.contains(ObjectIdentifier($0))
         })
         #expect(window.isVisible)
+        let webView = try #require(findWebView(in: window.contentView))
+        let rendered = try await waitForBool(webView, script: "document.querySelector('.engine-window') !== null")
+        #expect(rendered)
         window.close()
     }
 
