@@ -50,8 +50,11 @@ struct WebPreviewTests {
         )
         let zoom = try await waitForString(webView, script: "document.querySelector('.preview-zoom-label')?.textContent")
         #expect(zoom == "110%")
-        let transform = try? await webView.evaluateJavaScript("document.querySelector('.preview-zoom')?.style.transform")
-        #expect(transform as? String == "scale(1.1)")
+        let scale = try await webView.evaluateJavaScript("""
+        const image = document.querySelector('.preview-image');
+        image.getBoundingClientRect().width / image.offsetWidth;
+        """)
+        #expect(abs((scale as? Double ?? 0) - 1.1) < 0.01)
     }
 
     @Test func appControllerRoutesNoteAttachmentToTheWebPreview() async throws {

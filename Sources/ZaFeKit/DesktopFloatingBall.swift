@@ -20,6 +20,8 @@ final class DesktopFloatingBall: NSPanel {
     private let handle = BallButton(frame: .zero)
     private let countdown = Button()
     private let dropLabel = NSTextField(labelWithString: "松手贴到桌面")
+    private var web: CaptureWebControls?
+    private var workspaceTheme: WorkspaceTheme = .native
     private var tools: [Button] = []
     private var center: CGPoint?
     private var expanded = false
@@ -32,6 +34,7 @@ final class DesktopFloatingBall: NSPanel {
     private var moved = false
 
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
+        workspaceTheme = theme
         theme.apply(to: self)
         let palette = theme.palette
         surface.wantsLayer = true
@@ -46,6 +49,7 @@ final class DesktopFloatingBall: NSPanel {
         countdown.contentTintColor = palette?.ink
         dropLabel.textColor = palette?.ink ?? .labelColor
         for button in tools { button.contentTintColor = palette?.ink }
+        if let screen = anchorScreen, isVisible { updateLayout(on: screen) }
     }
 
     init(defaults: UserDefaults) {
@@ -89,6 +93,16 @@ final class DesktopFloatingBall: NSPanel {
         dropLabel.font = .systemFont(ofSize: 13, weight: .medium)
         dropLabel.textColor = .controlAccentColor
         surface.addSubview(dropLabel)
+        let web = CaptureWebControls(.ball, frame: surface.bounds, fallback: NSView(), interactive: false)
+        web.autoresizingMask = [.width, .height]
+        web.setAccessibilityHidden(true)
+        web.onPresentationChanged = { [weak self] visible in
+            guard let self else { return }
+            for button in [handle, countdown] + tools { button.drawsChrome = !visible }
+            dropLabel.alphaValue = visible ? 0 : 1
+        }
+        surface.addSubview(web, positioned: .below, relativeTo: nil)
+        self.web = web
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -216,6 +230,10 @@ final class DesktopFloatingBall: NSPanel {
         countdown.isHidden = secondsRemaining == 0
         dropLabel.frame = CGRect(x: toolOrigin, y: 12, width: 136, height: 18)
         dropLabel.isHidden = !dropTargeted
+        web?.update([
+            "theme": workspaceTheme.rawValue, "expanded": showingTools, "left": opensLeft,
+            "countdown": secondsRemaining, "targeted": dropTargeted, "pressed": press != nil && !moved
+        ])
     }
 
     private func wake(on screen: NSScreen) {
@@ -356,7 +374,11 @@ final class DesktopFloatingBall: NSPanel {
     }
 
     private class Button: NSButton {
+        var drawsChrome = true { didSet { needsDisplay = true } }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func draw(_ dirtyRect: CGRect) {
+            if drawsChrome { super.draw(dirtyRect) }
+        }
     }
 
     private final class BallButton: Button {
@@ -375,6 +397,7 @@ final class DesktopFloatingBall: NSPanel {
         override func mouseExited(with event: NSEvent) { isHovered = false }
 
         override func draw(_ dirtyRect: NSRect) {
+            guard drawsChrome else { return }
             if isHovered || isHighlighted {
                 NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.21 : 0.13).setFill()
                 NSBezierPath(ovalIn: bounds).fill()

@@ -144,27 +144,8 @@ html.translation-mode .translation-detail {
 }
 
 html.translation-mode .translation-output {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 500;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-html.translation-mode .translation-notice {
-  display: grid;
-  gap: 6px;
-  padding: 8px 0;
-}
-
-html.translation-mode .translation-notice h3 {
-  margin: 0;
-  font-size: 15px;
-}
-
-html.translation-mode .translation-notice p {
-  margin: 0;
-  color: var(--muted);
 }
 
 @media (max-width: 755px) {
@@ -266,7 +247,6 @@ html.preview-mode .titlebar h2 {
   place-items: center;
   width: 100%;
   height: 100%;
-  transform-origin: center;
 }
 
 .preview-image {
@@ -276,6 +256,7 @@ html.preview-mode .titlebar h2 {
   object-fit: contain;
   border-radius: 6px;
   background: var(--surface);
+  transform: scale(var(--preview-scale, 1));
 }
 
 .preview-image.is-missing {
@@ -324,6 +305,111 @@ html.preview-mode .titlebar h2 {
   font-size: 11px;
   color: var(--muted);
   margin-top: 4px;
+}
+
+/* Capture accessory windows share the prototype controls without its simulated desktop. */
+html.capture-runtime,
+html.capture-runtime body,
+html.capture-runtime #app.desktop {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+html.capture-runtime #app.desktop {
+  display: grid;
+  place-items: center;
+}
+
+html.capture-runtime :is(.record-control,.drop-pop) {
+  position: relative;
+  inset: auto;
+  transform: none;
+  max-width: 100%;
+}
+
+html.capture-drop .drop-pop {
+  min-height: 59px;
+  align-content: center;
+}
+
+html.capture-ball .ball-shelf {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  padding: 0 2px;
+  gap: 0;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+html.capture-ball .ball-shelf[data-left=true] {
+  justify-content: flex-end;
+}
+
+html.capture-ball .ball-shelf .icon-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+}
+
+html.capture-ball .ball[aria-pressed=true] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+html.capture-ocr .status {
+  width: 100%;
+  height: 100%;
+  background: var(--surface);
+}
+
+html.capture-playback .replay-controls {
+  width: 100%;
+  height: 100%;
+  background: var(--canvas);
+}
+
+html.capture-playback .timeline label { grid-template-columns: 61px 1fr 54px; }
+
+html.capture-annotation .form-row strong .ico {
+  vertical-align: -2px;
+}
+
+html.capture-pin .pin {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+html.capture-pin .titlebar {
+  min-height: 49px;
+  padding-left: 59px;
+  flex-wrap: nowrap;
+}
+
+html.capture-pin .pin-body { flex: 1; }
+html.capture-pin .pin footer { min-height: 36px; }
+html.capture-pin .pin-context { flex-wrap: nowrap; overflow-x: auto; }
+html.capture-pin .status input[type=range] { width: 72px; }
+
+html.capture-toolbar .capture-tools {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  padding: 0;
+}
+
+.record-control .capture-message {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 #quick-feedback .notice-message {

@@ -197,7 +197,7 @@ enum CaptureFailure: LocalizedError {
 
 @MainActor @Observable
 final class CaptureRecording {
-    enum Phase {
+    enum Phase: String {
         case ready, starting, recording, paused, finishing
     }
 
@@ -208,20 +208,28 @@ final class CaptureRecording {
     private(set) var phase: Phase = .ready {
         didSet {
             if (oldValue == .ready) != (phase == .ready) { onCaptureActivityChanged?() }
+            updateRecorderAppearance()
+            if oldValue != phase { updateRecordingClock() }
         }
     }
     var hasUnsavedWork: Bool { phase == .recording || phase == .paused || phase == .finishing }
-    var systemAudio = true
-    var microphone = false
-    var showMouseClicks = false
-    var workspaceTheme: WorkspaceTheme = .native { didSet { workspaceTheme.apply(to: panel) } }
-    var message: String?
+    var systemAudio = true { didSet { updateRecorderAppearance() } }
+    var microphone = false { didSet { updateRecorderAppearance() } }
+    var showMouseClicks = false { didSet { updateRecorderAppearance() } }
+    var workspaceTheme: WorkspaceTheme = .native {
+        didSet {
+            workspaceTheme.apply(to: panel)
+            updateRecorderAppearance()
+        }
+    }
+    var message: String? { didSet { updateRecorderAppearance() } }
     var completed: ((URL) -> Void)?
     var canceled: (() -> Void)?
     var onCaptureActivityChanged: (() -> Void)?
     @ObservationIgnored private var stream: SCStream?
     @ObservationIgnored private var writer: ScreenRecordingWriter?
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var controlClock: Task<Void, Never>?
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored private var outline: NSPanel?
     @ObservationIgnored private var elapsedBeforeResume: TimeInterval = 0
@@ -256,7 +264,21 @@ final class CaptureRecording {
         let windowFrame = CGRect(x: frame.minX, y: frame.minY - size.height - 5, width: size.width, height: size.height)
         let panel = CapturePanel(contentRect: PinShelf.visibleFrame(windowFrame), styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
-        panel.contentView = view
+        let web = CaptureWebControls(.recording, frame: CGRect(origin: .zero, size: size), fallback: view)
+        web.onAction = { [weak self] action, value in
+            guard let self else { return }
+            switch action {
+            case "start": start()
+            case "cancel": cancel()
+            case "pause": togglePause()
+            case "stop": finish()
+            case "systemAudio" where phase == .ready: systemAudio = value == "true"
+            case "microphone" where phase == .ready: microphone = value == "true"
+            case "showMouseClicks" where phase == .ready: showMouseClicks = value == "true"
+            default: break
+            }
+        }
+        panel.contentView = web
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -275,9 +297,33 @@ final class CaptureRecording {
         workspaceTheme.apply(to: panel)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(nil)
+        updateRecorderAppearance()
     }
 
     func elapsed(at date: Date) -> TimeInterval { elapsedBeforeResume + (resumedAt.map { date.timeIntervalSince($0) } ?? 0) }
+
+    private func updateRecorderAppearance() {
+        let seconds = max(0, Int(elapsed(at: .now)))
+        (panel?.contentView as? CaptureWebControls)?.update([
+            "theme": workspaceTheme.rawValue, "phase": phase.rawValue, "systemAudio": systemAudio,
+            "microphone": microphone, "showMouseClicks": showMouseClicks,
+            "clock": String(format: "%02d:%02d", seconds / 60, seconds % 60),
+            "message": message ?? ""
+        ])
+    }
+
+    private func updateRecordingClock() {
+        controlClock?.cancel()
+        controlClock = nil
+        guard phase == .recording else { return }
+        controlClock = Task { [weak self] in
+            while !Task.isCancelled, self != nil {
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+                self?.updateRecorderAppearance()
+            }
+        }
+    }
 
     func start() {
         guard phase == .ready else { return }
@@ -404,6 +450,7 @@ final class CaptureRecording {
     }
 
     func stop() {
+        controlClock?.cancel()
         panel?.orderOut(nil)
         outline?.orderOut(nil)
         completed = nil
@@ -415,7 +462,7 @@ final class CaptureRecording {
 }
 
 private struct RecordingBar: View {
-    static let size = CGSize(width: 460, height: 78)
+    static let size = CGSize(width: 600, height: 82)
     @Bindable var recording: CaptureRecording
 
     var body: some View {

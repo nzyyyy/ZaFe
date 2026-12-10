@@ -16,6 +16,7 @@ final class CaptureTools {
     private var recorder: CaptureRecording?
     private var playbacks: [URL: RecordingPlayback] = [:]
     private var annotationSettingsWindow: NSWindow?
+    private var annotationPreferencesWindow: CaptureAnnotationPreferencesWindow?
     private var isPreparing = false
     var prepareCapture: (() -> Bool)?
     var onCaptureActivityChanged: (() -> Void)?
@@ -50,6 +51,7 @@ final class CaptureTools {
         for playback in playbacks.values { playback.workspaceTheme = theme }
         theme.apply(to: annotationSettingsWindow, opaque: true)
         (annotationSettingsWindow?.contentViewController as? CaptureOptions)?.workspaceTheme = theme
+        annotationPreferencesWindow?.applyTheme(theme)
     }
 
     func begin(returnTo fallback: NSRunningApplication? = nil) {
@@ -109,7 +111,7 @@ final class CaptureTools {
     }
 
     private var hasVisibleAuxiliaryWindows: Bool {
-        annotationSettingsWindow?.isVisible == true
+        annotationSettingsWindow?.isVisible == true || annotationPreferencesWindow?.isVisible == true
             || ocrWindow?.isVisible == true
             || pins.hasVisibleWindows
             || playbacks.values.contains(where: \.isVisible)
@@ -300,6 +302,15 @@ final class CaptureTools {
     func disablePinPassThrough() { pins.disablePassThrough() }
 
     func openAnnotationSettings() {
+        if annotationPreferencesWindow == nil {
+            annotationPreferencesWindow = CaptureAnnotationPreferencesWindow { [weak self] in
+                self?.openAdvancedAnnotationSettings()
+            }
+        }
+        annotationPreferencesWindow?.present(theme: store.settings.workspaceTheme)
+    }
+
+    private func openAdvancedAnnotationSettings() {
         if annotationSettingsWindow == nil {
             let settings = CaptureAnnotationSettings()
             let controller = CaptureOptions(build: settings.build)
@@ -468,6 +479,10 @@ final class CaptureTools {
     }
 
     func stop() {
+        annotationPreferencesWindow?.close()
+        annotationPreferencesWindow = nil
+        annotationSettingsWindow?.close()
+        annotationSettingsWindow = nil
         ocrWindow?.onClose = nil
         ocrWindow?.close()
         endSelection(restoreFocus: false)

@@ -419,7 +419,7 @@ function preview(){
  const name=esc(state.previewName||'');
  const zoom=state.previewZoom||100;
  return `<div class="window preview-window">${windowBar('快速查看','eye',button('返回','back','close-preview','','mini-btn'))}
- <div class="preview-body"><div class="preview-zoom" style="transform:scale(${zoom/100})"><img class="preview-image" src="${esc(state.previewURL||'')}" alt="${name}" title="${esc(state.previewDetail||name)}" draggable="false"></div></div>
+ <div class="preview-body"><div class="preview-zoom" style="--preview-scale:${zoom/100}"><img class="preview-image" src="${esc(state.previewURL||'')}" alt="${name}" title="${esc(state.previewDetail||name)}" draggable="false"></div></div>
  ${status(name,button('缩小','','preview-zoom','-10','mini-btn')+`<span class="mono preview-zoom-label">${zoom}%</span>`+button('放大','add','preview-zoom','10','mini-btn')+button('关闭','close','close-preview','','mini-btn'))}</div>`;
 }
 function applyPreviewSnapshot(snapshot){
@@ -492,7 +492,7 @@ function settings(){
   rows=formRow('桌面悬浮球',toggleInput('floatingBall',Boolean(state.floatingBall),'桌面悬浮球'))
    +formRow('智能选区',toggleInput('smartSelection',Boolean(state.smartSelection),'智能选区'),'界面元素识别使用辅助功能权限。')
    +shortcutRow(2,'开始截图',hotkey(2),recording===2)
-   +shortcutRow(3,'贴剪贴板',hotkey(3),recording===3)
+   +shortcutRow(3,'剪贴板贴图',hotkey(3),recording===3)
    +shortcutRow(4,'恢复最近贴图',hotkey(4),recording===4)
    +formRow('标注工具栏',button('标注设置','sliders','annotation-settings','','mini-btn'))
    +formRow('系统授权',button('管理权限','shield','accessibility-settings','','mini-btn'));
@@ -546,7 +546,7 @@ function applySettingsSnapshot(snapshot){
 }
 function translationEngineStatus(engine){
  if(engine.state==='running')return '翻译中';
- if(engine.state==='success')return '已就绪';
+ if(engine.state==='success')return '译文就绪';
  if(engine.state==='failure')return '可重试';
  return engine.available?'点击翻译':'未配置';
 }
@@ -559,14 +559,13 @@ function translationDictionary(dict,engineID){
 }
 function translationEngineResult(engine){
  const run=engine.output;
- const copyButton=run?button(engine.copied?'已复制':'复制',engine.copied?'check':'copy','translate-copy',engine.id,'icon-btn'):'';
- const retryButton=button('重新翻译','refresh','translate-retry',engine.id,'icon-btn',undefined,engine.state==='running');
- const label=engine.state==='running'?(engine.engine==='youdao'?'查询中':'翻译中'):engine.state==='failure'?'错误':(run?run.label:'译文');
- return `<div class="engine-result"><div class="actions"><strong>${esc(label)}</strong><span class="space"></span>${copyButton}${retryButton}</div>
- ${engine.copyError?`<div class="hint">${esc(engine.copyError)}</div>`:''}
- ${engine.state==='running'?'<div class="actions"><span class="hint">正在翻译…</span></div>':''}
- ${engine.state==='failure'?`<div class="hint" style="color:var(--danger)">${esc(engine.failure||'')}</div>`:''}
+ if(engine.state==='running')return `<div class="engine-result" role="status">${engine.engine==='youdao'?'正在查询…':'正在翻译…'}</div>`;
+ if(engine.state==='failure')return `<div class="engine-result"><p>${esc(engine.failure||'')}</p>${button('重试','refresh','translate-retry',engine.id,'mini-btn')}</div>`;
+ const copyButton=run?button(engine.copied?'已复制':'复制译文',engine.copied?'check':'copy','translate-copy',engine.id,'mini-btn'):'';
+ return `<div class="engine-result">
  ${run?(run.dictionary?translationDictionary(run.dictionary,engine.id):`<p class="translation-output">${esc(run.text)}</p>`):''}
+ ${engine.copyError?`<div class="hint" role="status">${esc(engine.copyError)}</div>`:''}
+ <div class="actions">${copyButton}${button('重新翻译','refresh','translate-retry',engine.id,'mini-btn')}</div>
  </div>`;
 }
 function translationEngineCards(){
@@ -578,7 +577,8 @@ function translationEngineCards(){
 }
 function translationIssueNotice(){
  const issue=state.translationIssue;
- if(issue==='accessibility')return `<div class="translation-notice"><h3>允许 ZaFe 读取选中的文字</h3><p>划词翻译需要 macOS 辅助功能授权。</p><div class="actions">${button('打开系统设置','shield','translate-accessibility','','mini-btn primary')}</div></div>`;
+ if(issue==='accessibility')return empty('shield','允许读取当前选中的文字','划词翻译需要 macOS 辅助功能授权。你也可以切换成输入或剪贴板翻译。',
+   button('打开系统设置','shield','translate-accessibility','','primary'));
  return '';
 }
 function translationClipboardHint(){
@@ -648,6 +648,7 @@ function applyTranslationSnapshot(snapshot){
  }
 }
 window.ZaFeViews = {
+  controls: { i, esc, button, status, windowBar, toggleInput, sliderInput, formRow, select },
   state,
   records,
   live,

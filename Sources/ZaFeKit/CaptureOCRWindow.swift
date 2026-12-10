@@ -15,14 +15,18 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     private var snapshot: CGImage?
     private var task: Task<Void, Never>?
     private var requestID: UUID?
+    private var workspaceTheme: WorkspaceTheme = .native
+    private weak var webFooter: CaptureWebControls?
     var onClose: (() -> Void)?
 
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
+        workspaceTheme = theme
         theme.apply(to: self, opaque: true)
         let palette = theme.palette
         textView.backgroundColor = palette?.canvas ?? .textBackgroundColor
         textView.textColor = palette?.ink ?? .labelColor
         statusLabel.textColor = palette?.muted ?? .secondaryLabelColor
+        imageView.layer?.backgroundColor = (palette?.surface ?? .windowBackgroundColor).cgColor
         for button in [retryButton, copySelectionButton, copyAllButton, favoriteButton] {
             button.contentTintColor = palette?.accent
         }
@@ -30,6 +34,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
             scroll.backgroundColor = palette?.canvas ?? .textBackgroundColor
             PanelScrollStyling.apply(to: scroll, theme: theme)
         }
+        updateFooter()
     }
 
     init(recognize: @escaping (CGImage) async throws -> CaptureOCRResult = CaptureOCR.recognize,
@@ -37,7 +42,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         self.recognize = recognize
         self.copyText = copyText
         self.favoriteText = favoriteText
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 860, height: 540),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 820, height: 465),
                    styleMask: [.titled, .closable, .resizable, .miniaturizable],
                    backing: .buffered, defer: false)
         title = "识别文字"
@@ -57,7 +62,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
         textView.font = .systemFont(ofSize: 14)
-        textView.textContainerInset = NSSize(width: 12, height: 12)
+        textView.textContainerInset = NSSize(width: 19, height: 19)
         textView.textContainer?.widthTracksTextView = true
         textView.setAccessibilityLabel("识别结果")
         textView.delegate = self
@@ -85,7 +90,6 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         let footer = NSStackView(views: [copySelectionButton, copyAllButton, favoriteButton])
         footer.spacing = 8
         footer.translatesAutoresizingMaskIntoConstraints = false
-        right.addSubview(footer)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.alignment = .center
         let status = NSStackView(views: [statusLabel, retryButton])
@@ -98,9 +102,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
             scroll.topAnchor.constraint(equalTo: right.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: right.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: right.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
-            footer.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -12),
-            footer.bottomAnchor.constraint(equalTo: right.bottomAnchor, constant: -10),
+            scroll.bottomAnchor.constraint(equalTo: right.bottomAnchor),
             status.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             status.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
         ])
@@ -116,7 +118,33 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
             item.preferredThicknessFraction = 0.5
             split.addSplitViewItem(item)
         }
-        contentViewController = split
+        let container = NSViewController()
+        container.view = NSView()
+        container.addChild(split)
+        let web = CaptureWebControls(.ocr, frame: CGRect(x: 0, y: 0, width: 820, height: 38), fallback: footer)
+        web.onAction = { [weak self] action, _ in
+            switch action {
+            case "copySelection": self?.copySelection()
+            case "copyAll": self?.copyAll()
+            case "favorite": self?.favorite()
+            default: break
+            }
+        }
+        webFooter = web
+        for child in [split.view, web] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            container.view.addSubview(child)
+            child.leadingAnchor.constraint(equalTo: container.view.leadingAnchor).isActive = true
+            child.trailingAnchor.constraint(equalTo: container.view.trailingAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            split.view.topAnchor.constraint(equalTo: container.view.topAnchor),
+            split.view.bottomAnchor.constraint(equalTo: web.topAnchor),
+            web.bottomAnchor.constraint(equalTo: container.view.bottomAnchor),
+            web.heightAnchor.constraint(equalToConstant: 40)
+        ])
+        contentViewController = container
+        applyWorkspaceTheme(workspaceTheme)
         update(result: nil, status: "")
     }
 
@@ -183,6 +211,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         retryButton.isHidden = !canRetry
         copyAllButton.isEnabled = result != nil
         favoriteButton.isEnabled = result != nil
+        updateFooter()
     }
 
     private func select(_ range: NSRange, reveal endpoint: Int? = nil) {
@@ -194,6 +223,14 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     private func syncSelection() {
         imageView.selection = textView.selectedRange()
         copySelectionButton.isEnabled = textView.selectedRange().length > 0
+        updateFooter()
+    }
+
+    private func updateFooter() {
+        let lines = textView.string.isEmpty ? 0 : textView.string.split(separator: "\n", omittingEmptySubsequences: false).count
+        webFooter?.update([
+            "theme": workspaceTheme.rawValue, "lineCount": lines, "hasSelection": copySelectionButton.isEnabled
+        ])
     }
 
     func textViewDidChangeSelection(_ notification: Notification) { syncSelection() }
@@ -328,7 +365,7 @@ private final class CaptureOCRImageView: NSView {
     required init?(coder: NSCoder) { nil }
 
     private var imageRect: CGRect {
-        let available = bounds.insetBy(dx: 12, dy: 12)
+        let available = bounds.insetBy(dx: 15, dy: 15)
         guard !available.isEmpty, let size = image?.size, size.width > 0, size.height > 0 else { return .zero }
         let scale = min(available.width / size.width, available.height / size.height)
         let width = size.width * scale

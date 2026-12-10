@@ -204,7 +204,7 @@ enum SnapshotArtifacts {
 @MainActor
 final class WebSnapshotHarness {
     enum Page: String {
-        case library, quick, settings, engines
+        case library, quick, settings, engines, preview, translation
 
         var selector: String {
             switch self {
@@ -212,6 +212,8 @@ final class WebSnapshotHarness {
             case .quick: ".quick-window"
             case .settings: ".set-window"
             case .engines: ".engine-window"
+            case .preview: ".preview-window"
+            case .translation: ".translate-window"
             }
         }
 
@@ -221,6 +223,8 @@ final class WebSnapshotHarness {
             case .quick: "applyQuickSnapshot"
             case .settings: "applySettingsSnapshot"
             case .engines: "applyEnginesSnapshot"
+            case .preview: "applyPreviewSnapshot"
+            case .translation: "applyTranslationSnapshot"
             }
         }
 
@@ -229,6 +233,8 @@ final class WebSnapshotHarness {
             case .library, .quick: "window.ZaFeViews?.live.initialized"
             case .settings: "window.ZaFeViews?.state.settingsInitialized"
             case .engines: "!!document.querySelector('.engine-grid')"
+            case .preview: "document.querySelector('.preview-image')?.naturalWidth > 0"
+            case .translation: "window.ZaFeViews?.state.translationInitialized"
             }
         }
     }
@@ -237,6 +243,7 @@ final class WebSnapshotHarness {
     private let reference: WebWorkspaceHost
     private let product: WKWebView
     private let closeProduct: () -> Void
+    private var previewData: Data?
 
     init(page: Page) async throws {
         self.page = page
@@ -274,6 +281,29 @@ final class WebSnapshotHarness {
             product.show()
             window = product.window
             closeWindow = { product.close() }
+        case .preview:
+            let graphics = try #require(MarkupDocument.bitmap(width: 96, height: 64))
+            graphics.setFillColor(red: 0.2, green: 0.7, blue: 0.6, alpha: 1)
+            graphics.fill(CGRect(x: 0, y: 0, width: 96, height: 64))
+            graphics.setFillColor(red: 0.3, green: 0.4, blue: 0.8, alpha: 1)
+            graphics.fill(CGRect(x: 48, y: 0, width: 48, height: 64))
+            let bitmap = NSBitmapImageRep(cgImage: try #require(graphics.makeImage()))
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            previewData = png
+            let note = try #require(store.newNote())
+            let image = try store.addNoteAttachment(to: note, data: png, originalName: "预览样片.png")
+            try #require(store.updateNote(note, document: NoteDocument(blocks: [.image(image)])))
+            let product = WebPreviewController(store: store, settings: settings)
+            product.show(record: note, image: image)
+            window = product.window
+            closeWindow = { product.close() }
+        case .translation:
+            let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+            controller.translation.open(.input, from: nil, menuAnchor: nil)
+            window = try #require(NSApp.windows.first {
+                $0.title == "ZaFe 翻译" && !existing.contains(ObjectIdentifier($0))
+            })
+            closeWindow = {}
         }
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let cleanup = {
@@ -310,8 +340,9 @@ final class WebSnapshotHarness {
               .stage-wrap {padding:0!important}
               .desktop {min-height:100vh!important;height:100vh!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#495478!important}
               .desktop::before,.desktop::after {content:none!important}
-            ` + (page === 'quick' ? '' : `
+            ` + (page === 'quick' || page === 'translation' ? '' : `
               .window {border:0!important;border-radius:0!important;box-shadow:none!important}
+              .window.snapshot-origin {position:absolute;inset:0 auto auto 0}
               .titlebar .traffic {display:none!important}
             `);
             document.head.appendChild(style);
@@ -323,7 +354,7 @@ final class WebSnapshotHarness {
                 document.head.appendChild(style);
                 """, contentWorld: .page)
             }
-            if page == .quick {
+            if page == .quick || page == .translation {
                 _ = try await product.evaluateJavaScript("document.body.style.setProperty('background', '#495478', 'important')")
             }
         } catch {
@@ -340,23 +371,45 @@ final class WebSnapshotHarness {
 
     func capture(theme: WorkspaceTheme = .native, layout: WorkspaceLayout = .columns,
                  filter: String = "all", query: String = "", selection: Int = 5, multi: [Int] = [],
-                 detail: Bool = false) async throws -> (reference: PixelImage, product: PixelImage) {
+                 detail: Bool = false, settingsTab: String = "general", modelEnabled: Bool = false,
+                 region: String = ".window", previewZoom: Int = 100) async throws -> (reference: PixelImage, product: PixelImage) {
         let input: [String: Any] = [
             "page": page.rawValue, "theme": theme.rawValue, "layout": layout.rawValue,
-            "filter": filter, "query": query, "selection": selection, "multi": multi, "detail": detail
+            "filter": filter, "query": query, "selection": selection, "multi": multi, "detail": detail,
+            "settingsTab": settingsTab, "modelEnabled": modelEnabled, "previewZoom": previewZoom,
+            "previewAsset": previewData.map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
         ]
         let payload = try await reference.webView.callAsyncJavaScript("""
         const quick = input.page === 'quick';
         Object.assign(state, input, {
           quickFilter: input.filter, quickQuery: input.query, quickSelection: input.selection,
           quickDetail: input.detail, quickAppearance: false, pinned: false, transparency: 65,
-          reduceTransparency: false, clipboard: 'ready', settingsTab: 'general', chosenEngine: 'model'
+          reduceTransparency: false, clipboard: 'ready', chosenEngine: 'model',
+          previewType: 'attachment', previewName: '预览样片.png'
         });
         state.preferences.login = false;
         state.preferences.hotkey = '⌃⌥Space';
         const model = state.engines.find(engine => engine.id === 'model');
-        model.enabled = false;
+        model.enabled = input.modelEnabled;
         render();
+        if (input.page === 'settings' || input.page === 'engines' || input.filter === 'trash') {
+          document.querySelector('.window').classList.add('snapshot-origin');
+        }
+        if (input.page === 'settings' && input.settingsTab === 'appearance') {
+          // macOS owns Reduce Transparency. The prototype switch only demonstrates its effect.
+          document.querySelector('.setting-group .form-row:last-child')?.remove();
+        }
+        if (input.page === 'preview') {
+          // Exchange the prototype placeholder for the same image read by the production
+          // attachment scheme. Compare the viewing area, excluding its demo type selector.
+          const placeholder = document.querySelector('.preview-body .sample');
+          placeholder.parentElement.style.width = 'auto';
+          const image = document.createElement('img');
+          image.src = input.previewAsset;
+          image.style.cssText = 'display:block;margin:auto;border-radius:6px;';
+          placeholder.replaceWith(image);
+          return {};
+        }
         const libraryFields = {
           records: listRecords(input.filter,input.query).map(record => ({
             ...record, id: String(record.id), note: record.type === 'note' ? {editable: true, blocks: []} : null
@@ -369,8 +422,16 @@ final class WebSnapshotHarness {
           counts: Object.fromEntries(filters.map(([id]) => [id, listRecords(id, input.query).length]))
         };
         if (input.page === 'settings') return {
-          ...libraryFields, tab: 'general', loginEnabled: false, loginNeedsApproval: false,
-          hotkeys: [{action: 1, label: '⌃⌥Space'}], transparency: 65, reduceTransparency: false
+          ...libraryFields, tab: input.settingsTab, loginEnabled: false, loginNeedsApproval: false,
+          hotkeys: [{action: 1, label: state.preferences.hotkey},
+            ...[0,1,2].flatMap(n => [
+              {action: n + 2, label: state.preferences['captureKey' + n] || '⌥' + (n + 1)},
+              {action: n + 5, label: state.preferences['translateKey' + n] || '⌥' + (n + 4)}
+            ])],
+          floatingBall: state.preferences.float, smartSelection: state.preferences.smart,
+          historyDays: state.preferences.historyDays, historyCount: state.preferences.historyCount,
+          historyMegabytes: state.preferences.historyMegabytes, translationSummary: state.engines.filter(engine => engine.enabled).length + ' 个引擎已启用',
+          transparency: 65, reduceTransparency: false
         };
         if (input.page === 'engines') return {
           theme: input.theme, engines: state.engines.map((engine, index) => ({
@@ -383,14 +444,20 @@ final class WebSnapshotHarness {
         """, arguments: ["input": input], contentWorld: .page)
         let snapshot = try #require(payload as? [String: Any])
         _ = try await product.callAsyncJavaScript("""
+        if (method === 'applyPreviewSnapshot') {
+          for (let zoom = 100; zoom < targetZoom; zoom += 10) {
+            document.querySelector('[data-act="preview-zoom"][data-value="10"]').click();
+          }
+          return;
+        }
         window.ZaFeApp[method](snapshot);
         if (method === 'applyEnginesSnapshot') document.querySelector('[data-act="engine-select"][data-value="model"]')?.click();
-        """, arguments: ["method": page.snapshotMethod, "snapshot": snapshot], contentWorld: .page)
-        let images = try await [capture(reference.webView), capture(product)]
+        """, arguments: ["method": page.snapshotMethod, "snapshot": snapshot, "targetZoom": previewZoom], contentWorld: .page)
+        let images = try await [capture(reference.webView, region: region), capture(product, region: region)]
         return (images[0], images[1])
     }
 
-    private func capture(_ webView: WKWebView) async throws -> PixelImage {
+    private func capture(_ webView: WKWebView, region: String) async throws -> PixelImage {
         _ = try await webView.callAsyncJavaScript("""
         document.activeElement?.blur();
         document.querySelectorAll('.rows,.detail-content,.form-area').forEach(element => {
@@ -404,7 +471,7 @@ final class WebSnapshotHarness {
           new Promise(resolve => setTimeout(resolve, 100))
         ]);
         """, contentWorld: .page)
-        let rect = try await WebWorkspaceHost.windowRect(in: webView)
+        let rect = try await WebWorkspaceHost.windowRect(in: webView, selector: region)
         return try await PixelImage(image: WebWorkspaceHost.snapshot(in: webView, rect: rect))
     }
 
@@ -419,6 +486,48 @@ final class WebSnapshotHarness {
             )
         }
         return comparison
+    }
+
+    func translationState(_ state: String, engines: [[String: Any]], issue: String? = nil) async throws {
+        let snapshot: [String: Any] = [
+            "theme": "native", "mode": issue == nil ? "input" : "selection", "issue": issue.map { $0 as Any } ?? NSNull(),
+            "text": issue == nil ? "Release checklist" : "", "sourceLabel": "自动检测", "targetLabel": "简体中文",
+            "canTranslate": issue == nil, "engines": engines
+        ]
+        let result = try await product.callAsyncJavaScript("""
+        document.activeElement?.blur();
+        window.ZaFeApp.applyTranslationSnapshot(snapshot);
+        return {
+          cards: document.querySelectorAll('.engine-card').length,
+          expanded: document.querySelectorAll('.engine-result').length,
+          permission: !!document.querySelector('[data-act="translate-accessibility"]'),
+          hasDemo: !!document.querySelector('[data-act="translate-permission"]')
+        };
+        """, arguments: ["snapshot": snapshot], contentWorld: .page)
+        let dom = try #require(result as? [String: Any])
+        #expect(dom["cards"] as? Int == engines.count)
+        #expect(dom["expanded"] as? Int == engines.filter { $0["expanded"] as? Bool == true }.count)
+        #expect(dom["permission"] as? Bool == (issue != nil))
+        #expect(dom["hasDemo"] as? Bool == false)
+        let candidate = try await capture(product, region: ".window")
+
+        try await reference.evaluateAsync("""
+        state.page = 'translate';
+        state.translationText = snapshot.text;
+        state.translationMode = snapshot.mode;
+        state.translationPermission = snapshot.issue !== 'accessibility';
+        state.openedEngines = snapshot.engines.filter(engine => engine.expanded).map(engine => engine.id);
+        state.runs = Object.fromEntries(snapshot.engines.map(engine => [engine.id, engine.run]));
+        state.engines.forEach(engine => { engine.enabled = snapshot.engines.some(entry => entry.id === engine.id); });
+        render();
+        """, arguments: ["snapshot": snapshot])
+        let original = try await capture(reference.webView, region: ".window")
+        let comparison = compare((original, candidate), label: "translation-" + state)
+        #expect(candidate.width == original.width && candidate.height == original.height, "\(comparison.message)")
+        let modes = ".translate-main > .actions:first-child"
+        let modeImages = try await (capture(reference.webView, region: modes), capture(product, region: modes))
+        let modeComparison = compare(modeImages, label: "translation-modes-" + state)
+        #expect(modeComparison.passed, "\(modeComparison.message)")
     }
 
     private static func webView(in view: NSView?) -> WKWebView? {

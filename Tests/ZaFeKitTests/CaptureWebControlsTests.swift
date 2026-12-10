@@ -1,0 +1,222 @@
+import AppKit
+import Testing
+import WebKit
+@testable import ZaFeKit
+
+@Suite(.serialized) @MainActor
+struct CaptureWebControlsTests {
+    @Test func dropFeedbackFollowsTheNativeDragTarget() async throws {
+        let panel = StatusDropPanel()
+        defer { panel.orderOut(nil) }
+        panel.show(below: CGRect(x: -19_870, y: -19_600, width: 24, height: 24),
+                   in: CGRect(x: -20_000, y: -20_000, width: 600, height: 450))
+        let view = try #require(webView(in: panel.contentView))
+        try await wait(view, for: "document.querySelector('.drop-pop')?.dataset.active === 'false'")
+        let reference = try await loadReference()
+        defer { reference.close() }
+        for targeted in [false, true] {
+            panel.setTargeted(targeted)
+            try await wait(view, for: "document.querySelector('.drop-pop')?.dataset.active === '\(targeted)'")
+            try await reference.evaluateAsync("""
+            state.page = 'drop';
+            state.dropActive = targeted;
+            render();
+            document.querySelectorAll('.drop-pop small,.drop-pop button').forEach(el => el.remove());
+            """, arguments: ["targeted": targeted])
+            try await compare(reference.webView, view, region: ".drop-pop", label: "drop-\(targeted)")
+        }
+        #expect(!panel.canBecomeKey)
+    }
+
+    @Test func recordingOptionsReachTheNativeRecorder() async throws {
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let recorder = CaptureRecording(displayID: 0, rect: CGRect(x: 0, y: 0, width: 100, height: 100),
+                                        pixelSize: CGSize(width: 100, height: 100), directory: FileManager.default.temporaryDirectory)
+        defer { recorder.stop() }
+        recorder.show(near: CGRect(x: -20_000, y: -19_800, width: 100, height: 100))
+        let views = NSApp.windows.filter { !existing.contains(ObjectIdentifier($0)) }
+        let window = try #require(views.first { $0.contentView is CaptureWebControls })
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let view = try #require(webView(in: window.contentView))
+        try await wait(view, for: "!!document.querySelector('.record-control [data-field=\"systemAudio\"]')")
+        _ = try await view.evaluateJavaScript("document.querySelector('[data-field=\"systemAudio\"]').click()")
+        try await wait(view, for: "document.querySelector('[data-field=\"systemAudio\"]')?.checked === false")
+        for _ in 0..<50 where recorder.systemAudio { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!recorder.systemAudio)
+        #expect(recorder.phase == .ready)
+
+        let reference = try await loadReference()
+        defer { reference.close() }
+        for phase in ["ready", "recording", "paused"] {
+            try await reference.evaluateAsync("""
+            state.page = 'record';
+            state.recordPhase = phase;
+            state.recordSeconds = 12;
+            state.systemAudio = false;
+            state.mic = false;
+            state.showClicks = false;
+            render();
+            document.querySelector('.capture-scene')?.remove();
+            """, arguments: ["phase": phase])
+            _ = try await view.callAsyncJavaScript("""
+            window.ZaFeCapture.update({
+              theme: 'native', phase, systemAudio: false, microphone: false,
+              showMouseClicks: false, clock: '00:12', message: ''
+            });
+            """, arguments: ["phase": phase], contentWorld: .page)
+            try await compare(reference.webView, view, region: ".record-control", label: "recorder-" + phase)
+        }
+    }
+
+    @Test func annotationPreferencesOpenTheRealSettingsTabs() async throws {
+        let window = CaptureAnnotationPreferencesWindow {}
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.present(theme: .paper)
+        let view = try #require(webView(in: window.contentView))
+        try await wait(view, for: "!!document.querySelector('[data-field=\"tool:rectangle\"]')")
+        _ = try await view.evaluateJavaScript("document.querySelector('[data-act=\"tab\"][data-value=\"style\"]').click()")
+        try await wait(view, for: """
+        document.documentElement.dataset.theme === 'paper' &&
+          !!document.querySelector('[data-field="width"]')
+        """)
+    }
+
+    @Test func ocrFooterCopiesTheNativeTextSelection() async throws {
+        var copied: String?
+        let result = CaptureOCRResult(words: [
+            CaptureWord(text: "示例文字", box: CGRect(x: 0.1, y: 0.4, width: 0.8, height: 0.2), line: 0)
+        ])
+        let window = CaptureOCRWindow(recognize: { _ in result }, copyText: { copied = $0 }, favoriteText: { _ in })
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderFrontRegardless()
+        let image = try #require(MarkupDocument.bitmap(width: 100, height: 80)?.makeImage())
+        await window.load(image).value
+        window.textView.setSelectedRange(NSRange(location: 0, length: 2))
+        window.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification))
+        let web = try #require(webView(in: window.contentView))
+        try await wait(web, for: """
+        document.querySelector('[data-act="copySelection"]')?.disabled === false
+        """)
+        _ = try await web.evaluateJavaScript("document.querySelector('[data-act=\"copySelection\"]').click()")
+        for _ in 0..<50 where copied == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(copied == "示例")
+    }
+
+    @Test func floatingBallAndScreenshotToolbarRenderOnTheNativeHost() async throws {
+        let names = "ZaFeCapture-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: names))
+        let ball = DesktopFloatingBall(defaults: defaults)
+        defer {
+            ball.hide()
+            defaults.removePersistentDomain(forName: names)
+        }
+        ball.applyWorkspaceTheme(.graphite)
+        ball.show()
+        ball.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let ballView = try #require(webView(in: ball.contentView))
+        try await wait(ballView, for: "document.documentElement.dataset.theme === 'graphite' && !!document.querySelector('.ball')")
+
+        let frame = CGRect(x: 0, y: 0, width: 800, height: 460)
+        let pixels = try #require(MarkupDocument.bitmap(width: 800, height: 460)?.makeImage())
+        let selection = CaptureSelection(displayID: 0, frame: frame, snapshot: pixels, windowRects: [])
+        let host = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { host.orderOut(nil); host.contentView = nil }
+        host.contentView = selection
+        host.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        host.orderFrontRegardless()
+        selection.workspaceTheme = .paper
+        selection.select(CGRect(x: 45, y: 40, width: 640, height: 260))
+        let toolbarView = try #require(webView(in: selection))
+        try await wait(toolbarView, for: "document.documentElement.dataset.theme === 'paper' && !!document.querySelector('.capture-tools')")
+    }
+
+    @Test func textPinKeepsNativeTextAndReceivesTheWebOpacitySetting() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let shelf = PinShelf(directory: directory)
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let opened = try shelf.open(.text("真实贴图正文"))
+        try #require(opened)
+        let window = try #require(NSApp.windows.first {
+            $0.title == "ZaFe 贴图" && !existing.contains(ObjectIdentifier($0))
+        })
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let view = try #require(webView(in: window.contentView))
+        try await wait(view, for: "!!document.querySelector('[data-field=\"opacity\"]')")
+        _ = try await view.evaluateJavaScript("""
+        const opacity = document.querySelector('[data-field="opacity"]');
+        opacity.value = '70';
+        opacity.dispatchEvent(new Event('change', {bubbles:true}));
+        """)
+        for _ in 0..<50 where abs(window.alphaValue - 0.7) > 0.001 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(abs(window.alphaValue - 0.7) < 0.001)
+    }
+
+    private func webView(in view: NSView?) -> WKWebView? {
+        if let webView = view as? WKWebView { return webView }
+        return view?.subviews.lazy.compactMap { webView(in: $0) }.first
+    }
+
+    private func loadReference() async throws -> WebWorkspaceHost {
+        let reference = WebWorkspaceHost(frame: CGRect(x: 0, y: 0, width: 1500, height: 1000), attachesWindow: true)
+        let html = WebResources.referenceDocument
+        try await reference.load(html, allowingReadAccessTo: html.deletingLastPathComponent())
+        try await reference.evaluateAsync("""
+        const style = document.createElement('style');
+        style.textContent = `
+          .studio-head,.studio-side,.stage-caption,.stage-note,.menubar {display:none!important}
+          .shell {display:block!important}
+          .stage-wrap {padding:0!important}
+          .desktop {height:100vh!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#495478!important}
+          .desktop::before,.desktop::after {content:none!important}
+        `;
+        document.head.appendChild(style);
+        """)
+        return reference
+    }
+
+    private func compare(_ reference: WKWebView, _ product: WKWebView, region: String, label: String) async throws {
+        _ = try await product.evaluateJavaScript("document.getElementById('app').style.background = '#495478'")
+        let origin = try await WebWorkspaceHost.windowRect(in: product, selector: region).origin
+        _ = try await reference.callAsyncJavaScript("""
+        const node = document.querySelector(region);
+        Object.assign(node.style, {position:'absolute', top:top+'px', left:left+'px', right:'auto', bottom:'auto', transform:'none'});
+        """, arguments: ["region": region, "left": origin.x, "top": origin.y], contentWorld: .page)
+        var frames: [PixelImage] = []
+        for web in [reference, product] {
+            _ = try await web.callAsyncJavaScript("await document.fonts.ready;", contentWorld: .page)
+            let rect = try await WebWorkspaceHost.windowRect(in: web, selector: region)
+            frames.append(try await PixelImage(image: WebWorkspaceHost.snapshot(in: web, rect: rect)))
+        }
+        let comparison = PixelComparison.compare(reference: frames[0], candidate: frames[1])
+        if !comparison.passed {
+            _ = try? SnapshotArtifacts.write(frames[0], name: "reference.png", in: label)
+            _ = try? SnapshotArtifacts.write(frames[1], name: "candidate.png", in: label)
+            _ = try? SnapshotArtifacts.write(comparison.differenceImage(reference: frames[0], candidate: frames[1]),
+                                             name: "difference.png", in: label)
+        }
+        let recorderRounding = label.hasPrefix("recorder-")
+            && frames[0].width == frames[1].width && frames[0].height == frames[1].height
+            && frames[0].bytesPerRow == frames[1].bytesPerRow
+            && zip(frames[0].data, frames[1].data).allSatisfy { abs(Int($0) - Int($1)) <= 1 }
+        if recorderRounding && !comparison.passed {
+            withKnownIssue("WebKit 的半透明按钮在录屏浮层中有 1 色阶的合成差异") {
+                #expect(comparison.passed, "\(label): \(comparison.message)")
+            }
+        } else {
+            #expect(comparison.passed, "\(label): \(comparison.message)")
+        }
+    }
+
+    private func wait(_ view: WKWebView, for script: String) async throws {
+        for _ in 0..<200 {
+            if (try? await view.evaluateJavaScript(script)) as? Bool == true { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("WebKit control did not render: \(script)")
+        throw WebWorkspaceHost.HostError.loadTimedOut(script)
+    }
+}

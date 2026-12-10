@@ -78,23 +78,23 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
         Self.mark("evaluateAsync end")
     }
 
-    static func windowRect(in webView: WKWebView) async throws -> CGRect {
+    static func windowRect(in webView: WKWebView, selector: String = ".window") async throws -> CGRect {
         Self.mark("windowRect begin")
         let value = try await webView.callAsyncJavaScript(
             """
-            const element = document.querySelector('.window');
+            const element = document.querySelector(selector);
             if (!element) return null;
             const rect = element.getBoundingClientRect();
             return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
             """,
-            contentWorld: .page
+            arguments: ["selector": selector], contentWorld: .page
         )
         guard let dictionary = value as? [String: Any],
               let x = dictionary["x"] as? Double,
               let y = dictionary["y"] as? Double,
               let width = dictionary["width"] as? Double,
               let height = dictionary["height"] as? Double else {
-            throw HostError.elementNotFound(".window")
+            throw HostError.elementNotFound(selector)
         }
         Self.mark("windowRect end \(CGRect(x: x, y: y, width: width, height: height))")
         return CGRect(x: x, y: y, width: width, height: height)

@@ -104,11 +104,11 @@ final class PinShelf: NSObject, NSWindowDelegate {
         case .image(let bytes):
             try openImage(MarkupDocument.decode(bytes), marks: [], near: nil)
         case .text(let text):
-            try add(PinRecord(id: UUID(), content: .text(text), frame: Self.defaultFrame(size: CGSize(width: 300, height: 170))))
+            try add(PinRecord(id: UUID(), content: .text(text), frame: Self.defaultFrame(size: CGSize(width: 380, height: 230))))
         case .files(let files):
             let references = try files.map { try FileReference(url: $0) }
             for (index, reference) in references.enumerated() {
-                let frame = Self.defaultFrame(size: CGSize(width: 265, height: 92)).offsetBy(dx: CGFloat(index % 8) * 16, dy: -CGFloat(index % 8) * 16)
+                let frame = Self.defaultFrame(size: CGSize(width: 350, height: 215)).offsetBy(dx: CGFloat(index % 8) * 16, dy: -CGFloat(index % 8) * 16)
                 try add(PinRecord(id: UUID(), content: .file(reference), frame: frame))
             }
         }
@@ -169,7 +169,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
 
     func disablePassThrough() {
         for panel in windows.values where panel.ignoresMouseEvents {
-            panel.ignoresMouseEvents = false
+            panel.setPassThrough(false)
             update(panel)
         }
     }
@@ -267,6 +267,8 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     private var textView: NSTextView?
     private var file: FileReference?
     private var workspaceTheme: WorkspaceTheme = .native
+    private weak var chrome: CaptureWebControls?
+    private var showingControls = false
 
     override var canBecomeKey: Bool { true }
 
@@ -291,6 +293,15 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         bodyView.menu = menu
+        let chrome = CaptureWebControls(.pin, frame: bodyView.bounds, fallback: NSView())
+        chrome.onAction = { [weak self] action, value in self?.handleChrome(action, value: value) }
+        chrome.onPresentationChanged = { [weak self] visible in
+            self?.bodyView.webReady = visible
+            self?.bodyView.needsLayout = true
+        }
+        bodyView.addSubview(chrome, positioned: .below, relativeTo: nil)
+        bodyView.chrome = chrome
+        self.chrome = chrome
         standardWindowButton(.zoomButton)?.isHidden = true
         standardWindowButton(.miniaturizeButton)?.isHidden = true
         applyLock()
@@ -306,6 +317,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         textView?.textColor = theme.palette?.ink ?? .labelColor
         if let scroll = textView?.enclosingScrollView { PanelScrollStyling.apply(to: scroll, theme: theme) }
         bodyView.needsDisplay = true
+        updateChrome()
     }
 
     func showImage(_ document: MarkupDocument) {
@@ -317,6 +329,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         bodyView.imageSize = CGSize(width: document.image.width, height: document.image.height)
         bodyView.body = canvas
         self.canvas = canvas
+        updateChrome()
     }
 
     func showText(_ text: String) {
@@ -346,6 +359,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         view.menu = bodyView.menu
         bodyView.addSubview(view)
         bodyView.body = view
+        updateChrome()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -369,6 +383,14 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !locked, bodyView.showsChrome {
+            let point = bodyView.convert(event.locationInWindow, from: nil)
+            let frame = bodyView.bounds
+            if point.y >= frame.maxY - 49, point.x > 58, point.x < frame.maxX - 108 {
+                performDrag(with: event)
+                return
+            }
+        }
         if event.type == .keyDown, firstResponder is NSTextView {
             super.sendEvent(event)
             return
@@ -386,6 +408,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         if event.type == .scrollWheel, event.modifierFlags.contains(.command) {
             alphaValue = min(1, max(0.2, alphaValue + (event.scrollingDeltaY > 0 ? 0.05 : -0.05)))
             onChange?()
+            updateChrome()
         } else if event.type == .scrollWheel, canvas != nil, !locked, abs(event.scrollingDeltaY) > 0.5 {
             let factor = event.scrollingDeltaY > 0 ? 1.10 : 1 / 1.10
             let rect = CGRect(x: frame.minX, y: frame.maxY - frame.height * factor,
@@ -415,9 +438,42 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     @objc private func recognize() { if let canvas { onCaptureCommand?(.ocr, canvas) } }
     @objc private func savePNG() { if let canvas { onCaptureCommand?(.save, canvas) } }
     @objc private func favorite() { if let canvas { onCaptureCommand?(.favorite, canvas) } }
-    @objc private func toggleLock() { locked.toggle(); applyLock(); onChange?() }
-    @objc private func passThrough() { ignoresMouseEvents = true; onChange?() }
+    @objc private func toggleLock() { locked.toggle(); applyLock(); onChange?(); updateChrome() }
+    @objc private func passThrough() { setPassThrough(true); onChange?() }
     @objc private func closePin() { close() }
+
+    func setPassThrough(_ passes: Bool) {
+        ignoresMouseEvents = passes
+        updateChrome()
+    }
+
+    private func updateChrome() {
+        bodyView.footerHeight = showingControls ? 84 : 38
+        chrome?.update([
+            "theme": workspaceTheme.rawValue, "controls": showingControls, "passesMouse": ignoresMouseEvents,
+            "opacity": Int((alphaValue * 100).rounded()), "locked": locked,
+            "kind": canvas != nil ? "image" : file != nil ? "file" : "text",
+            "annotating": annotationTools != nil
+        ])
+    }
+
+    private func handleChrome(_ action: String, value: String) {
+        switch action {
+        case "controls": showingControls.toggle()
+        case "close": closePin()
+        case "mark": toggleMarkup()
+        case "copy": copyPin()
+        case "open": openFile()
+        case "lock": toggleLock()
+        case "pass": passThrough()
+        case "opacity":
+            guard let opacity = Int(value), (20...100).contains(opacity) else { return }
+            alphaValue = Double(opacity) / 100
+            onChange?()
+        default: return
+        }
+        updateChrome()
+    }
 
     @objc private func openFile() {
         guard let file else { return }
@@ -470,6 +526,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
             makeFirstResponder(canvas)
         }
         bodyView.needsLayout = true
+        updateChrome()
     }
 
 }
@@ -479,12 +536,24 @@ private final class PinBody: NSView {
     weak var body: NSView? { didSet { needsLayout = true } }
     weak var tools: CaptureToolbar?
     var imageSize: CGSize?
+    weak var chrome: NSView?
+    var webReady = false
+    var footerHeight: CGFloat = 38 { didSet { if oldValue != footerHeight { needsLayout = true } } }
+    var showsChrome: Bool {
+        webReady && bounds.width >= 305 && bounds.height >= 210 + (tools?.preferredHeight ?? 0)
+    }
 
     override func layout() {
         super.layout()
         let toolbarHeight = tools?.preferredHeight ?? 0
         let content = bounds.insetBy(dx: 0, dy: 0)
-        let available = CGRect(x: 0, y: toolbarHeight, width: content.width, height: max(1, content.height - toolbarHeight))
+        let showChrome = showsChrome
+        chrome?.isHidden = !showChrome
+        chrome?.frame = content
+        let footer: CGFloat = showChrome ? footerHeight : 0
+        let header: CGFloat = showChrome ? 49 : 0
+        let available = CGRect(x: 0, y: toolbarHeight + footer, width: content.width,
+                               height: max(1, content.height - toolbarHeight - footer - header))
         if let imageSize {
             let pixels = CGRect(origin: .zero, size: imageSize)
             let inset = (body as? CaptureCanvas)?.document.imageEffect.outset(in: pixels) ?? 0
@@ -492,7 +561,7 @@ private final class PinBody: NSView {
             let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
             body?.frame = CGRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2, width: size.width, height: size.height)
         } else { body?.frame = available.insetBy(dx: 0, dy: 7) }
-        tools?.frame = CGRect(x: 6, y: 2, width: max(1, content.width - 12), height: max(1, toolbarHeight - 4))
+        tools?.frame = CGRect(x: 6, y: footer + 2, width: max(1, content.width - 12), height: max(1, toolbarHeight - 4))
     }
 }
 

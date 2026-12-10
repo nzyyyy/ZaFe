@@ -193,7 +193,7 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
 
     func show() {
         let view = NSHostingView(rootView: RecordingPlaybackView(playback: self))
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 680, height: 510),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 700, height: 528),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.minSize = CGSize(width: 435, height: 360)
         window.title = "录屏回放"
@@ -292,13 +292,89 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
 }
 
 private struct RecordingPlaybackView: View {
+    let playback: RecordingPlayback
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RecordingPlayerView(player: playback.player)
+                .background(.black)
+                .padding(15)
+                .background(playback.workspaceTheme.surface)
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                RecordingPlaybackControls(playback: playback, position: playback.player.currentTime().seconds,
+                                          playing: playback.player.rate != 0)
+                    .frame(height: 169)
+            }
+        }
+        .workspaceTheme(playback.workspaceTheme)
+    }
+}
+
+private struct RecordingPlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .floating
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+}
+
+private struct RecordingPlaybackControls: NSViewRepresentable {
+    let playback: RecordingPlayback
+    let position: Double
+    let playing: Bool
+
+    func makeNSView(context: Context) -> CaptureWebControls {
+        let fallback = NSHostingView(rootView: RecordingPlaybackFallback(playback: playback))
+        let web = CaptureWebControls(.playback, frame: .zero, fallback: fallback)
+        web.onAction = { [weak playback] action, value in
+            guard let playback else { return }
+            switch action {
+            case "play":
+                if playback.player.rate == 0 { playback.player.play() }
+                else { playback.player.pause() }
+            case "durationPosition", "clipStart", "clipEnd":
+                guard let seconds = Double(value), seconds.isFinite, playback.duration >= 0.01 else { return }
+                let bounded = min(max(seconds, 0), playback.duration)
+                if action == "clipStart" {
+                    playback.start = min(bounded, max(0, playback.end - 0.01))
+                    playback.seek(to: playback.start)
+                } else if action == "clipEnd" {
+                    playback.end = max(bounded, min(playback.duration, playback.start + 0.01))
+                    playback.seek(to: playback.end)
+                } else { playback.seek(to: bounded) }
+            case "format":
+                if let format = RecordingFormat(rawValue: value) { playback.format = format }
+            case "export": playback.export()
+            case "favorite": playback.favorite()
+            default: break
+            }
+        }
+        return web
+    }
+
+    func updateNSView(_ web: CaptureWebControls, context: Context) {
+        web.update([
+            "theme": playback.workspaceTheme.rawValue, "duration": playback.duration,
+            "durationPosition": position.isFinite ? position : 0, "playing": playing,
+            "clipStart": playback.start, "clipEnd": playback.end, "format": playback.format.rawValue,
+            "exporting": playback.exporting, "hasExport": playback.lastExport != nil, "message": playback.message ?? ""
+        ])
+    }
+}
+
+private struct RecordingPlaybackFallback: View {
     @Bindable var playback: RecordingPlayback
 
     var body: some View {
         let theme = playback.workspaceTheme
         VStack(alignment: .leading, spacing: 12) {
-            VideoPlayer(player: playback.player)
-                .background(.black)
             if playback.duration >= 0.01 {
                 HStack {
                     Text("开始").frame(width: 36, alignment: .leading)

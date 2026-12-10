@@ -62,8 +62,11 @@ struct WebEnginesTests {
         environment.controller.openTranslationSettings()
         let window = try await waitForEnginesWindow(existing: existing)
         let webView = try #require(findWebView(in: window.contentView))
-        let rendered = try await waitForBool(webView, script: "document.querySelector('[data-act=\"model-add\"]') !== null")
-        #expect(rendered)
+        let rendered = try await waitForBool(webView, script: """
+        window.ZAFE_READY === true && !!document.querySelector('.engine-grid') &&
+          !!document.querySelector('[data-act="model-add"]')
+        """)
+        try #require(rendered)
 
         _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"model-add\"]')?.click();")
         let editor = try await waitForWindow(title: "添加翻译模型", existing: existing)
@@ -79,11 +82,13 @@ struct WebEnginesTests {
         environment.controller.openTranslationSettings()
         let window = try await waitForEnginesWindow(existing: existing)
         let webView = try #require(findWebView(in: window.contentView))
-        _ = try await waitForBool(webView, script: "document.querySelectorAll('.rail button').length >= 3")
+        let rendered = try await waitForBool(webView, script: "window.ZAFE_READY === true && document.querySelectorAll('.rail button').length >= 3")
+        try #require(rendered)
         _ = try await webView.evaluateJavaScript("""
         [...document.querySelectorAll('.rail button')].find(button => button.textContent.includes('DeepL'))?.click();
         """)
-        _ = try await waitForBool(webView, script: "document.querySelector('[data-act=\"engine-credentials\"]') !== null")
+        let hasCredentials = try await waitForBool(webView, script: "document.querySelector('[data-act=\"engine-credentials\"]') !== null")
+        try #require(hasCredentials)
         _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"engine-credentials\"]')?.click();")
         let editor = try await waitForWindow(title: "DeepL 凭据", existing: existing)
         #expect(editor.isVisible)

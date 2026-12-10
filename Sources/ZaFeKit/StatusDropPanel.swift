@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 final class StatusDropPanel: NSPanel {
-    private static let size = NSSize(width: 232, height: 68)
+    private static let size = NSSize(width: 256, height: 94)
     private let feedback = DropFeedback()
 
     init() {
@@ -17,7 +17,8 @@ final class StatusDropPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         let content = NSHostingView(rootView: StatusDropView(feedback: feedback))
         content.safeAreaRegions = []
-        contentView = content
+        contentView = CaptureWebControls(.drop, frame: NSRect(origin: .zero, size: Self.size),
+                                         fallback: content, interactive: false)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -46,11 +47,22 @@ final class StatusDropPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    func setTargeted(_ targeted: Bool) { feedback.isTargeted = targeted }
+    func setTargeted(_ targeted: Bool) {
+        guard feedback.isTargeted != targeted || !isVisible else { return }
+        feedback.isTargeted = targeted
+        updateDropAppearance()
+    }
 
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
         theme.apply(to: self)
         feedback.theme = theme
+        if isVisible { updateDropAppearance() }
+    }
+
+    private func updateDropAppearance() {
+        (contentView as? CaptureWebControls)?.update([
+            "theme": feedback.theme.rawValue, "targeted": feedback.isTargeted
+        ])
     }
 }
 

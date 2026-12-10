@@ -38,7 +38,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
     var preferredHeight: CGFloat { settings.isHidden ? 49 : 93 }
     var preferredWidth: CGFloat { max(300, mainRow.fittingSize.width + 14) }
 
-    private let bar = CaptureToolbarSurface(radius: 12)
+    private let bar = CaptureToolbarSurface(radius: 12, usesPrototypeChrome: true)
     private let settings = CaptureToolbarSurface(radius: 9)
     private let sizeBadge = CaptureToolbarSurface(radius: 6)
     private let mainRow = NSStackView()
@@ -104,6 +104,10 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         super.init(frame: frame)
         appearance = NSAppearance(named: .darkAqua)
         bar.addSubview(mainRow)
+        bar.onChromeChanged = { [weak self] in
+            guard let self else { return }
+            updateButtonThemes(in: bar, force: true)
+        }
         settings.addSubview(settingsRow)
         sizeBadge.addSubview(pixelLabel)
         addSubview(bar)
@@ -307,12 +311,13 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         if optionsAnchor?.isHidden == true { closeOptions() }
     }
 
-    private func updateButtonThemes(in view: NSView) {
+    private func updateButtonThemes(in view: NSView, force: Bool = false) {
         for child in view.subviews {
-            if let button = child as? CaptureToolbarButton, button.workspaceTheme != workspaceTheme {
+            if child is CaptureWebControls { continue }
+            if let button = child as? CaptureToolbarButton, force || button.workspaceTheme != workspaceTheme {
                 button.workspaceTheme = workspaceTheme
             }
-            if !child.subviews.isEmpty { updateButtonThemes(in: child) }
+            if !child.subviews.isEmpty { updateButtonThemes(in: child, force: force) }
         }
     }
 
@@ -965,9 +970,16 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
 private final class CaptureToolbarSurface: NSView {
     private let glass = NSVisualEffectView()
     private let radius: CGFloat
+    private let usesPrototypeChrome: Bool
+    private var theme: WorkspaceTheme = .native
+    private weak var web: CaptureWebControls?
+    private var webReady = false
+    var onChromeChanged: (() -> Void)?
+    var usesLightChrome: Bool { webReady && theme == .native }
 
-    init(radius: CGFloat) {
+    init(radius: CGFloat, usesPrototypeChrome: Bool = false) {
         self.radius = radius
+        self.usesPrototypeChrome = usesPrototypeChrome
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -981,13 +993,36 @@ private final class CaptureToolbarSurface: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard usesPrototypeChrome, window != nil, web == nil else { return }
+        let web = CaptureWebControls(.toolbar, frame: bounds, fallback: NSView(), interactive: false)
+        web.autoresizingMask = [.width, .height]
+        web.setAccessibilityHidden(true)
+        web.onPresentationChanged = { [weak self] visible in
+            self?.webReady = visible
+            self?.updateShell()
+            self?.onChromeChanged?()
+        }
+        addSubview(web, positioned: .below, relativeTo: nil)
+        self.web = web
+        web.update(["theme": theme.rawValue])
+    }
+
     func applyTheme(_ theme: WorkspaceTheme) {
+        self.theme = theme
+        updateShell()
+        web?.update(["theme": theme.rawValue])
+    }
+
+    private func updateShell() {
         let palette = theme.palette
-        glass.isHidden = palette != nil
-        layer?.cornerRadius = palette == nil ? radius : theme.panelRadius
-        layer?.borderWidth = theme == .deco || theme == .comic ? 2 : 1
+        glass.isHidden = webReady || palette != nil
+        layer?.cornerRadius = webReady ? 0 : palette == nil ? radius : theme.panelRadius
+        layer?.borderWidth = webReady ? 0 : (theme == .deco || theme == .comic ? 2 : 1)
         layer?.borderColor = (palette?.line ?? NSColor.white.withAlphaComponent(0.15)).cgColor
-        layer?.backgroundColor = (palette?.surface ?? NSColor(srgbRed: 0.13, green: 0.15, blue: 0.19, alpha: 0.9)).cgColor
+        layer?.backgroundColor = webReady ? NSColor.clear.cgColor
+            : (palette?.surface ?? NSColor(srgbRed: 0.13, green: 0.15, blue: 0.19, alpha: 0.9)).cgColor
     }
 }
 
@@ -1008,6 +1043,17 @@ private final class CaptureToolbarButton: NSButton {
 
     override var intrinsicContentSize: NSSize { buttonSize }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+
+    private var usesLightChrome: Bool {
+        var ancestor = superview
+        while let view = ancestor {
+            if let surface = view as? CaptureToolbarSurface { return surface.usesLightChrome }
+            ancestor = view.superview
+        }
+        return false
+    }
+
+    private static let prototypeAccent = NSColor(srgbRed: 52/255, green: 74/255, blue: 147/255, alpha: 1)
 
     init(_ title: String, symbol: String? = nil, iconSize: CGFloat = 19, width: CGFloat = 38, height: CGFloat = 38,
          showsTitle: Bool = false, action: @escaping (CaptureToolbarButton) -> Void) {
@@ -1069,10 +1115,13 @@ private final class CaptureToolbarButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let palette = workspaceTheme.palette
+        let light = usesLightChrome
+        let accent = light ? Self.prototypeAccent : Self.accent
         let inlineSelection = isChosen && swatch == nil && (palette != nil || buttonSize.height == 29)
         if isProminent || inlineSelection || ((isHovered || isHighlighted) && !isChosen) {
-            let fill = isProminent ? palette?.accent ?? Self.accent.blended(withFraction: isHovered ? 0.30 : 0.15, of: .white) ?? Self.accent
-                : inlineSelection ? palette?.selection ?? Self.accent.withAlphaComponent(0.17) : palette?.control ?? NSColor.white.withAlphaComponent(0.12)
+            let fill = isProminent ? palette?.accent ?? accent.blended(withFraction: isHovered ? 0.30 : 0.15, of: .white) ?? accent
+                : inlineSelection ? palette?.selection ?? accent.withAlphaComponent(0.17)
+                : palette?.control ?? (light ? NSColor.black : .white).withAlphaComponent(0.12)
             fill.setFill()
             let inset: CGFloat = 4
             let size = CGSize(width: buttonSize.width - (buttonSize.width == buttonSize.height ? 2 * inset : 0),
@@ -1109,7 +1158,9 @@ private final class CaptureToolbarButton: NSButton {
 
     private func updateTint() {
         let palette = workspaceTheme.palette
-        contentTintColor = isProminent ? palette?.onAccent ?? .black : isChosen ? palette?.ink ?? Self.accent : palette?.ink ?? .white
+        let light = usesLightChrome
+        contentTintColor = isProminent ? palette?.onAccent ?? (light ? .white : .black)
+            : isChosen ? palette?.ink ?? (light ? Self.prototypeAccent : Self.accent) : palette?.ink ?? (light ? .black : .white)
         needsDisplay = true
     }
 

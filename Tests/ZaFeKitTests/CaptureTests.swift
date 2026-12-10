@@ -4,6 +4,7 @@ import CoreMedia
 import ImageIO
 import Testing
 import Vision
+import WebKit
 @testable import ZaFeKit
 
 @Suite
@@ -881,7 +882,7 @@ struct CaptureTests {
         window.present(on: nil)
         #expect(window.firstResponder === window)
         #expect(window.textView.string == "新结果🙂ZaFe")
-        let split = try #require(window.contentViewController as? NSSplitViewController)
+        let split = try #require(window.contentViewController?.children.compactMap { $0 as? NSSplitViewController }.first)
         split.view.layoutSubtreeIfNeeded()
         let imageView = try #require(split.splitViewItems.first?.viewController.view)
         let center = imageView.convert(CGPoint(x: imageView.bounds.midX, y: imageView.bounds.midY), to: nil)
@@ -1025,6 +1026,44 @@ struct CaptureTests {
             try await RecordingExport.write(source: invalid, destination: existing, clip: clip, format: .gif)
         }
         #expect(try Data(contentsOf: existing) == contents)
+    }
+
+    @Test @MainActor func recordingPlaybackWebTrimUpdatesTheNativeClip() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("fixed-source.mov")
+        try await Self.makeVideo(at: source)
+        let playback = RecordingPlayback(source: source)
+        defer { playback.stop() }
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        playback.show()
+        let window = try #require(NSApp.windows.first {
+            $0.title == "录屏回放" && !existing.contains(ObjectIdentifier($0))
+        })
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+
+        func webView(in view: NSView?) -> WKWebView? {
+            if let webView = view as? WKWebView { return webView }
+            return view?.subviews.lazy.compactMap { webView(in: $0) }.first
+        }
+        var controls: WKWebView?
+        for _ in 0..<200 {
+            if let view = webView(in: window.contentView),
+               (try? await view.evaluateJavaScript("document.querySelector('[data-playback-field=\"clipStart\"]')?.disabled === false")) as? Bool == true {
+                controls = view
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let view = try #require(controls)
+        _ = try await view.evaluateJavaScript("""
+        const start = document.querySelector('[data-playback-field="clipStart"]');
+        start.value = '0.23';
+        start.dispatchEvent(new Event('input', {bubbles: true}));
+        """)
+        for _ in 0..<50 where abs(playback.start - 0.23) > 0.001 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(abs(playback.start - 0.23) < 0.001)
     }
 
     private static func image(width: Int, height: Int) throws -> CGImage {

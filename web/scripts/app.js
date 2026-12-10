@@ -6,6 +6,11 @@ if (!view) throw new Error('ZaFeViews is not loaded');
 
 const params = new URLSearchParams(location.search);
 const boot = window.ZAFE_BOOT || {};
+if (boot.capture) {
+  window.ZaFeCapture.boot(boot.capture);
+  window.ZAFE_READY = true;
+  return;
+}
 const liveMode = boot.mode === 'live' || params.get('mode') === 'live';
 const quickMode = boot.mode === 'quick' || params.get('mode') === 'quick';
 const settingsMode = boot.mode === 'settings' || params.get('mode') === 'settings';
@@ -213,7 +218,7 @@ const actions = {
     const next = Math.min(150, Math.max(50, (view.state.previewZoom || 100) + Number(value)));
     view.setState({ previewZoom: next });
     const image = document.querySelector('.preview-zoom');
-    if (image) image.style.transform = `scale(${next / 100})`;
+    if (image) image.style.setProperty('--preview-scale', String(next / 100));
     const label = document.querySelector('.preview-zoom-label');
     if (label) label.textContent = `${next}%`;
   },

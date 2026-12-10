@@ -276,7 +276,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     static func frame(in visible: CGRect, anchor: CGRect?, pointer: CGPoint, compact: Bool) -> CGRect {
         let available = visible.insetBy(dx: 8, dy: 8)
         let width = min(compact ? 334 : 510, available.width)
-        let height = min(compact ? 150 : normalPanelHeight, available.height)
+        let height = min(compact ? 270 : normalPanelHeight, available.height)
         let x = (anchor?.midX ?? pointer.x) - width / 2
         let below = (anchor?.minY ?? pointer.y) - height - 8
         let y = anchor.flatMap { below < available.minY ? $0.maxY + 8 : nil } ?? below
