@@ -256,14 +256,14 @@ extension WebWorkspaceHost {
         try await evaluateAsync("document.body.style.background = '\(color)';")
     }
 
-    func applyReferenceQuick(theme: WorkspaceTheme) async throws {
+    func applyReferenceQuick(theme: WorkspaceTheme, detail: Bool = false) async throws {
         try await applyReferenceState(theme: theme, layout: .columns)
         try await evaluateAsync("""
         state.page = 'quick';
         state.quickFilter = 'all';
         state.quickQuery = '';
         state.quickSelection = 1;
-        state.quickDetail = false;
+        state.quickDetail = \(detail ? "true" : "false");
         state.quickAppearance = false;
         state.pinned = false;
         state.transparency = 65;
@@ -284,13 +284,13 @@ extension WebWorkspaceHost {
         """)
     }
 
-    func applyProductQuick(theme: WorkspaceTheme) async throws {
+    func applyProductQuick(theme: WorkspaceTheme, detail: Bool = false) async throws {
         try await evaluateAsync("""
         const view = window.ZaFeViews;
         view.setDataSource('fixture');
         view.setState({
           theme: '\(theme.rawValue)', layout: 'columns', quickFilter: 'all', quickQuery: '',
-          quickSelection: 1, quickDetail: false, quickAppearance: false, pinned: false,
+          quickSelection: 1, quickDetail: \(detail ? "true" : "false"), quickAppearance: false, pinned: false,
           transparency: 65, reduceTransparency: false, clipboard: 'ready', hotkey: '⌃⌥Space'
         });
         document.documentElement.dataset.theme = view.state.theme;

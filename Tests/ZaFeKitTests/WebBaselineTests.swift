@@ -33,25 +33,28 @@ struct WebBaselineTests {
         #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
     }
 
-    @Test @MainActor func quickPanelMatchesReferenceForEveryTheme() async throws {
+    @Test @MainActor func quickPanelMatchesReferenceForEveryThemeAndState() async throws {
         let harness = try await WebSnapshotHarness()
         defer { harness.close() }
         var failures: [String] = []
         for theme in WorkspaceTheme.allCases {
-            try await harness.reference.applyReferenceQuick(theme: theme)
-            try await harness.product.applyProductQuick(theme: theme)
-            try await Task.sleep(for: .milliseconds(60))
-            let reference = try PixelImage(image: try await harness.reference.windowSnapshot().image)
-            let candidate = try PixelImage(image: try await harness.product.windowSnapshot().image)
-            let comparison = PixelComparison.compare(reference: reference, candidate: candidate)
-            guard !comparison.passed else { continue }
-            failures.append("\(theme.rawValue): \(comparison.message)")
-            _ = try? SnapshotArtifacts.write(reference, name: "reference.png", in: "quick-\(theme.rawValue)")
-            _ = try? SnapshotArtifacts.write(candidate, name: "candidate.png", in: "quick-\(theme.rawValue)")
-            _ = try? SnapshotArtifacts.write(
-                comparison.differenceImage(reference: reference, candidate: candidate),
-                name: "difference.png", in: "quick-\(theme.rawValue)"
-            )
+            for detail in [false, true] {
+                try await harness.reference.applyReferenceQuick(theme: theme, detail: detail)
+                try await harness.product.applyProductQuick(theme: theme, detail: detail)
+                try await Task.sleep(for: .milliseconds(60))
+                let reference = try PixelImage(image: try await harness.reference.windowSnapshot().image)
+                let candidate = try PixelImage(image: try await harness.product.windowSnapshot().image)
+                let comparison = PixelComparison.compare(reference: reference, candidate: candidate)
+                let label = "\(theme.rawValue)-\(detail ? "detail" : "list")"
+                guard !comparison.passed else { continue }
+                failures.append("\(label): \(comparison.message)")
+                _ = try? SnapshotArtifacts.write(reference, name: "reference.png", in: "quick-\(label)")
+                _ = try? SnapshotArtifacts.write(candidate, name: "candidate.png", in: "quick-\(label)")
+                _ = try? SnapshotArtifacts.write(
+                    comparison.differenceImage(reference: reference, candidate: candidate),
+                    name: "difference.png", in: "quick-\(label)"
+                )
+            }
         }
         #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
     }
