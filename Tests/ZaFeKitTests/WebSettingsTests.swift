@@ -39,12 +39,8 @@ struct WebSettingsTests {
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let webView = try #require(findWebView(in: window.contentView))
 
-        let general = try await waitForString(webView, script: "document.body.textContent")
-        #expect(general?.contains("通用") == true)
-        let hotkeyHTML = try? await webView.evaluateJavaScript("document.querySelector('[data-act=\"record-hotkey\"]')?.outerHTML")
-        print("SETTINGS HOTKEY >>>", hotkeyHTML ?? "nil")
-        let hotkeyState = try? await webView.evaluateJavaScript("JSON.stringify(window.ZaFeViews.state.hotkeys)")
-        print("SETTINGS HOTKEYS >>>", hotkeyState ?? "nil")
+        let general = try await waitForBool(webView, script: "document.body.textContent.includes('通用')")
+        #expect(general)
         await writeDebugSnapshot(webView, name: "zafe-web-settings-general")
 
         _ = try await webView.evaluateJavaScript("""
