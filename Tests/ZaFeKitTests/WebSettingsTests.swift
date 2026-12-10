@@ -34,8 +34,9 @@ struct WebSettingsTests {
     @Test func settingsPanelSwitchesTabsAndAppliesPreferences() async throws {
         let environment = try makeEnvironment()
         defer { environment.cleanUp() }
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         environment.controller.showSettings()
-        let window = try await waitForWindow()
+        let window = try await waitForWindow(existing: existing)
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let webView = try #require(findWebView(in: window.contentView))
 
@@ -89,8 +90,9 @@ struct WebSettingsTests {
     @Test func recordsAWebHotKey() async throws {
         let environment = try makeEnvironment()
         defer { environment.cleanUp() }
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         environment.controller.showSettings()
-        let window = try await waitForWindow()
+        let window = try await waitForWindow(existing: existing)
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let webView = try #require(findWebView(in: window.contentView))
         #expect(try await waitForBool(webView, script: "document.querySelector('[data-act=\"record-hotkey\"]') !== null"))
@@ -155,9 +157,11 @@ struct WebSettingsTests {
                            controller: controller, pasteboard: pasteboard)
     }
 
-    private func waitForWindow() async throws -> NSWindow {
+    private func waitForWindow(existing: Set<ObjectIdentifier>) async throws -> NSWindow {
         for _ in 0..<120 {
-            if let window = NSApp.windows.first(where: { $0.title == "设置" }) {
+            if let window = NSApp.windows.first(where: {
+                $0.title == "设置" && !existing.contains(ObjectIdentifier($0))
+            }) {
                 return window
             }
             try await Task.sleep(for: .milliseconds(50))
