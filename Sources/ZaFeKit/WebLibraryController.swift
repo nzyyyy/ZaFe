@@ -233,6 +233,9 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "showAppearance": showAppearanceMenu()
             case "resumeClipboard": controller.clipboard.resumeByUser()
             case "openClipboardSettings": openClipboardSettings()
+            case "prepareDrag":
+                let url = try prepareDrag(payload)
+                return ["ok": true, "url": url ?? ""]
             case "updateNoteTitle": try updateNoteTitle(payload)
             case "updateNoteBody": try updateNoteBody(payload)
             case "editorFocus": isEditingText = payload["focused"] as? Bool == true
@@ -532,6 +535,10 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
 
     private func record(id: UUID) -> LibraryRecord? {
         controller.store.records.first { $0.id == id }
+    }
+
+    private func prepareDrag(_ payload: [String: Any]) throws -> String? {
+        controller.prepareDragURL(for: try record(payload))?.absoluteString
     }
 }
 

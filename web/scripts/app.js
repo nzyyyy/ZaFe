@@ -432,17 +432,37 @@ document.addEventListener('error', event => {
   if (event.target.matches('.preview-image')) event.target.classList.add('is-missing');
 }, true);
 
+const preparedDragURLs = new Map();
+function prefetchDrag(row) {
+  if (!bridge || !row || row.dataset.kind !== 'image') return;
+  const id = row.dataset.value;
+  if (!id || preparedDragURLs.has(id)) return;
+  preparedDragURLs.set(id, '');
+  post('prepareDrag', { id }).then(result => {
+    if (result && result.ok && result.url) preparedDragURLs.set(id, result.url);
+    else preparedDragURLs.delete(id);
+  });
+}
+
+document.addEventListener('mouseover', event => prefetchDrag(event.target.closest?.('.record-row')));
+document.addEventListener('pointerdown', event => prefetchDrag(event.target.closest?.('.record-row')));
+
 document.addEventListener('dragstart', event => {
   const row = event.target.closest('.record-row');
   if (!row || !view.live.records.length) return;
   const record = recordByID(row.dataset.value);
   if (!record) return;
   event.dataTransfer.effectAllowed = 'copy';
+  let dragURLs = record.dragURLs && record.dragURLs.length ? record.dragURLs : [];
+  if (!dragURLs.length) {
+    const prepared = preparedDragURLs.get(String(record.id));
+    if (prepared) dragURLs = [prepared];
+  }
   if (record.type === 'text') {
     event.dataTransfer.setData('text/plain', record.body || '');
-  } else if (record.dragURLs && record.dragURLs.length) {
-    event.dataTransfer.setData('text/uri-list', record.dragURLs.join('\r\n'));
-    const paths = record.dragPaths && record.dragPaths.length ? record.dragPaths : record.dragURLs;
+  } else if (dragURLs.length) {
+    event.dataTransfer.setData('text/uri-list', dragURLs.join('\r\n'));
+    const paths = record.dragPaths && record.dragPaths.length ? record.dragPaths : dragURLs;
     event.dataTransfer.setData('text/plain', paths.join('\n'));
   } else {
     event.preventDefault();

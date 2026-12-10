@@ -192,6 +192,9 @@ final class WebQuickPanelController: NSObject {
             case "toggleAppearance": controller.toggleQuickPanelAppearance()
             case "setTheme": try setTheme(payload)
             case "setTransparency": try setTransparency(payload)
+            case "prepareDrag":
+                let url = try prepareDrag(payload)
+                return ["ok": true, "url": url ?? ""]
             case "updateNoteTitle": try updateNoteTitle(payload)
             case "updateNoteBody": try updateNoteBody(payload)
             case "resumeClipboard": controller.clipboard.resumeByUser()
@@ -366,6 +369,10 @@ final class WebQuickPanelController: NSObject {
             throw WebLibraryActionError.missingRecord
         }
         return record
+    }
+
+    private func prepareDrag(_ payload: [String: Any]) throws -> String? {
+        controller.prepareDragURL(for: try record(payload))?.absoluteString
     }
 
     private func string(_ payload: [String: Any], key: String, maxBytes: Int) throws -> String {

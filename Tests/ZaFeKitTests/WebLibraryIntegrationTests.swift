@@ -66,6 +66,17 @@ struct WebLibraryIntegrationTests {
         await writeDebugSnapshot(webView, name: "zafe-web-library-rich-note")
     }
 
+    @Test func preparesImageDragFileForTheWebList() throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+        let image = try environment.store.capture(.image(try samplePNG()))
+        let url = try #require(environment.controller.prepareDragURL(for: image))
+        #expect(url.pathExtension == "png")
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        let note = try #require(environment.store.newNote())
+        #expect(environment.controller.prepareDragURL(for: note) == nil)
+    }
+
     private func writeDebugSnapshot(_ webView: WKWebView, name: String) async {
         guard ProcessInfo.processInfo.environment["ZAFE_WEB_DEBUG"] == "1" else { return }
         let configuration = WKSnapshotConfiguration()
