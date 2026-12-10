@@ -255,6 +255,57 @@ extension WebWorkspaceHost {
     func applySnapshotBackdrop(_ color: String) async throws {
         try await evaluateAsync("document.body.style.background = '\(color)';")
     }
+
+    func applyReferenceQuick(theme: WorkspaceTheme) async throws {
+        try await applyReferenceState(theme: theme, layout: .columns)
+        try await evaluateAsync("""
+        state.page = 'quick';
+        state.quickFilter = 'all';
+        state.quickQuery = '';
+        state.quickSelection = 1;
+        state.quickDetail = false;
+        state.quickAppearance = false;
+        state.pinned = false;
+        state.transparency = 65;
+        state.reduceTransparency = false;
+        state.clipboard = 'ready';
+        state.preferences.hotkey = '⌃⌥Space';
+        document.activeElement?.blur?.();
+        render();
+        document.querySelectorAll('.rows,.detail-content,.form-area,.translate-main').forEach(element => {
+          element.scrollTop = 0;
+          element.scrollLeft = 0;
+        });
+        await Promise.race([
+          document.fonts.ready,
+          new Promise(resolve => setTimeout(resolve, 200))
+        ]);
+        return true;
+        """)
+    }
+
+    func applyProductQuick(theme: WorkspaceTheme) async throws {
+        try await evaluateAsync("""
+        const view = window.ZaFeViews;
+        view.setDataSource('fixture');
+        view.setState({
+          theme: '\(theme.rawValue)', layout: 'columns', quickFilter: 'all', quickQuery: '',
+          quickSelection: 1, quickDetail: false, quickAppearance: false, pinned: false,
+          transparency: 65, reduceTransparency: false, clipboard: 'ready', hotkey: '⌃⌥Space'
+        });
+        document.documentElement.dataset.theme = view.state.theme;
+        document.getElementById('app').innerHTML = view.renderQuick();
+        // The production quick panel web view is 466×590; give the fixture a definite
+        // height so the percentage-based quick window resolves like it does in the panel.
+        document.getElementById('app').style.height = '590px';
+        document.body.style.background = '\(WebSnapshotHarness.backdrop)';
+        await Promise.race([
+          document.fonts.ready,
+          new Promise(resolve => setTimeout(resolve, 200))
+        ]);
+        return true;
+        """)
+    }
 }
 
 @MainActor
