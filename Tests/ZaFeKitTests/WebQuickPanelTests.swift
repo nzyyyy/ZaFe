@@ -58,7 +58,7 @@ struct WebQuickPanelTests {
         environment.controller.quickFilter = .all
         environment.controller.toggleQuickPanel()
 
-        let panel = try await waitForPanel()
+        let panel = try await waitForPanel(for: environment.controller)
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let webView = try #require(findWebView(in: panel.contentView))
 
@@ -107,6 +107,64 @@ struct WebQuickPanelTests {
           !!document.querySelector('#quick-feedback [data-act="permission"]');
         """, arguments: ["snapshot": payload], contentWorld: .page)
         #expect(showsPermission as? Bool == true)
+    }
+
+    @Test func firstPresentationWaitsForRecordsAndMouseDoesNotFocusFilters() async throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+        let controller = environment.controller
+        controller.isPinned = true
+        _ = try environment.store.capture(.text("首屏记录"))
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+
+        controller.toggleQuickPanel()
+        let panel = try #require(NSApp.windows.first {
+            $0 is QuickPanel && !existing.contains(ObjectIdentifier($0))
+        })
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        #expect(panel.alphaValue == 0)
+        #expect(panel.ignoresMouseEvents)
+        controller.toggleQuickPanel()
+        #expect(!panel.isVisible)
+        controller.toggleQuickPanel()
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+
+        let webView = try #require(findWebView(in: panel.contentView))
+        let ready = try await waitForBool(webView, script: """
+        document.querySelector('.record-row')?.textContent.includes('首屏记录') &&
+          document.activeElement === document.getElementById('app');
+        """)
+        #expect(ready)
+        for _ in 0..<100 where panel.ignoresMouseEvents {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(panel.alphaValue == 1)
+        #expect(!panel.ignoresMouseEvents)
+
+        let neutralOnMouse = try await webView.evaluateJavaScript("""
+        (() => {
+          const button = document.querySelector('[data-act="quick-filter"][data-value="star"]');
+          button.focus();
+          const down = new MouseEvent('mousedown', {button: 0, bubbles: true, cancelable: true});
+          button.dispatchEvent(down);
+          const anchor = document.getElementById('app');
+          const row = document.querySelector('.record-row');
+          const dragDown = new MouseEvent('mousedown', {button: 0, bubbles: true, cancelable: true});
+          row.dispatchEvent(dragDown);
+          button.dispatchEvent(new MouseEvent('click', {detail: 1, bubbles: true, cancelable: true}));
+          return down.defaultPrevented && !dragDown.defaultPrevented && document.activeElement === anchor &&
+            getComputedStyle(anchor).outlineStyle === 'none';
+        })();
+        """)
+        #expect(neutralOnMouse as? Bool == true)
+        #expect(try await waitForBool(webView, script: """
+        document.querySelector('[data-act="quick-filter"][data-value="star"]').getAttribute('aria-pressed') === 'true';
+        """))
+
+        controller.toggleQuickPanel()
+        controller.toggleQuickPanel()
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        #expect(try await waitForBool(webView, script: "document.activeElement === document.getElementById('app')"))
     }
 
     @Test func clearsQuickSearchAndUpdatesFocusedAppearanceWithoutListNavigation() async throws {
@@ -193,9 +251,9 @@ struct WebQuickPanelTests {
                            controller: controller, pasteboard: pasteboard)
     }
 
-    private func waitForPanel() async throws -> QuickPanel {
+    private func waitForPanel(for controller: AppController) async throws -> QuickPanel {
         for _ in 0..<120 {
-            if let panel = NSApp.windows.first(where: { $0.title == "ZaFe" && $0 is QuickPanel }) as? QuickPanel {
+            if let panel = NSApp.windows.first(where: { $0 is QuickPanel && $0.delegate === controller }) as? QuickPanel {
                 return panel
             }
             try await Task.sleep(for: .milliseconds(50))

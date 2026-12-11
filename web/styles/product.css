@@ -62,6 +62,10 @@ html.quick-mode #app.desktop {
   display: block;
 }
 
+html.quick-mode #app.desktop:focus-visible {
+  outline: none;
+}
+
 html.quick-mode .quick-window {
   width: min(100%, 466px);
   height: 100%;

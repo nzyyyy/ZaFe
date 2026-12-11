@@ -275,8 +275,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     private func showQuickPanel() {
         if panel?.isVisible == true {
-            panel?.makeKeyAndOrderFront(nil)
-            panel?.makeFirstResponder(nil)
+            if panel?.ignoresMouseEvents == false { panel?.makeKeyAndOrderFront(nil) }
             return
         }
         let savedFrame = QuickPanel.savedFrame(in: settings.defaults)
@@ -316,27 +315,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             panel.setFrame(QuickPanel.constrainedFrame(savedFrame ?? panel.frame, visibleFrames: NSScreen.screens.map(\.visibleFrame), fallback: fallback), display: false)
         }
         quickWeb?.show()
-        reveal(panel)
         savePanelFrame()
-    }
-
-    /// 面板出现时淡入，避免从桌面直接“跳”出来；系统减少动态效果时直接显示。
-    private func reveal(_ panel: NSWindow?) {
-        guard let panel else { return }
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let content = panel.contentView
-        if !reduceMotion { content?.alphaValue = 0 }
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(nil)
-        guard !reduceMotion, let content else {
-            content?.alphaValue = 1
-            return
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.14
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            content.animator().alphaValue = 1
-        }
     }
 
     private func positionPanel() {
@@ -356,7 +335,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         guard store.flush() else { return }
         savePanelFrame()
         isAdjustingPanelAppearance = false
-        panel?.orderOut(nil)
+        quickWeb?.hide()
         if returnFocus, let previousApplication, previousApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previousApplication.activate()
         }
@@ -414,7 +393,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             if !isPinned, store.flush() {
                 savePanelFrame()
                 isAdjustingPanelAppearance = false
-                window.orderOut(nil)
+                quickWeb?.hide()
             }
         }
     }

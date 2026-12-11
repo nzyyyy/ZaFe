@@ -13,8 +13,9 @@ final class WebQuickPanelController: NSObject {
     private let snapshotDelivery = WebListSnapshotDelivery()
     private var snapshotTask: Task<Void, Never>?
     private var accessibilityObserver: NSObjectProtocol?
-    private var isLoading = false
+    private var presentationTask: Task<Void, Never>?
     private var isLoaded = false
+    private var refreshAfterLoad = false
     private var pendingFocus: String?
     private(set) var isEditingText = false
 
@@ -63,29 +64,66 @@ final class WebQuickPanelController: NSObject {
     }
 
     func show() {
-        if isLoaded {
-            panel.makeKeyAndOrderFront(nil)
-            panel.makeFirstResponder(host.webView)
-            scheduleSnapshot()
-            return
-        }
-        guard !isLoading else { return }
-        isLoading = true
-        Task { @MainActor in
+        guard presentationTask == nil else { return }
+        let firstPresentation = !isLoaded
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        // WebKit needs an ordered window to load and lay out while the panel is transparent.
+        panel.orderFrontRegardless()
+        presentationTask = Task { @MainActor in
+            defer { if !Task.isCancelled { presentationTask = nil } }
             do {
-                try await host.loadProduct()
-                isLoaded = true
-                isLoading = false
-                await pushSnapshot()
+                try Task.checkCancellation()
+                if firstPresentation {
+                    try await host.loadProduct()
+                    try Task.checkCancellation()
+                    refreshAfterLoad = false
+                    try await pushSnapshot()
+                    try Task.checkCancellation()
+                    isLoaded = true
+                }
+                try Task.checkCancellation()
+                panel.makeKeyAndOrderFront(nil)
                 panel.makeFirstResponder(host.webView)
+                try await host.evaluateAsync("await window.ZaFeApp.prepareQuickPresentation(waitForPaint)",
+                                             arguments: ["waitForPaint": firstPresentation])
+                try Task.checkCancellation()
+                guard panel.isVisible else { return }
+                reveal()
+                if !firstPresentation || refreshAfterLoad {
+                    refreshAfterLoad = false
+                    scheduleSnapshot()
+                }
             } catch {
-                isLoading = false
+                guard !Task.isCancelled else { return }
+                panel.orderOut(nil)
                 controller.store.notify("快捷面板网页加载失败：\(error.localizedDescription)")
             }
         }
     }
 
+    private func reveal() {
+        let content = panel.contentView
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        content?.alphaValue = animate ? 0 : 1
+        panel.alphaValue = 1
+        panel.ignoresMouseEvents = false
+        guard animate, let content else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            content.animator().alphaValue = 1
+        }
+    }
+
+    func hide() {
+        presentationTask?.cancel()
+        presentationTask = nil
+        panel.orderOut(nil)
+    }
+
     func close() {
+        hide()
         snapshotTask?.cancel()
         snapshotTask = nil
         if let accessibilityObserver {
@@ -94,7 +132,6 @@ final class WebQuickPanelController: NSObject {
         }
         host.webView.configuration.userContentController.removeScriptMessageHandler(forName: "zafe")
         host.close()
-        panel.orderOut(nil)
         panel.contentView = nil
     }
 
@@ -134,23 +171,26 @@ final class WebQuickPanelController: NSObject {
     }
 
     private func scheduleSnapshot() {
+        guard isLoaded else {
+            refreshAfterLoad = true
+            return
+        }
         snapshotTask?.cancel()
         snapshotTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(20))
             guard !Task.isCancelled, let self else { return }
-            await self.pushSnapshot()
+            try? await self.pushSnapshot()
         }
     }
 
-    private func pushSnapshot() async {
-        guard isLoaded else { return }
+    private func pushSnapshot() async throws {
         let focus = pendingFocus
         pendingFocus = nil
         do {
             try await snapshotDelivery.send(
                 store: controller.store, filter: controller.quickFilter, query: controller.quickQuery,
                 selection: controller.quickSelection, showsDetail: controller.quickDetail != nil,
-                canSendSelectionOnly: focus == nil
+                canSendSelectionOnly: isLoaded && focus == nil
             ) { selectionOnly in
                 let snapshot = WebQuickSnapshotBuilder.make(controller: controller, focus: focus,
                                                             selectionOnly: selectionOnly)
@@ -158,6 +198,7 @@ final class WebQuickPanelController: NSObject {
             }
         } catch {
             pendingFocus = pendingFocus ?? focus
+            throw error
         }
     }
 

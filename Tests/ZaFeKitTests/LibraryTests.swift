@@ -829,7 +829,7 @@ struct LibraryTests {
         #expect(translation.model.text == "Keep this text")
     }
 
-    @Test func quickNotesStayInPanelAndEditingKeysDoNotActivateListActions() throws {
+    @Test func quickNotesStayInPanelAndEditingKeysDoNotActivateListActions() async throws {
         let application = NSApplication.shared
         let library = try TestLibrary(); defer { library.clean() }
         let store = try library.store()
@@ -849,6 +849,7 @@ struct LibraryTests {
         let panel = try #require(application.windows.first {
             $0 is QuickPanel && $0.delegate === controller && !existingWindows.contains(ObjectIdentifier($0))
         })
+        try await waitForQuickPanelPresentation(panel)
         #expect(panel.isVisible)
         try #require(application.keyWindow === panel)
         #expect(controller.quickSelection == note.id)
@@ -885,7 +886,7 @@ struct LibraryTests {
         #expect(pasteboard.string(forType: .string) == "保留剪贴板")
     }
 
-    @Test func fileAndClipboardDetailsStayInPanelAndCopyRequiresAnAction() throws {
+    @Test func fileAndClipboardDetailsStayInPanelAndCopyRequiresAnAction() async throws {
         let application = NSApplication.shared
         let library = try TestLibrary(); defer { library.clean() }
         let store = try library.store()
@@ -906,6 +907,7 @@ struct LibraryTests {
         controller.isPinned = true
         controller.toggleQuickPanel()
         let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller })
+        try await waitForQuickPanelPresentation(panel)
         for (record, filter) in [(image, LibraryFilter.clipboard), (files, .files), (manualFile, .files)] {
             controller.quickFilter = filter
             controller.showQuickDetail(record)
@@ -971,7 +973,7 @@ struct LibraryTests {
         #expect(main.insetBy(dx: 8, dy: 8).contains(partial))
     }
 
-    @Test func quickPanelRestoresFrameWithoutAutomaticallySelectingRecords() throws {
+    @Test func quickPanelRestoresFrameWithoutAutomaticallySelectingRecords() async throws {
         let application = NSApplication.shared
         let library = try TestLibrary(); defer { library.clean() }
         let store = try library.store()
@@ -997,6 +999,7 @@ struct LibraryTests {
             #expect(panel.styleMask.contains(.resizable))
             #expect(!panel.isOpaque)
             #expect(panel.backgroundColor == .clear)
+            try await waitForQuickPanelPresentation(panel)
             #expect(panel.alphaValue == 1)
             #expect(panel.glassView == nil)
             let container = try #require(panel.contentView)
@@ -1062,6 +1065,13 @@ struct LibraryTests {
         controller.closeQuickPanel(returnFocus: false)
     }
 
+    private func waitForQuickPanelPresentation(_ panel: NSWindow) async throws {
+        for _ in 0..<150 where panel.ignoresMouseEvents {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        _ = try #require(panel.isVisible && !panel.ignoresMouseEvents ? panel : nil)
+    }
+
     @Test func quickPanelOpensWithoutFocusingControls() async throws {
         let application = NSApplication.shared
         let library = try TestLibrary(); defer { library.clean() }
@@ -1079,6 +1089,8 @@ struct LibraryTests {
         controller.toggleQuickPanel()
         let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller })
         controller.quickQuery = "first"
+
+        try await waitForQuickPanelPresentation(panel)
 
         final class ClickProbe: NSView {
             var receivedClick = false
@@ -1106,7 +1118,7 @@ struct LibraryTests {
             #expect(!panel.isVisible)
             try await Task.sleep(for: .milliseconds(50))
             controller.toggleQuickPanel()
-            try await Task.sleep(for: .milliseconds(50))
+            try await waitForQuickPanelPresentation(panel)
             try #require(panel.isKeyWindow)
             #expect(!(panel.firstResponder is NSTextView))
             #expect(!(panel.firstResponder is NSTextField))

@@ -21,7 +21,13 @@ const nativeWindow = boot.window === 'native' || params.get('window') === 'nativ
 const bridge = window.webkit && window.webkit.messageHandlers ? window.webkit.messageHandlers.zafe : null;
 
 if (nativeWindow) document.documentElement.classList.add('native-window');
-if (quickMode) document.documentElement.classList.add('quick-mode');
+if (quickMode) {
+  document.documentElement.classList.add('quick-mode');
+  document.getElementById('app').tabIndex = -1;
+}
+function focusQuickPanel() {
+  document.getElementById('app').focus({ preventScroll: true });
+}
 if (translationMode) document.documentElement.classList.add('translation-mode');
 if (previewMode) document.documentElement.classList.add('preview-mode');
 if (enginesMode) document.documentElement.classList.add('engines-mode');
@@ -275,12 +281,22 @@ const actions = {
   notice: () => {}
 };
 
+if (quickMode) {
+  document.addEventListener('mousedown', event => {
+    const button = event.target.closest('button');
+    if (event.button !== 0 || !button || button.draggable) return;
+    event.preventDefault();
+    focusQuickPanel();
+  });
+}
+
 document.addEventListener('click', event => {
   const control = event.target.closest('[data-act]');
   if (!control) return;
   const handler = actions[control.dataset.act];
   if (!handler) return;
   event.preventDefault();
+  if (quickMode && event.detail > 0 && control.matches('button')) focusQuickPanel();
   handler(control.dataset.value || '', event, control);
 });
 
@@ -514,6 +530,15 @@ window.ZaFeApp = {
   applyState(patch) { view.setState(patch); view.render(); },
   applySnapshot(snapshot) { view.applySnapshot(snapshot); },
   applyQuickSnapshot(snapshot) { view.applyQuickSnapshot(snapshot); },
+  async prepareQuickPresentation(waitForPaint) {
+    focusQuickPanel();
+    if (waitForPaint) {
+      await Promise.race([
+        new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        new Promise(resolve => setTimeout(resolve, 100))
+      ]);
+    }
+  },
   applyPreviewSnapshot(snapshot) { view.applyPreviewSnapshot(snapshot); },
   applyEnginesSnapshot(snapshot) { view.applyEnginesSnapshot(snapshot); },
   applySettingsSnapshot(snapshot) { view.applySettingsSnapshot(snapshot); },
