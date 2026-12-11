@@ -212,6 +212,9 @@ final class WebQuickPanelController: NSObject {
         let payload = message["payload"] as? [String: Any] ?? [:]
         do {
             switch action {
+            case "panelDragRegion":
+                panel.updateTitlebarDragRegion(payload)
+                return ["ok": true]
             case "quickOpen": try quickOpen(payload)
             case "quickBack": controller.closeQuickDetail()
             case "quickFilter": try quickFilter(payload)

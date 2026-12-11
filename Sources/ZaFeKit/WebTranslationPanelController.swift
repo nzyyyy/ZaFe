@@ -164,6 +164,9 @@ final class WebTranslationPanelController: NSObject {
         let payload = message["payload"] as? [String: Any] ?? [:]
         do {
             switch action {
+            case "panelDragRegion":
+                panel.updateTitlebarDragRegion(payload)
+                return ["ok": true]
             case "setTranslationText":
                 let text = payload["text"] as? String ?? ""
                 guard text.utf8.count <= HistoryLimits.maximumItemBytes else {
@@ -186,8 +189,6 @@ final class WebTranslationPanelController: NSObject {
                 case "selection": translation.open(.selection, from: NSWorkspace.shared.frontmostApplication, menuAnchor: nil)
                 default: throw WebLibraryActionError.invalidRequest
                 }
-            case "translationExample":
-                translation.model.text = payload["text"] as? String ?? "Release checklist"
             case "copyTranslation": translation.copy(try engineID(payload))
             case "toggleTranslationPin": translation.isPinned.toggle()
             case "closeTranslation": translation.dismiss()

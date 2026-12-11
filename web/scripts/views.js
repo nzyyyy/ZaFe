@@ -705,8 +705,7 @@ function translationClipboardHint(){
  return '';
 }
 function translationStatus(){
- const right=state.translationMode==='selection'?'':button('示例原文','text','translation-example','Release checklist','mini-btn');
- return status('<kbd>⌘↩</kbd> 使用首个可用引擎',right,'translation-status');
+ return status('<kbd>⌘↩</kbd> 使用首个可用引擎','','translation-status');
 }
 function translation(){
  const issue=state.translationIssue;

@@ -141,6 +141,26 @@ struct WebQuickPanelTests {
         #expect(panel.alphaValue == 1)
         #expect(!panel.ignoresMouseEvents)
 
+        let dragPoints = try await webView.evaluateJavaScript("""
+        [...document.querySelectorAll('.titlebar > .space, .titlebar button')].map(element => {
+          const rect = element.getBoundingClientRect();
+          return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+        })
+        """)
+        let points = try #require(dragPoints as? [[Double]])
+        let quickPanel = try #require(panel as? QuickPanel)
+        let content = try #require(panel.contentView)
+        let windowPoints = points.map {
+            content.convert(CGPoint(x: $0[0], y: content.bounds.height - $0[1]), to: nil)
+        }
+        let dragPoint = try #require(windowPoints.first)
+        for _ in 0..<50 where !quickPanel.isInTitlebarDragRegion(dragPoint) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(quickPanel.isInTitlebarDragRegion(dragPoint))
+        #expect(windowPoints.count > 1)
+        #expect(windowPoints.dropFirst().allSatisfy { !quickPanel.isInTitlebarDragRegion($0) })
+
         let neutralOnMouse = try await webView.evaluateJavaScript("""
         (() => {
           const button = document.querySelector('[data-act="quick-filter"][data-value="star"]');

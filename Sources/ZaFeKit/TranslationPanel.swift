@@ -229,6 +229,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
                          menuAnchor: CGRect? = nil, pointer: CGPoint) {
         resizeTask?.cancel()
         resizeTask = nil
+        let wasCompact = self.issue == .accessibility
         self.issue = issue
         if origin == .input, hasPresented {
             model.resume(preferences: settings.translationLanguagePreferences)
@@ -260,13 +261,25 @@ final class TranslationController: NSObject, NSWindowDelegate {
             panel = window
         }
         guard let panel else { return }
-        let point = menuAnchor.map { CGPoint(x: $0.midX, y: $0.midY) } ?? pointer
-        let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
-        if let screen {
-            let compact = issue == .accessibility
-            panel.setFrame(Self.frame(in: screen.visibleFrame, anchor: menuAnchor,
-                                      pointer: point, compact: compact), display: true)
-        } else { panel.center() }
+        let compact = issue == .accessibility
+        if panel.isVisible {
+            if compact != wasCompact, let screen = panel.screen {
+                let available = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+                let width = min(compact ? 334 : 510, available.width)
+                let height = compact ? 270 : Self.normalPanelHeight
+                var frame = Self.frame(for: panel.frame, visible: screen.visibleFrame, height: height)
+                frame.size.width = width
+                frame.origin.x = min(max(frame.minX, available.minX), available.maxX - width)
+                panel.setFrame(frame, display: true)
+            }
+        } else {
+            let point = menuAnchor.map { CGPoint(x: $0.midX, y: $0.midY) } ?? pointer
+            let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+            if let screen {
+                panel.setFrame(Self.frame(in: screen.visibleFrame, anchor: menuAnchor,
+                                          pointer: point, compact: compact), display: true)
+            } else { panel.center() }
+        }
         web?.prepare()
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()

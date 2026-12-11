@@ -73,6 +73,10 @@ html.quick-mode .quick-window {
   margin: 0 auto;
 }
 
+.quick-window > .titlebar > .traffic {
+  display: none;
+}
+
 /* The desktop prototype's quick panel uses the wide-stage heading sizes. */
 html.quick-mode:is([data-theme=comic],[data-theme=collage],[data-theme=deco]) .detail-content h3 {
   font-size: 34px;

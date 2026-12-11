@@ -106,6 +106,35 @@ async function post(action, payload = {}) {
   }
 }
 
+// AppKit needs the title bar geometry before dispatching the mouse-down to WebKit.
+let observedTitlebarSpacer;
+const titlebarObserver = boot.window === 'panel' && (quickMode || translationMode) && bridge
+  ? new ResizeObserver(reportPanelDragRegion) : null;
+function reportPanelDragRegion() {
+  const spacer = document.querySelector('.titlebar > .space');
+  if (!spacer) {
+    void post('panelDragRegion');
+    return;
+  }
+  const { x, y, height } = spacer.parentElement.getBoundingClientRect();
+  const width = spacer.getBoundingClientRect().right - x;
+  void post('panelDragRegion', { x, y, width, height, viewportWidth: window.innerWidth });
+}
+function observePanelTitlebar() {
+  if (!titlebarObserver) return;
+  const spacer = document.querySelector('.titlebar > .space');
+  if (spacer !== observedTitlebarSpacer) {
+    titlebarObserver.disconnect();
+    observedTitlebarSpacer = spacer;
+    if (spacer) {
+      titlebarObserver.observe(spacer.parentElement);
+      titlebarObserver.observe(spacer);
+    }
+  }
+  reportPanelDragRegion();
+}
+observePanelTitlebar();
+
 function recordByID(id) {
   return view.item(id);
 }
@@ -229,7 +258,6 @@ const actions = {
   },
   'translate-engine': value => post('translateEngine', { id: value }),
   'translate-mode': value => post('switchTranslationMode', { mode: value }),
-  'translation-example': value => post('translationExample', { text: value }),
   'translate-first': () => post('translateFirst'),
   'translate-copy': value => post('copyTranslation', { id: value }),
   'translate-retry': value => post('retryTranslation', { id: value }),
@@ -529,7 +557,7 @@ window.ZaFeApp = {
   ready: true,
   applyState(patch) { view.setState(patch); view.render(); },
   applySnapshot(snapshot) { view.applySnapshot(snapshot); },
-  applyQuickSnapshot(snapshot) { view.applyQuickSnapshot(snapshot); },
+  applyQuickSnapshot(snapshot) { view.applyQuickSnapshot(snapshot); observePanelTitlebar(); },
   async prepareQuickPresentation(waitForPaint) {
     focusQuickPanel();
     if (waitForPaint) {
@@ -542,7 +570,7 @@ window.ZaFeApp = {
   applyPreviewSnapshot(snapshot) { view.applyPreviewSnapshot(snapshot); },
   applyEnginesSnapshot(snapshot) { view.applyEnginesSnapshot(snapshot); },
   applySettingsSnapshot(snapshot) { view.applySettingsSnapshot(snapshot); },
-  applyTranslationSnapshot(snapshot) { view.applyTranslationSnapshot(snapshot); },
+  applyTranslationSnapshot(snapshot) { view.applyTranslationSnapshot(snapshot); observePanelTitlebar(); },
   setNativeWindow(enabled) { document.documentElement.classList.toggle('native-window', Boolean(enabled)); },
   flushPendingNote() { flushNote(); },
   render() { view.render(); }

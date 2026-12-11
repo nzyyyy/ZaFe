@@ -958,6 +958,7 @@ final class QuickPanel: NSPanel {
     nonisolated static let cornerRadius: CGFloat = 12
     static let frameKey = "quickPanelFrame"
     var glassView: NSGlassEffectView?
+    private var titlebarDragRegion: (rect: CGRect, viewportWidth: CGFloat)?
 
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
         theme.apply(to: self)
@@ -989,9 +990,34 @@ final class QuickPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    func updateTitlebarDragRegion(_ payload: [String: Any]) {
+        guard let x = payload["x"] as? Double, let y = payload["y"] as? Double,
+              let width = payload["width"] as? Double, let height = payload["height"] as? Double,
+              let viewportWidth = payload["viewportWidth"] as? Double,
+              [x, y, width, height, viewportWidth].allSatisfy(\.isFinite),
+              x >= 0, y >= 0, width > 0, height > 0, x + width <= viewportWidth else {
+            titlebarDragRegion = nil
+            return
+        }
+        titlebarDragRegion = (CGRect(x: x, y: y, width: width, height: height), viewportWidth)
+    }
+
+    func isInTitlebarDragRegion(_ locationInWindow: CGPoint) -> Bool {
+        guard let contentView, let region = titlebarDragRegion,
+              abs(contentView.bounds.width - region.viewportWidth) < 1 else { return false }
+        let point = contentView.convert(locationInWindow, from: nil)
+        let webPoint = CGPoint(x: point.x - contentView.bounds.minX, y: contentView.bounds.maxY - point.y)
+        return region.rect.contains(webPoint)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         // Restore key status before AppKit can consume the click to focus the panel.
         if event.type == .leftMouseDown, !isKeyWindow, attachedSheet == nil { makeKey() }
+        if event.type == .leftMouseDown, isMovable, attachedSheet == nil,
+           isInTitlebarDragRegion(event.locationInWindow) {
+            performDrag(with: event)
+            return
+        }
         super.sendEvent(event)
     }
 }

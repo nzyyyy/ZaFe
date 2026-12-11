@@ -340,6 +340,7 @@ final class WebSnapshotHarness {
               .stage-wrap {padding:0!important}
               .desktop {min-height:100vh!important;height:100vh!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#495478!important}
               .desktop::before,.desktop::after {content:none!important}
+              .quick-window > .titlebar > .traffic {display:none!important}
             ` + (page === 'quick' || page === 'translation' ? '' : `
               .window {border:0!important;border-radius:0!important;box-shadow:none!important}
               .window.snapshot-origin {position:absolute;inset:0 auto auto 0}

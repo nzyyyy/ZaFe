@@ -79,6 +79,31 @@ struct WebTranslationTests {
         translation.dismiss(returnFocus: false)
     }
 
+    @Test func switchingModeKeepsTheWindowFrame() async throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+        #expect(environment.pasteboard.setString("Clipboard text", forType: .string))
+        let translation = environment.controller.translation
+        translation.isPinned = true
+        let existingWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        translation.open(.input, from: nil, menuAnchor: nil)
+
+        let window = try #require(NSApp.windows.first {
+            $0.title == "ZaFe 翻译" && !existingWindows.contains(ObjectIdentifier($0))
+        })
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let frame = window.frame
+        let webView = try #require(findWebView(in: window.contentView))
+        for mode in ["clipboard", "input", "clipboard"] {
+            let button = "document.querySelector('[data-act=\"translate-mode\"][data-value=\"\(mode)\"]')"
+            try #require(try await waitForBool(webView, script: "!!\(button)"))
+            _ = try await webView.evaluateJavaScript("\(button).click()")
+            try #require(try await waitForBool(webView, script: "\(button).getAttribute('aria-pressed') === 'true'"))
+            #expect(window.frame == frame)
+        }
+        #expect(translation.model.text == "Clipboard text")
+    }
+
     private struct Environment {
         let root: URL
         let suite: String
