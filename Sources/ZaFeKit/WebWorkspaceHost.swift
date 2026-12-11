@@ -25,6 +25,8 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
 
     let webView: WKWebView
     private var window: NSWindow?
+    private var submittedSnapshot: (method: String, value: Any)?
+    private var snapshotRevision = 0
     var onFilesDropped: (([URL], Bool) -> Bool)? {
         didSet { (webView as? WorkspaceDropWebView)?.onFilesDropped = onFilesDropped }
     }
@@ -66,6 +68,8 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
             throw HostError.missingResource(url.path)
         }
         Self.mark("load \(url.lastPathComponent)")
+        submittedSnapshot = nil
+        snapshotRevision += 1
         webView.loadFileURL(url, allowingReadAccessTo: directory)
         try await waitForDocument()
         Self.mark("load ready \(url.lastPathComponent)")
@@ -76,6 +80,24 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
         Self.mark("evaluateAsync begin")
         _ = try await webView.callAsyncJavaScript(body, arguments: arguments, contentWorld: .page)
         Self.mark("evaluateAsync end")
+    }
+
+    func applySnapshot<Snapshot: Encodable & Equatable>(_ snapshot: Snapshot, method: String,
+                                                        force: Bool = false) async throws {
+        if !force, let previous = submittedSnapshot, previous.method == method,
+           previous.value as? Snapshot == snapshot {
+            return
+        }
+        let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot))
+        snapshotRevision += 1
+        let revision = snapshotRevision
+        submittedSnapshot = (method, snapshot)
+        do {
+            try await evaluateAsync("window.ZaFeApp[method](payload)", arguments: ["method": method, "payload": payload])
+        } catch {
+            if revision == snapshotRevision { submittedSnapshot = nil }
+            throw error
+        }
     }
 
     static func windowRect(in webView: WKWebView, selector: String = ".window") async throws -> CGRect {

@@ -149,12 +149,7 @@ final class WebTranslationPanelController: NSObject {
         guard isLoaded, let translation else { return }
         let snapshot = WebTranslationSnapshotBuilder.make(translation)
         do {
-            let data = try JSONEncoder().encode(snapshot)
-            let object = try JSONSerialization.jsonObject(with: data)
-            try await host.evaluateAsync(
-                "if (window.ZaFeApp) window.ZaFeApp.applyTranslationSnapshot(payload); return true;",
-                arguments: ["payload": object]
-            )
+            try await host.applySnapshot(snapshot, method: "applyTranslationSnapshot")
         } catch {}
     }
 
@@ -215,6 +210,7 @@ final class WebTranslationPanelController: NSObject {
                 TranslationController.openAccessibilitySettings()
             case "translationComposition":
                 isComposing = payload["composing"] as? Bool == true
+                return ["ok": true]
             default: return ["ok": false, "error": "未知操作：\(action)"]
             }
             scheduleSnapshot()

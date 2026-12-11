@@ -51,6 +51,24 @@ struct WebTranslationTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(translation.model.text == "Strength through adversity")
+        let editorRetained = try await webView.evaluateJavaScript("""
+        (() => {
+          const source = document.querySelector('[data-field="translationText"]');
+          const card = document.querySelector('.engine-card');
+          const engine = card.querySelector('[data-act="translate-engine"]').dataset.value;
+          source.focus();
+          source.value = '正在输入';
+          source.setSelectionRange(1, 2);
+          window.ZaFeApp.applyTranslationSnapshot({
+            mode: 'input', text: 'Strength through adversity', canTranslate: true,
+            engines: [{id: engine, title: '引擎', tag: 'T', state: 'running', expanded: true}]
+          });
+          return document.activeElement === source && source.value === '正在输入' &&
+            source.selectionStart === 1 && source.selectionEnd === 2 &&
+            document.querySelector('.engine-card') === card && !!card.querySelector('.engine-result');
+        })();
+        """)
+        #expect(editorRetained as? Bool == true)
         let permissions = try await webView.evaluateJavaScript("""
         document.querySelector('[data-field="translationText"]').focus();
         window.ZaFeApp.applyTranslationSnapshot({mode: 'selection', issue: 'accessibility'});

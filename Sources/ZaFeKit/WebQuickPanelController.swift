@@ -10,6 +10,7 @@ final class WebQuickPanelController: NSObject {
     private let host: WebWorkspaceHost
     let panel: QuickPanel
 
+    private let snapshotDelivery = WebListSnapshotDelivery()
     private var snapshotTask: Task<Void, Never>?
     private var accessibilityObserver: NSObjectProtocol?
     private var isLoading = false
@@ -145,16 +146,18 @@ final class WebQuickPanelController: NSObject {
         guard isLoaded else { return }
         let focus = pendingFocus
         pendingFocus = nil
-        let snapshot = WebQuickSnapshotBuilder.make(controller: controller, focus: focus)
         do {
-            let data = try JSONEncoder().encode(snapshot)
-            let object = try JSONSerialization.jsonObject(with: data)
-            try await host.evaluateAsync(
-                "if (window.ZaFeApp) window.ZaFeApp.applyQuickSnapshot(payload); return true;",
-                arguments: ["payload": object]
-            )
+            try await snapshotDelivery.send(
+                store: controller.store, filter: controller.quickFilter, query: controller.quickQuery,
+                selection: controller.quickSelection, showsDetail: controller.quickDetail != nil,
+                canSendSelectionOnly: focus == nil
+            ) { selectionOnly in
+                let snapshot = WebQuickSnapshotBuilder.make(controller: controller, focus: focus,
+                                                            selectionOnly: selectionOnly)
+                try await host.applySnapshot(snapshot, method: "applyQuickSnapshot", force: focus != nil)
+            }
         } catch {
-            pendingFocus = focus
+            pendingFocus = pendingFocus ?? focus
         }
     }
 
@@ -206,7 +209,9 @@ final class WebQuickPanelController: NSObject {
                 if controller.store.notice?.id.uuidString == payload["id"] as? String {
                     controller.store.clearNotice()
                 }
-            case "editorFocus": isEditingText = payload["focused"] as? Bool == true
+            case "editorFocus":
+                isEditingText = payload["focused"] as? Bool == true
+                return ["ok": true]
             default: return ["ok": false, "error": "未知操作：\(action)"]
             }
             scheduleSnapshot()

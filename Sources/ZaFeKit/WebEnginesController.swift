@@ -97,12 +97,7 @@ final class WebEnginesController: NSObject {
         guard isLoaded else { return }
         let snapshot = WebEnginesSnapshotBuilder.make(settings: controller.settings)
         do {
-            let data = try JSONEncoder().encode(snapshot)
-            let object = try JSONSerialization.jsonObject(with: data)
-            try await host.evaluateAsync(
-                "if (window.ZaFeApp) window.ZaFeApp.applyEnginesSnapshot(payload); return true;",
-                arguments: ["payload": object]
-            )
+            try await host.applySnapshot(snapshot, method: "applyEnginesSnapshot")
         } catch {}
     }
 

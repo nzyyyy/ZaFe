@@ -10,6 +10,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     private let host: WebWorkspaceHost
     let window: NSWindow
 
+    private let snapshotDelivery = WebListSnapshotDelivery()
     private var snapshotTask: Task<Void, Never>?
     private var isLoading = false
     private var isLoaded = false
@@ -157,22 +158,22 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     private func pushSnapshot() async {
         guard isLoaded else { return }
         let focus = pendingFocus
-        let snapshot = WebLibrarySnapshotBuilder.make(
-            controller: controller,
-            trashSelection: trashSelection,
-            checkedTrashIDs: checkedTrashIDs,
-            focus: focus
-        )
         pendingFocus = nil
+        let filter = controller.mainFilter ?? .all
         do {
-            let data = try JSONEncoder().encode(snapshot)
-            let object = try JSONSerialization.jsonObject(with: data)
-            try await host.evaluateAsync(
-                "if (window.ZaFeApp) window.ZaFeApp.applySnapshot(payload); return true;",
-                arguments: ["payload": object]
-            )
+            try await snapshotDelivery.send(
+                store: controller.store, filter: filter, query: controller.mainQuery,
+                selection: controller.mainSelection,
+                canSendSelectionOnly: filter != .trash && controller.mainSelectedIDs.count <= 1 && focus == nil
+            ) { selectionOnly in
+                let snapshot = WebLibrarySnapshotBuilder.make(
+                    controller: controller, trashSelection: trashSelection,
+                    checkedTrashIDs: checkedTrashIDs, focus: focus, selectionOnly: selectionOnly
+                )
+                try await host.applySnapshot(snapshot, method: "applySnapshot", force: focus != nil)
+            }
         } catch {
-            pendingFocus = focus
+            pendingFocus = pendingFocus ?? focus
         }
     }
 
@@ -238,7 +239,9 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
                 return ["ok": true, "url": url ?? ""]
             case "updateNoteTitle": try updateNoteTitle(payload)
             case "updateNoteBody": try updateNoteBody(payload)
-            case "editorFocus": isEditingText = payload["focused"] as? Bool == true
+            case "editorFocus":
+                isEditingText = payload["focused"] as? Bool == true
+                return ["ok": true]
             default: return ["ok": false, "error": "未知操作：\(action)"]
             }
             scheduleSnapshot()

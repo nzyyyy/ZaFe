@@ -45,12 +45,12 @@ if (enginesMode) {
 } else if (translationMode) {
   view.setDataSource('swift');
   view.setState({
-    theme: params.get('theme') || 'native', translationInitialized: false,
+    theme: params.get('theme') || 'native',
     translationOrigin: '原文', translationText: '', translationEngines: [],
     translationSourceLabel: '自动识别', translationTargetLabel: '简体中文',
     translationIssue: null, translationPinned: false, translationCanTranslate: false,
     translationFirstTitle: null, translationRunning: 0, translationSuccess: 0,
-    translationFailure: 0, translationFocusOnOpen: false
+    translationFailure: 0
   });
   document.documentElement.dataset.theme = view.state.theme;
   document.getElementById('app').innerHTML = view.renderTranslation();
@@ -58,7 +58,7 @@ if (enginesMode) {
   view.setDataSource('swift');
   view.setState({
     theme: params.get('theme') || 'native', settingsTab: 'general',
-    settingsInitialized: false, recordingHotKey: null
+    recordingHotKey: null
   });
   document.documentElement.dataset.theme = view.state.theme;
   document.getElementById('app').innerHTML = view.renderSettings();
@@ -101,7 +101,7 @@ async function post(action, payload = {}) {
 }
 
 function recordByID(id) {
-  return view.live.records.find(record => String(record.id) === String(id));
+  return view.item(id);
 }
 
 function selectedIDs() {
@@ -189,7 +189,6 @@ const actions = {
   'record-hotkey': value => {
     recordingHotKey = Number(value);
     view.state.recordingHotKey = recordingHotKey;
-    view.renderSettings();
   },
   'apply-history': () => {
     const read = key => Number(document.querySelector(`[data-field="${key}"]`)?.value || 0);
@@ -204,7 +203,7 @@ const actions = {
   'translation-settings': () => post('openTranslationSettings'),
   'engine-select': value => {
     view.setState({ enginesSelected: value });
-    document.getElementById('app').innerHTML = view.renderEngines();
+    view.updateEngines();
   },
   'engine-up': value => post('moveEngine', { id: value, direction: 'up' }),
   'engine-down': value => post('moveEngine', { id: value, direction: 'down' }),
@@ -381,7 +380,6 @@ function handleHotKeyRecording(event) {
   if (event.key === 'Escape') {
     recordingHotKey = null;
     view.state.recordingHotKey = null;
-    view.renderSettings();
     return;
   }
   if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
@@ -402,7 +400,6 @@ function handleHotKeyRecording(event) {
   post('setHotKey', { action: recordingHotKey, code, modifiers, label });
   recordingHotKey = null;
   view.state.recordingHotKey = null;
-  view.renderSettings();
 }
 
 document.addEventListener('keydown', event => {

@@ -113,6 +113,15 @@ struct WebBaselineTests {
         try await harness.translationState("permission", engines: [], issue: "accessibility")
     }
 
+    @Test @MainActor func libraryAndQuickUpdatesRetainRowsScrollAndEditing() async throws {
+        for page in [WebSnapshotHarness.Page.library, .quick] {
+            let harness = try await WebSnapshotHarness(page: page)
+            defer { harness.close() }
+            try await harness.verifyIncrementalListUpdates()
+            try await harness.verifySelectionPixelParity()
+        }
+    }
+
     @Test @MainActor func onePixelShiftFailsTheComparison() async throws {
         let harness = try await WebSnapshotHarness(page: .library)
         defer { harness.close() }

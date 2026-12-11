@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 /// Swift → 网页的内容库快照。字段形状与 `web/scripts/views.js` 的产品态约定一致。
 struct WebLibrarySnapshot: Encodable, Equatable {
     let records: [Record]
+    let selectionOnly: Bool
     let filter: String
     let query: String
     let selection: String?
@@ -65,9 +66,11 @@ struct WebLibrarySnapshot: Encodable, Equatable {
 @MainActor
 enum WebLibrarySnapshotBuilder {
     static func make(controller: AppController, trashSelection: UUID?, checkedTrashIDs: Set<UUID>,
-                     focus: String? = nil) -> WebLibrarySnapshot {
+                     focus: String? = nil, selectionOnly: Bool = false) -> WebLibrarySnapshot {
         let filter = controller.mainFilter ?? .all
-        let records = controller.mainRecords
+        let records = selectionOnly
+            ? selectedRecords(controller.mainSelection, store: controller.store, filter: filter, query: controller.mainQuery)
+            : controller.mainRecords
         let visibleIDs = Set(records.map(\.id))
         let selection: UUID?
         let multi: Set<UUID>
@@ -91,7 +94,7 @@ enum WebLibrarySnapshotBuilder {
             notice: controller.store.notice,
             copiedID: controller.copiedRecordID,
             store: controller.store,
-            focus: focus
+            focus: focus, selectionOnly: selectionOnly
         )
     }
 
@@ -101,10 +104,11 @@ enum WebLibrarySnapshotBuilder {
                      theme: WorkspaceTheme, layout: WorkspaceLayout,
                      clipboard: ClipboardMonitor.State, notice: LibraryNotice?,
                      copiedID: UUID?, store: LibraryStore,
-                     focus: String? = nil) -> WebLibrarySnapshot {
+                     focus: String? = nil, selectionOnly: Bool = false) -> WebLibrarySnapshot {
         let entries = records.map { recordPayload(for: $0, selectedID: selection, store: store) }
         return WebLibrarySnapshot(
             records: entries,
+            selectionOnly: selectionOnly,
             filter: filter.webID,
             query: query,
             selection: selection?.uuidString,
@@ -119,6 +123,13 @@ enum WebLibrarySnapshotBuilder {
             copiedID: copiedID?.uuidString,
             focus: focus
         )
+    }
+
+    static func selectedRecords(_ id: UUID?, store: LibraryStore, filter: LibraryFilter,
+                                query: String) -> [LibraryRecord] {
+        guard let id, let record = store.records.first(where: { $0.id == id && $0.matches(query, filter: filter) })
+        else { return [] }
+        return [record]
     }
 
     static func recordPayloads(records: [LibraryRecord], selectedID: UUID?,
@@ -230,6 +241,43 @@ enum WebLibrarySnapshotBuilder {
         case .success: "success"
         case .warning: "warning"
         case .error: "error"
+        }
+    }
+}
+
+/// 仅在网页已经确认收到相同资料库范围的快照时，后续点选才可以复用列表。
+@MainActor
+final class WebListSnapshotDelivery {
+    private struct Scope: Equatable {
+        let revision: Int
+        let filter: LibraryFilter
+        let query: String
+        let day: Date
+    }
+
+    private var acknowledged: (scope: Scope, selection: UUID?, showsDetail: Bool)?
+    private var generation = 0
+
+    func send(store: LibraryStore, filter: LibraryFilter, query: String, selection: UUID?,
+              showsDetail: Bool = false, canSendSelectionOnly: Bool,
+              update: (Bool) async throws -> Void) async throws {
+        let scope = Scope(revision: store.revision, filter: filter, query: query,
+                          day: Calendar.current.startOfDay(for: .now))
+        let previous = acknowledged
+        let selectionOnly = canSendSelectionOnly && previous?.scope == scope
+            && (previous?.selection != selection || previous?.showsDetail != showsDetail)
+        // A simultaneous push must send a full list until the preceding one is acknowledged.
+        acknowledged = nil
+        generation += 1
+        let submission = generation
+        do {
+            try await update(selectionOnly)
+        } catch {
+            guard selectionOnly, generation == submission, !Task.isCancelled else { throw error }
+            try await update(false)
+        }
+        if generation == submission {
+            acknowledged = (scope, selection, showsDetail)
         }
     }
 }

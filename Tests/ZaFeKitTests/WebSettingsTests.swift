@@ -63,6 +63,18 @@ struct WebSettingsTests {
         }
         #expect(environment.controller.settings.workspaceTheme == .paper)
         #expect(environment.controller.settings.workspaceLayout == .stack)
+        _ = try await webView.evaluateJavaScript("""
+        window.settingsSlider = document.querySelector('[data-field="transparency"]');
+        window.settingsSlider.focus();
+        """)
+        environment.controller.settings.quickPanelTransparency = 0.42
+        let sliderRetained = try await waitForBool(webView, script: """
+        window.settingsSlider === document.querySelector('[data-field="transparency"]') &&
+          document.activeElement === window.settingsSlider &&
+          window.settingsSlider.value === '42' &&
+          document.querySelector('#transparency-value').textContent === '42%';
+        """)
+        #expect(sliderRetained)
         let themeApplied = try await waitForBool(webView, script: "document.documentElement.dataset.theme === 'paper'")
         #expect(themeApplied)
         await writeDebugSnapshot(webView, name: "zafe-web-settings-appearance")

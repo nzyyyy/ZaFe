@@ -36,6 +36,25 @@ struct WebLibraryIntegrationTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(note.body == "更新后的正文")
+        let noteSaved = try await waitForBool(webView, script: """
+        document.querySelector('.rows .record-row[aria-pressed="true"]')?.textContent.includes('网页便签');
+        """)
+        try #require(noteSaved)
+        _ = try await webView.evaluateJavaScript("""
+        (() => {
+          const apply = window.ZaFeApp.applySnapshot;
+          window.ZaFeApp.applySnapshot = snapshot => {
+            window.latestLibraryUpdate = snapshot;
+            apply(snapshot);
+          };
+          document.querySelector('[data-record="\(text.id.uuidString)"]').click();
+        })();
+        """)
+        let selected = try await waitForBool(webView, script: """
+        window.latestLibraryUpdate?.selection === '\(text.id.uuidString)' &&
+          document.getElementById('record-detail').textContent.includes('网页列表标题');
+        """)
+        #expect(selected)
         #expect(text.kind == .text)
     }
 

@@ -150,12 +150,7 @@ final class WebSettingsController: NSObject {
         guard isLoaded else { return }
         let snapshot = WebSettingsSnapshotBuilder.make(controller: controller, tab: selectedTab)
         do {
-            let data = try JSONEncoder().encode(snapshot)
-            let object = try JSONSerialization.jsonObject(with: data)
-            try await host.evaluateAsync(
-                "if (window.ZaFeApp) window.ZaFeApp.applySettingsSnapshot(payload); return true;",
-                arguments: ["payload": object]
-            )
+            try await host.applySnapshot(snapshot, method: "applySettingsSnapshot")
         } catch {}
     }
 

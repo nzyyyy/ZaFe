@@ -457,6 +457,88 @@ final class WebSnapshotHarness {
         return (images[0], images[1])
     }
 
+    func verifyIncrementalListUpdates() async throws {
+        let result = try await product.callAsyncJavaScript("""
+        const apply = snapshot => window.ZaFeApp[method](snapshot);
+        const records = Array.from({length: 80}, (_, index) => ({
+          id: String(index), type: 'text', title: '记录 ' + index,
+          summary: '固定摘要', body: '固定正文', when: '昨天', star: false
+        }));
+        const first = { theme: 'paper', records, selection: '5', counts: {all: 80} };
+        apply(first);
+        const list = document.querySelector('.rows');
+        const rows = [...list.querySelectorAll('.record-row')];
+        list.scrollTop = 200;
+        const scrollTop = list.scrollTop;
+        const search = document.querySelector('input[type=search]');
+        search.focus();
+        search.value = '尚未同步的搜索';
+        search.setSelectionRange(1, 3);
+        const observer = new MutationObserver(() => {});
+        observer.observe(document.getElementById('app'), {
+          attributes: true, childList: true, characterData: true, subtree: true
+        });
+        apply(first);
+        const identicalIsIdle = observer.takeRecords().length === 0;
+        const second = { ...first, selection: '6' };
+        const changed = { ...records[6], body: '只发送选中详情' };
+        apply({ ...second, records: [changed], selectionOnly: true });
+        const selectionDetail = method === 'applyQuickSnapshot' ||
+          document.getElementById('record-detail').textContent.includes(changed.body);
+        const afterSelection = [...list.querySelectorAll('.record-row')];
+        const sameRows = rows.every((row, index) => row === afterSelection[index]);
+        const selectionUpdated = rows[5].getAttribute('aria-pressed') === 'false' &&
+          rows[6].getAttribute('aria-pressed') === 'true';
+        const sameScroll = list === document.querySelector('.rows') && scrollTop > 0 && list.scrollTop === scrollTop;
+        const sameSearch = search === document.activeElement && search.value === '尚未同步的搜索' &&
+          search.selectionStart === 1 && search.selectionEnd === 3;
+        apply({ ...second, records: records.slice(1, 50) });
+        const remainingRows = list.querySelectorAll('.record-row');
+        const sameRowsAfterFilter = remainingRows.length === 49 &&
+          [...remainingRows].every((row, index) => row === rows[index + 1]);
+        observer.disconnect();
+
+        const note = { id: 'note', type: 'note', title: '原始标题', body: '原始正文', when: '刚刚',
+          note: {editable: true, blocks: []} };
+        const noteSnapshot = { ...first, records: [note], selection: note.id, detail: true };
+        apply(noteSnapshot);
+        const editor = document.querySelector('[data-field=note-body]');
+        editor.focus();
+        editor.value = '正在编辑的正文';
+        editor.setSelectionRange(2, 4);
+        apply({ ...noteSnapshot, notice: {message: '后台通知', level: 'success'} });
+        const sameEditor = document.activeElement === editor && editor.value === '正在编辑的正文' &&
+          editor.selectionStart === 2 && editor.selectionEnd === 4;
+        return { identicalIsIdle, sameRows, selectionUpdated, selectionDetail, sameScroll, sameSearch, sameRowsAfterFilter, sameEditor };
+        """, arguments: ["method": page.snapshotMethod], contentWorld: .page)
+        let checks = try #require(result as? [String: Bool])
+        for (check, passed) in checks.sorted(by: { $0.key < $1.key }) {
+            #expect(passed, "\(page.rawValue): \(check)")
+        }
+    }
+
+    func verifySelectionPixelParity() async throws {
+        let text: [String: Any] = ["id": "text", "type": "text", "title": "一条记录", "body": "正文", "when": "昨天"]
+        let note: [String: Any] = ["id": "note", "type": "note", "title": "便签标题", "body": "便签正文", "when": "今天",
+                                   "note": ["editable": true, "blocks": []]]
+        let list: [String: Any] = ["theme": "paper", "records": [text, note], "selection": "text",
+                                   "counts": ["all": 2, "note": 1]]
+        let detail = list.merging(["selection": "note", "detail": true]) { _, new in new }
+        let patch = detail.merging(["records": [note], "selectionOnly": true]) { _, new in new }
+        func apply(_ snapshot: [String: Any]) async throws {
+            _ = try await product.callAsyncJavaScript("window.ZaFeApp[method](snapshot)",
+                                                     arguments: ["method": page.snapshotMethod, "snapshot": snapshot],
+                                                     contentWorld: .page)
+        }
+        try await apply(list)
+        try await apply(patch)
+        let incremental = try await capture(product, region: ".window")
+        try await apply(detail)
+        let full = try await capture(product, region: ".window")
+        let comparison = PixelComparison.compare(reference: full, candidate: incremental)
+        #expect(comparison.passed, "\(page.rawValue): \(comparison.message)")
+    }
+
     private func capture(_ webView: WKWebView, region: String) async throws -> PixelImage {
         _ = try await webView.callAsyncJavaScript("""
         document.activeElement?.blur();

@@ -137,7 +137,19 @@ let toastTimer, countdownTimer;
 let dataSource = 'fixture';
 const live = { records: [], notice: null, clipboard: 'ready', copiedID: null, trashSelection: null, initialized: false,
   counts: {}, pinned: false, appearance: false, transparency: 65, reduceTransparency: false, hotkey: '' };
-const item = id => (dataSource === 'fixture' ? records : live.records).find(record => String(record.id) === String(id));
+function item(id){
+ if(dataSource==='swift'&&live.selectedRecord?.id===id)return live.selectedRecord;
+ return (dataSource==='fixture'?records:live.records).find(record=>String(record.id)===String(id));
+}
+function updateRecords(snapshot){
+ if(snapshot.selectionOnly){
+  if(!live.initialized)throw new Error('No initial list snapshot');
+  live.selectedRecord=snapshot.records?.[0]||null;
+ }else{
+  live.records=snapshot.records||[];
+  live.selectedRecord=null;
+ }
+}
 function listRecords(filter,query) {
  const needle=query.trim().toLocaleLowerCase();
  return records.filter(record=>{
@@ -160,33 +172,40 @@ const libraryTools = () => `
  ${button('添加文件','add','add-file','','icon-btn')}${button('新建便签','note','new-note','','icon-btn')}
  ${button('外观与布局','sliders','appearance','','icon-btn')}
  ${goButton('设置','settings','settings','icon-btn')}`;
-function renderRow(record,active,quick=false) {
- const selected=Boolean(record.id===active || (!quick && state.multi.includes(record.id)));
+function renderRow(record,active,quick=false,multi=!quick&&state.multi.includes(record.id)) {
+ const selected=record.id===active||multi;
  const icon=typeInfo[record.type][1], isTrash=!quick && state.filter==='trash';
- return `<div class="actions" style="gap:1px;flex-wrap:nowrap">${isTrash?`<input type="checkbox" aria-label="勾选 ${esc(record.title)}" data-field="trash-check" value="${record.id}" ${state.multi.includes(record.id)?'checked':''}>`:''}
- <button type="button" class="record-row" data-kind="${record.type}" aria-pressed="${selected}" data-multi="${!quick&&state.multi.includes(record.id)}" data-act="${quick?'quick-record':'record'}" data-value="${record.id}" ${quick?'':`data-record="${record.id}"`} ${dataSource === 'swift' ? 'draggable="true"' : ''}>
+ return `<div class="actions" style="gap:1px;flex-wrap:nowrap">${isTrash?`<input type="checkbox" aria-label="勾选 ${esc(record.title)}" data-field="trash-check" value="${record.id}" ${multi?'checked':''}>`:''}
+ <button type="button" class="record-row" data-kind="${record.type}" aria-pressed="${selected}" data-multi="${multi}" data-act="${quick?'quick-record':'record'}" data-value="${record.id}" ${quick?'':`data-record="${record.id}"`} ${dataSource === 'swift' ? 'draggable="true"' : ''}>
  <span class="type-mark">${i(icon)}</span><span class="row-copy"><strong class="ellipsis">${esc(record.title)}</strong><span class="row-summary ellipsis">${esc(record.summary)}</span></span>
  ${record.star?'<span class="fav" aria-label="已收藏">★</span>':''}<time>${esc(record.when)}</time></button>
  ${quick&&selected&&record.type!=='note'?button('复制','copy','quick-copy',record.id,'icon-btn ghost'):''}</div>`;
 }
-function listBody(quick=false) {
- const selection=quick?state.quickSelection:state.selection, query=quick?state.quickQuery:state.query, filter=quick?state.quickFilter:state.filter;
- const items=quick?quickItems():libraryItems();
+function listTitle(quick,filter,items){
  const label=(filters.find(([id])=>id===filter)||[])[1]||'全部';
+ return `<div class="list-title"><strong>${label}</strong><span>${items.length} 项</span><span class="space"></span>
+ ${!quick&&filter==='trash'&&items.length?`<label><input type="checkbox" data-field="trash-all" ${items.every(record=>state.multi.includes(record.id))?'checked':''}>全选</label>`:''}</div>`;
+}
+function emptyRows(quick,query,filter){
  const next=filter==='note'?button('新建便签','note','new-note'):filter==='file'?button('添加文件','add','add-file'):button('查看全部','stack',quick?'quick-filter':'filter','all');
  const emptyBody=query?'试试其他关键词，或清除搜索。'
   :dataSource==='swift'?(filter==='trash'?'主动移除的可恢复内容会出现在这里。':'添加文件、复制内容或新建便签。')
   :(filter==='trash'?'主动移除的可恢复内容会出现在这里。':'添加示例内容，或切换到其他分类。');
- return `<div class="list-title"><strong>${label}</strong><span>${items.length} 项</span><span class="space"></span>
- ${!quick&&filter==='trash'&&items.length?`<label><input type="checkbox" data-field="trash-all" ${items.every(record=>state.multi.includes(record.id))?'checked':''}>全选</label>`:''}</div>
- <div class="rows">${items.length?items.map(record=>renderRow(record,selection,quick)).join(''):empty(query?'search':'stack',query?'没有找到记录':filter==='trash'?'最近删除为空':'这个分类还没有记录',emptyBody,query?button('清除搜索','close','clear-search'):filter==='trash'?'':next)}</div>`;
+ return empty(query?'search':'stack',query?'没有找到记录':filter==='trash'?'最近删除为空':'这个分类还没有记录',emptyBody,query?button('清除搜索','close','clear-search'):filter==='trash'?'':next);
 }
-function libraryList(quick=false) {
+function listBody(quick=false,includeRows=true){
+ const filter=quick?state.quickFilter:state.filter, query=quick?state.quickQuery:state.query;
+ const items=quick?quickItems():libraryItems();
+ const selection=quick?state.quickSelection:state.selection;
+ return `${listTitle(quick,filter,items)}
+ <div class="rows">${includeRows?(items.length?items.map(record=>renderRow(record,selection,quick)).join(''):emptyRows(quick,query,filter)):''}</div>`;
+}
+function libraryList(quick=false,includeRows=true) {
  const query=quick?state.quickQuery:state.query;
  return `<section class="rec-list"><div class="searchbar"><label class="search">${i('search')}<input spellcheck="false" aria-label="搜索记录" placeholder="搜索记录" type="search" data-field="${quick?'quickQuery':'query'}" value="${esc(query)}"></label>
  ${!quick?filterDropdown():''}</div>
  ${quick?`<div class="quick-filter">${filters.filter(([id])=>id!=='trash').map(([id,label])=>`<button data-act="quick-filter" data-value="${id}" aria-pressed="${state.quickFilter===id}">${label} ${dataSource==='swift'?(live.counts[id]||0):listRecords(id,'').length}</button>`).join('')}</div>`:''}
- <div id="records-content" style="display:contents">${listBody(quick)}</div>${quick&&state.clipboard!=='ready'?clipboardNotice():''}</section>`;
+ <div id="records-content" style="display:contents">${listBody(quick,includeRows)}</div>${quick&&state.clipboard!=='ready'?clipboardNotice():''}</section>`;
 }
 function detail(record,quick=false) {
  if (!record) return `<div class="detail">${empty('dual','选择一条记录','查看记录详情，或在列表中按住 Shift / ⌘ 多选。')}</div>`;
@@ -267,15 +286,150 @@ function library(){
  <div class="work layout-${state.layout}">${rail}${libraryList()}<div id="record-detail" style="display:contents">${detail(record)}</div></div>
  ${bottom}</div>`;
 }
+// Use the existing templates for markup. Keep live nodes when their identity stays the same.
+function nodeKey(node) {
+ if(node.nodeType!==Node.ELEMENT_NODE)return null;
+ if(node.id)return 'id:'+node.id;
+ if(node.dataset.field)return 'field:'+JSON.stringify([node.dataset.field,node.dataset.engine,node.dataset.field==='trash-check'?node.value:null]);
+ const action=node.dataset.act ? node : node.matches('.rows > .actions,.engine-card')
+  ? node.querySelector('.record-row,.engine-head') : null;
+ if(action)return 'action:'+JSON.stringify([action.dataset.act,action.dataset.value]);
+ if(node.matches('.form-row'))return 'form:'+node.querySelector('strong')?.textContent;
+ return null;
+}
+function compatible(before,after){
+ return before.nodeType===after.nodeType&&before.nodeName===after.nodeName&&before.namespaceURI===after.namespaceURI;
+}
+function keepDraft(node){
+ if(!node)return false;
+ if(node.dataset.dirty==='true')return true;
+ if(node.matches('input[type="range"]'))return node.matches(':active');
+ return node===document.activeElement&&node.matches('textarea,input[type="search"],input[type="text"],input[type="number"],input:not([type])');
+}
+function patchNode(before,after,keep){
+ if(before.nodeType!==Node.ELEMENT_NODE){
+  if(before.nodeValue!==after.nodeValue)before.nodeValue=after.nodeValue;
+  return;
+ }
+ if(keep&&before.matches(keep))return;
+ const draft=keepDraft(before);
+ const note=before.matches('.note-sheet[data-note-text]')&&keepDraft(before.querySelector('textarea'));
+ const skipAttribute=name=>name==='data-dirty'||(draft&&name==='value')||(note&&name==='data-note-text');
+ for(const attr of [...before.attributes]){
+  if(!skipAttribute(attr.name)&&!after.hasAttribute(attr.name))before.removeAttribute(attr.name);
+ }
+ for(const attr of after.attributes){
+  if(!skipAttribute(attr.name)&&before.getAttribute(attr.name)!==attr.value)before.setAttribute(attr.name,attr.value);
+ }
+ if(before.matches('textarea')){
+  if(!draft){
+   if(before.defaultValue!==after.defaultValue)before.defaultValue=after.defaultValue;
+   if(before.value!==after.value)before.value=after.value;
+  }
+  return;
+ }
+ if(before.matches('input')){
+  if(before.type==='checkbox'||before.type==='radio'){
+   if(before.checked!==after.checked)before.checked=after.checked;
+  }else if(!draft&&before.value!==after.value)before.value=after.value;
+  return;
+ }
+ if(before.id==='transparency-value'&&document.querySelector('[data-field="transparency"]:active'))return;
+ patchChildren(before,after,keep);
+ if(before.matches('select')&&before.value!==after.value)before.value=after.value;
+}
+function patchChildren(host,source,keep){
+ const existing=[...host.childNodes];
+ const keyed=new Map(), unkeyed=[];
+ for(const node of existing){
+  const key=nodeKey(node);
+  if(key===null)unkeyed.push(node);
+  else keyed.set(key,node);
+ }
+ let index=0;
+ const retained=new Set();
+ const nodes=[...source.childNodes].map(next=>{
+  const key=nodeKey(next);
+  const previous=key===null?unkeyed[index]:keyed.get(key);
+  if(!previous||retained.has(previous)||!compatible(previous,next))return next;
+  if(key===null)index++;
+  retained.add(previous);
+  patchNode(previous,next,keep);
+  return previous;
+ });
+ for(const previous of existing)if(!retained.has(previous))previous.remove();
+ let cursor=host.firstChild;
+ for(const node of nodes){
+  if(node===cursor)cursor=cursor.nextSibling;
+  else host.insertBefore(node,cursor);
+ }
+}
+function patchMarkup(host,markup,keep){
+ const template=document.createElement('template');
+ template.innerHTML=markup;
+ patchChildren(host,template.content,keep);
+}
+function patchElement(element,markup){
+ const template=document.createElement('template');
+ template.innerHTML=markup;
+ patchNode(element,template.content.firstElementChild);
+}
+function applyTheme(){
+ if(document.documentElement.dataset.theme!==state.theme)document.documentElement.dataset.theme=state.theme;
+}
 function focusSnapshotField(name){
  if(!name)return;
  const field=document.querySelector(`[data-field="${name}"]`);
  if(field){field.focus();if(field.select)field.select();}
 }
+const renderedRows=new WeakMap();
+function updateList(quick){
+ const host=$('records-content');
+ const items=quick?quickItems():libraryItems();
+ const filter=quick?state.quickFilter:state.filter, query=quick?state.quickQuery:state.query;
+ patchMarkup(host,`${listTitle(quick,filter,items)}
+ <div class="rows"></div>`,'.rows');
+ const rows=host.querySelector('.rows');
+ if(!items.length){
+  patchMarkup(rows,emptyRows(quick,query,filter));
+  return;
+ }
+ const wanted=new Set(items.map(record=>record.id));
+ const previous=new Map();
+ for(const row of [...rows.children]){
+  const id=row.querySelector('.record-row')?.dataset.value;
+  if(wanted.has(id))previous.set(id,row);
+  else row.remove();
+ }
+ const selection=quick?state.quickSelection:state.selection;
+ const selectedIDs=new Set(quick?[]:state.multi);
+ let cursor=rows.firstChild;
+ for(const entry of items){
+  const record=live.selectedRecord?.id===entry.id?live.selectedRecord:entry;
+  let row=previous.get(record.id);
+  const multi=selectedIDs.has(record.id);
+  const appearance=[record.type,record.title,record.summary,record.when,record.star,selection===record.id,multi,filter==='trash'];
+  const rendered=row&&renderedRows.get(row);
+  if(!rendered||appearance.some((value,index)=>value!==rendered[index])){
+   const template=document.createElement('template');
+   template.innerHTML=renderRow(record,selection,quick,multi);
+   const next=template.content.firstElementChild;
+   if(row)patchNode(row,next);
+   else row=next;
+   renderedRows.set(row,appearance);
+  }
+  if(row===cursor)cursor=cursor.nextSibling;
+  else rows.insertBefore(row,cursor);
+ }
+}
 function applySnapshot(snapshot){
- const previousSelection=state.selection, previousFilter=state.filter, previousMulti=state.multi.join(',');
+ const selectionChanged=state.selection!==(snapshot.selection||null);
+ if(live.initialized&&selectionChanged){
+  window.ZaFeApp.flushPendingNote();
+  $('record-detail')?.replaceChildren();
+ }
  dataSource='swift';
- live.records=snapshot.records||[];
+ updateRecords(snapshot);
  live.notice=snapshot.notice||null;
  live.clipboard=snapshot.clipboard||'ready';
  live.copiedID=snapshot.copiedID||null;
@@ -287,33 +441,26 @@ function applySnapshot(snapshot){
  state.selection=snapshot.selection||null;
  state.multi=snapshot.multi||[];
  state.clipboard=live.clipboard;
- document.documentElement.dataset.theme=state.theme;
+ applyTheme();
  if(!live.initialized){
   live.initialized=true;
-  document.getElementById('app').innerHTML=library();
-  focusSnapshotField(snapshot.focus);
-  return;
+  $('app').innerHTML=library();
+ }else{
+  const work=document.querySelector('.work');
+  const layout='work layout-'+state.layout;
+  if(work.className!==layout)work.className=layout;
+  document.querySelectorAll('.rail [data-act="filter"]').forEach(node=>{
+   const pressed=String(node.dataset.value===state.filter);
+   if(node.getAttribute('aria-pressed')!==pressed)node.setAttribute('aria-pressed',pressed);
+  });
+  const filterSelect=document.querySelector('[data-field="filter"]');
+  if(filterSelect.value!==state.filter)filterSelect.value=state.filter;
+  const queryInput=document.querySelector('[data-field="query"]');
+  if(!keepDraft(queryInput)&&queryInput.value!==state.query)queryInput.value=state.query;
+  patchMarkup($('record-detail'),detail(item(state.selection)));
+  patchElement($('library-status'),productStatus());
  }
- const work=document.querySelector('.work');
- if(work)work.className='work layout-'+state.layout;
- document.querySelectorAll('.rail [data-act="filter"]').forEach(node=>node.setAttribute('aria-pressed',String(node.dataset.value===state.filter)));
- const filterSelect=document.querySelector('[data-field="filter"]');
- if(filterSelect)filterSelect.value=state.filter;
- const queryInput=document.querySelector('[data-field="query"]');
- if(queryInput&&document.activeElement!==queryInput)queryInput.value=state.query;
- const rows=document.getElementById('records-content');
- if(rows)rows.innerHTML=listBody(false);
- const detailHost=document.getElementById('record-detail');
- const active=document.activeElement;
- const editing=detailHost&&active&&detailHost.contains(active)&&active.matches('textarea,input');
- const selectionChanged=String(previousSelection)!==String(state.selection);
- const filterChanged=previousFilter!==state.filter;
- const multiChanged=previousMulti!==state.multi.join(',');
- if(detailHost&&(!editing||selectionChanged||filterChanged||multiChanged)){
-  detailHost.innerHTML=detail(item(state.selection));
- }
- const statusHost=document.getElementById('library-status');
- if(statusHost)statusHost.outerHTML=productStatus();
+ updateList(false);
  focusSnapshotField(snapshot.focus);
 }
 function quickWindowStyle(){
@@ -342,7 +489,7 @@ function quickFeedback(){
  return (state.quickDetail&&state.clipboard!=='ready'?clipboardNotice():'')+
    (notice?status(`<span class="notice-message" style="color:${color}">${esc(notice.message)}</span>`,action+button('关闭提示','close','dismiss-quick-notice',notice.id,'icon-btn ghost')):'');
 }
-function quick(){
+function quick(includeRows=true){
  const style=quickWindowStyle();
  return `<div class="window quick-window" ${style?`style="${style}"`:''}>
  ${windowBar(state.quickDetail?'记录详情':'快捷面板',state.quickDetail?'note':'bolt',
@@ -351,30 +498,18 @@ function quick(){
    button('置于前台','pin','quick-pin','','icon-btn',state.pinned)+
    goButton('打开内容库','columns','library','icon-btn'))}
  <div id="quick-controls">${quickAppearanceControls()}</div>
- <div id="quick-body" style="display:contents">${state.quickDetail?detail(item(state.quickSelection),true):libraryList(true)}</div>
+ <div id="quick-body" style="display:contents">${state.quickDetail?detail(item(state.quickSelection),true):libraryList(true,includeRows)}</div>
  <div id="quick-feedback">${quickFeedback()}</div>
  ${quickStatus()}</div>`;
 }
-function updateQuickChrome(controlsChanged){
- const element=document.querySelector('.quick-window');
- const style=quickWindowStyle();
- if(element)element.style.background=style?style.slice('background:'.length):'';
- if(controlsChanged)document.getElementById('quick-controls').innerHTML=quickAppearanceControls();
- document.querySelector('[data-act="quick-appearance"]').setAttribute('aria-pressed',String(state.quickAppearance));
- document.querySelector('[data-act="quick-pin"]').setAttribute('aria-pressed',String(state.pinned));
- document.getElementById('quick-feedback').innerHTML=quickFeedback();
-}
 function applyQuickSnapshot(snapshot){
- const active=document.activeElement;
- const editingNote=active&&active.matches('[data-field="note-title"],[data-field="note-body"]');
- const editingControl=active&&active.closest('#quick-controls');
- const search=active&&active.matches('[data-field="quickQuery"]');
- const start=search?active.selectionStart:null, end=search?active.selectionEnd:null;
- const previousSelection=state.quickSelection, previousDetail=state.quickDetail;
- const previousAppearance=state.quickAppearance, previousTheme=state.theme, previousReduceTransparency=state.reduceTransparency;
+ if(live.initialized&&state.quickDetail&&(!snapshot.detail||state.quickSelection!==(snapshot.selection||null))){
+  window.ZaFeApp.flushPendingNote();
+  $('quick-body')?.replaceChildren();
+ }
  dataSource='swift';
- live.records=snapshot.records||[];
- live.counts=snapshot.counts||{};
+ updateRecords(snapshot);
+ if(!snapshot.selectionOnly)live.counts=snapshot.counts||{};
  live.notice=snapshot.notice||null;
  live.clipboard=snapshot.clipboard||'ready';
  live.copiedID=snapshot.copiedID||null;
@@ -394,25 +529,10 @@ function applyQuickSnapshot(snapshot){
  state.hotkey=live.hotkey;
  state.clipboard=live.clipboard;
  state.theme=snapshot.theme||'native';
- document.documentElement.dataset.theme=state.theme;
- if(!live.initialized){
-  live.initialized=true;
-  document.getElementById('app').innerHTML=quick();
-  focusSnapshotField(snapshot.focus);
-  return;
- }
- const detailChanged=previousDetail!==state.quickDetail || (state.quickDetail&&previousSelection!==state.quickSelection);
- if(!detailChanged&&(editingNote||editingControl)&&!snapshot.focus){
-  const controlsChanged=previousAppearance!==state.quickAppearance || previousTheme!==state.theme || previousReduceTransparency!==state.reduceTransparency;
-  updateQuickChrome(controlsChanged);
-  if (editingControl && !state.quickDetail) document.getElementById('quick-body').innerHTML=libraryList(true);
-  return;
- }
- document.getElementById('app').innerHTML=quick();
- if(search){
-  const next=document.querySelector('[data-field="quickQuery"]');
-  if(next){next.focus();try{next.setSelectionRange(start??next.value.length,end??next.value.length)}catch{}}
- }
+ applyTheme();
+ live.initialized=true;
+ patchMarkup($('app'),quick(false),'#records-content');
+ if(!state.quickDetail)updateList(true);
  focusSnapshotField(snapshot.focus);
 }
 function preview(){
@@ -427,8 +547,8 @@ function applyPreviewSnapshot(snapshot){
  state.previewDetail=snapshot.detail||'';
  state.previewURL=snapshot.url||'';
  state.theme=snapshot.theme||'native';
- document.documentElement.dataset.theme=state.theme;
- document.getElementById('app').innerHTML=preview();
+ applyTheme();
+ patchMarkup($('app'),preview());
 }
 function engines(){
  const list=state.engines||[];
@@ -446,6 +566,7 @@ function engines(){
  ${(active.engine==='youdao'||active.engine==='deepL')?formRow('官方 API',`<input type="checkbox" data-field="engine-official" data-engine="${esc(active.id)}" aria-label="使用官方 API" ${active.official?'checked':''}>`)+formRow('服务凭据',button('配置…','shield','engine-credentials',active.id,'mini-btn'),active.configured?'已保存':'尚未设置'):''}
  </div><div class="actions">${active.isModel?button('编辑模型…','pen','model-edit',active.id)+button('删除模型…','trash','model-delete',active.id,'danger'):''}</div></section></div></div>`;
 }
+function updateEngines(){patchMarkup($('app'),engines());}
 function applyEnginesSnapshot(snapshot){
  state.engines=snapshot.engines||[];
  state.enginesShortcut=snapshot.shortcutHint||'';
@@ -453,8 +574,8 @@ function applyEnginesSnapshot(snapshot){
  if(!state.engines.some(engine=>engine.id===state.enginesSelected)){
   state.enginesSelected=state.engines[0]?.id||null;
  }
- document.documentElement.dataset.theme=state.theme;
- document.getElementById('app').innerHTML=engines();
+ applyTheme();
+ updateEngines();
 }
 const settingsTabs=[['general','通用','settings'],['history','剪贴板历史','clipboard'],['capture','屏幕捕获','crop'],['translate','翻译','language'],['appearance','外观','sliders']];
 function shortcutRow(action,title,label,recording){
@@ -515,8 +636,7 @@ function settings(){
   ${state.notice?settingsStatus():''}</div>`;
 }
 function applySettingsSnapshot(snapshot){
- const active=document.activeElement;
- const editingControl=active&&active.closest('.form-area');
+ const previousTab=state.settingsTab;
  state.settingsTab=snapshot.tab||'general';
  state.theme=snapshot.theme||'native';
  state.layout=snapshot.layout||'columns';
@@ -535,15 +655,12 @@ function applySettingsSnapshot(snapshot){
  state.translationSummary=snapshot.translationSummary||'未启用';
  state.translationEnabledCount=snapshot.translationEnabledCount||0;
  state.notice=snapshot.notice||null;
- document.documentElement.dataset.theme=state.theme;
- if(!state.settingsInitialized){
-  state.settingsInitialized=true;
-  document.getElementById('app').innerHTML=settings();
-  return;
- }
- if(editingControl&&(active.type==='number'||active.type==='range'))return;
- document.getElementById('app').innerHTML=settings();
+ applyTheme();
+ updateSettings();
+ state.settingsInitialized=true;
+ if(previousTab!==state.settingsTab)document.querySelector('.form-area').scrollTop=0;
 }
+function updateSettings(){patchMarkup($('app'),settings());}
 function translationEngineStatus(engine){
  if(engine.state==='running')return '翻译中';
  if(engine.state==='success')return '译文就绪';
@@ -610,10 +727,7 @@ function translation(){
  return `<div class="window translate-window">${header}<div class="translate-main">${body}</div>${translationStatus()}</div>`;
 }
 function applyTranslationSnapshot(snapshot){
- const active=document.activeElement;
- const sourceFocused=active&&active.matches('[data-field="translationText"]');
- const previousIssue=state.translationIssue, previousMode=state.translationMode;
- const selectionStart=sourceFocused?active.selectionStart:null, selectionEnd=sourceFocused?active.selectionEnd:null;
+ const previousMode=state.translationMode;
  state.translationOrigin=snapshot.origin||'原文';
  state.translationMode=snapshot.mode||'input';
  state.translationText=snapshot.text||'';
@@ -628,30 +742,18 @@ function applyTranslationSnapshot(snapshot){
  state.translationSuccess=snapshot.successCount||0;
  state.translationFailure=snapshot.failureCount||0;
  state.theme=snapshot.theme||'native';
- document.documentElement.dataset.theme=state.theme;
- if(!state.translationInitialized){
-  state.translationInitialized=true;
-  document.getElementById('app').innerHTML=translation();
-  return;
- }
- if(sourceFocused&&previousIssue===state.translationIssue&&previousMode===state.translationMode){
-  const engines=document.getElementById('translation-engines');
-  if(engines)engines.innerHTML=translationEngineCards();
-  const statusHost=document.getElementById('translation-status');
-  if(statusHost)statusHost.outerHTML=translationStatus();
-  return;
- }
- document.getElementById('app').innerHTML=translation();
- if(state.translationFocusOnOpen){
-  const source=document.querySelector('[data-field="translationText"]');
-  if(source){source.focus();try{source.setSelectionRange(selectionStart??source.value.length,selectionEnd??source.value.length)}catch{}}
- }
+ applyTheme();
+ patchMarkup($('app'),translation());
+ state.translationInitialized=true;
+ const source=document.querySelector('[data-field="translationText"]');
+ if(previousMode!==state.translationMode&&source&&source.value!==state.translationText)source.value=state.translationText;
 }
 window.ZaFeViews = {
   controls: { i, esc, button, status, windowBar, toggleInput, sliderInput, formRow, select },
   state,
   records,
   live,
+  item,
   renderLibrary: library,
   renderQuick: quick,
   renderPreview: preview,
@@ -661,6 +763,7 @@ window.ZaFeViews = {
   setState(patch) { Object.assign(state, patch); },
   setRecords(next) { records.length = 0; records.push(...next); },
   setDataSource(mode) { dataSource = mode; if (mode === 'swift') live.initialized = false; },
+  updateEngines,
   applySnapshot,
   applyQuickSnapshot,
   applyPreviewSnapshot,

@@ -97,12 +97,7 @@ final class WebPreviewController: NSObject {
         guard isLoaded, let snapshot else { return }
         Task { @MainActor in
             do {
-                let data = try JSONEncoder().encode(snapshot)
-                let object = try JSONSerialization.jsonObject(with: data)
-                try await host.evaluateAsync(
-                    "if (window.ZaFeApp) window.ZaFeApp.applyPreviewSnapshot(payload); return true;",
-                    arguments: ["payload": object]
-                )
+                try await host.applySnapshot(snapshot, method: "applyPreviewSnapshot")
             } catch {}
         }
     }

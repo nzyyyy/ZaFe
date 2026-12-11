@@ -164,6 +164,33 @@ struct WebLibrarySnapshotTests {
         #expect(store.revision > afterFirstCapture)
     }
 
+    @Test func onlySendsSelectionUpdatesAgainstAnAcknowledgedList() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZaFeWebListDelivery-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
+        defer { defaults.removePersistentDomain(forName: root.lastPathComponent) }
+        let store = try LibraryStore(directory: root, settings: AppSettings(defaults: defaults), inMemory: true)
+        let first = try store.capture(.text("first"))
+        let second = try store.capture(.text("second"))
+        let delivery = WebListSnapshotDelivery()
+        var sent: [Bool] = []
+        func send(selection: UUID, query: String = "", failIncremental: Bool = false) async throws {
+            try await delivery.send(store: store, filter: .all, query: query,
+                                    selection: selection, canSendSelectionOnly: true) { incremental in
+                sent.append(incremental)
+                if incremental && failIncremental { throw CocoaError(.coderInvalidValue) }
+            }
+        }
+        try await send(selection: first.id)
+        try await send(selection: second.id)
+        try await send(selection: first.id, failIncremental: true)
+        store.setFavorite(first, true)
+        try await send(selection: second.id)
+        try await send(selection: first.id, query: "first")
+        #expect(sent == [false, true, true, false, false, false])
+    }
+
     private func samplePNG() throws -> Data {
         let representation = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8,

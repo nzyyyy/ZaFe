@@ -632,6 +632,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     /// 网页内容库的单击/⌘/Shift 多选入口。
     func selectRecord(_ id: UUID, extending: Bool = false, toggling: Bool = false) {
+        if !extending && !toggling {
+            let filter = mainFilter ?? .all
+            guard store.records.contains(where: { $0.id == id && $0.matches(mainQuery, filter: filter) }) else { return }
+            mainSelection = id
+            return
+        }
         let records = mainRecords
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         if extending, let anchor = mainSelection,

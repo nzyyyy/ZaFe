@@ -4,11 +4,12 @@ import Foundation
 /// 快捷面板的 Swift → 网页快照。列表用摘要，选中记录才带完整内容。
 struct WebQuickSnapshot: Encodable, Equatable {
     let records: [WebLibrarySnapshot.Record]
+    let selectionOnly: Bool
     let filter: String
     let query: String
     let selection: String?
     let detail: Bool
-    let counts: [String: Int]
+    let counts: [String: Int]?
     let theme: String
     let clipboard: String
     let notice: WebLibrarySnapshot.Notice?
@@ -23,19 +24,24 @@ struct WebQuickSnapshot: Encodable, Equatable {
 
 @MainActor
 enum WebQuickSnapshotBuilder {
-    static func make(controller: AppController, focus: String? = nil) -> WebQuickSnapshot {
-        let records = controller.quickRecords
+    static func make(controller: AppController, focus: String? = nil,
+                     selectionOnly: Bool = false) -> WebQuickSnapshot {
         let selection = controller.quickSelection
+        let records = selectionOnly
+            ? WebLibrarySnapshotBuilder.selectedRecords(selection, store: controller.store,
+                                                        filter: controller.quickFilter, query: controller.quickQuery)
+            : controller.quickRecords
         let payloads = WebLibrarySnapshotBuilder.recordPayloads(
             records: records,
             selectedID: selection,
             store: controller.store
         )
-        let counts = Dictionary(uniqueKeysWithValues: controller.quickFilterCounts.map {
+        let counts = selectionOnly ? nil : Dictionary(uniqueKeysWithValues: controller.quickFilterCounts.map {
             ($0.key.webID, $0.value)
         })
         return WebQuickSnapshot(
             records: payloads,
+            selectionOnly: selectionOnly,
             filter: controller.quickFilter.webID,
             query: controller.quickQuery,
             selection: selection?.uuidString,

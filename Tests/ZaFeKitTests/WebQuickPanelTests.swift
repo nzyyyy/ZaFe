@@ -24,7 +24,7 @@ struct WebQuickPanelTests {
         let snapshot = WebQuickSnapshotBuilder.make(controller: controller)
         #expect(snapshot.filter == "note")
         #expect(snapshot.selection == note.id.uuidString)
-        #expect(snapshot.counts["note"] == 1)
+        #expect(snapshot.counts?["note"] == 1)
         #expect(snapshot.pinned)
         #expect(snapshot.appearance)
         #expect(snapshot.transparency == 40)
