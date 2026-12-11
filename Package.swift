@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .target(name: "CWebP", exclude: ["AUTHORS", "COPYING", "PATENTS", "src/demux"],
                 cSettings: [.headerSearchPath(".")]),
-        .target(name: "ZaFeKit", dependencies: ["CWebP"]),
+        .target(name: "ZaFeKit", dependencies: ["CWebP"], resources: [.process("Resources")]),
         .executableTarget(name: "ZaFe", dependencies: ["ZaFeKit"]),
         .testTarget(name: "ZaFeKitTests", dependencies: ["ZaFeKit"])
     ]

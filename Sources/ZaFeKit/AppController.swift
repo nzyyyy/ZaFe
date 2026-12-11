@@ -19,6 +19,24 @@ struct DeleteRequest: Identifiable {
 
 @MainActor @Observable
 final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    fileprivate static let statusIcon: NSImage? = {
+        let size = NSSize(width: 16, height: 16)
+        let image = NSImage(size: size)
+        for name in ["ZaFe-MenuBar", "ZaFe-MenuBar@2x"] {
+            guard let url = Bundle.module.url(forResource: name, withExtension: "png"),
+                  let data = try? Data(contentsOf: url),
+                  let representation = NSBitmapImageRep(data: data) else { continue }
+            representation.size = size
+            image.addRepresentation(representation)
+        }
+        guard !image.representations.isEmpty else {
+            return NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "ZaFe")
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "ZaFe"
+        return image
+    }()
+
     let store: LibraryStore
     let clipboard: ClipboardMonitor
     let settings: AppSettings
@@ -381,7 +399,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             do { try await Task.sleep(for: .milliseconds(900)) }
             catch { return }
             guard let self, !Task.isCancelled else { return }
-            statusItem?.button?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "ZaFe")
+            statusItem?.button?.image = Self.statusIcon
         }
     }
 
@@ -1041,7 +1059,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             let controller = AppController(store: store, settings: settings)
             self.controller = controller
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            item.button?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "ZaFe")
+            item.button?.image = AppController.statusIcon
             item.button?.target = self
             item.button?.action = #selector(statusClicked)
             item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
