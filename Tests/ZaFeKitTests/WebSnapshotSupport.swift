@@ -397,8 +397,9 @@ final class WebSnapshotHarness {
           document.querySelector('.window').classList.add('snapshot-origin');
         }
         if (input.page === 'settings' && input.settingsTab === 'appearance') {
-          // macOS owns Reduce Transparency. The prototype switch only demonstrates its effect.
+          // The reference still has the transparency slider and a simulated macOS toggle.
           document.querySelector('.setting-group .form-row:last-child')?.remove();
+          document.querySelector('[data-field="transparency"]')?.closest('.form-row')?.remove();
         }
         if (input.page === 'preview') {
           // Exchange the prototype placeholder for the same image read by the production
@@ -418,7 +419,7 @@ final class WebSnapshotHarness {
           multi: input.multi.map(String), theme: input.theme, layout: input.layout, clipboard: 'ready'
         };
         if (quick) return {
-          ...libraryFields, detail: input.detail, pinned: false, appearance: false, transparency: 65,
+          ...libraryFields, detail: input.detail, pinned: false, appearance: false,
           reduceTransparency: false, hotkey: '⌃⌥Space',
           counts: Object.fromEntries(filters.map(([id]) => [id, listRecords(id, input.query).length]))
         };
@@ -431,8 +432,7 @@ final class WebSnapshotHarness {
             ])],
           floatingBall: state.preferences.float, smartSelection: state.preferences.smart,
           historyDays: state.preferences.historyDays, historyCount: state.preferences.historyCount,
-          historyMegabytes: state.preferences.historyMegabytes, translationSummary: state.engines.filter(engine => engine.enabled).length + ' 个引擎已启用',
-          transparency: 65, reduceTransparency: false
+          historyMegabytes: state.preferences.historyMegabytes, translationSummary: state.engines.filter(engine => engine.enabled).length + ' 个引擎已启用'
         };
         if (input.page === 'engines') return {
           theme: input.theme, engines: state.engines.map((engine, index) => ({

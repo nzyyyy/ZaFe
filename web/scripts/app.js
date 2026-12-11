@@ -73,7 +73,7 @@ if (enginesMode) {
   view.setState({
     theme: params.get('theme') || 'native', quickFilter: 'all', quickQuery: '',
     quickSelection: null, quickDetail: false, quickAppearance: false,
-    pinned: false, transparency: 65, reduceTransparency: false, hotkey: ''
+    pinned: false, reduceTransparency: false, hotkey: ''
   });
   document.documentElement.dataset.theme = view.state.theme;
   document.getElementById('app').innerHTML = view.renderQuick();
@@ -216,6 +216,10 @@ const actions = {
   'quick-back': () => { flushNote(); post('quickBack'); },
   'quick-pin': () => post('togglePin'),
   'quick-appearance': () => { flushNote(); post('toggleAppearance'); },
+  'quick-theme-menu': (_, event, control) => {
+    const { x, y, width, height } = control.getBoundingClientRect();
+    post('showThemeMenu', { x, y, width, height });
+  },
   'quick-copy': value => post('quickCopy', { id: value }),
   'quick-notice-action': id => post('performNoticeAction', { id }),
   'dismiss-quick-notice': id => post('dismissNotice', { id }),
@@ -332,12 +336,6 @@ document.addEventListener('input', event => {
   const field = event.target.dataset.field;
   if (field === 'query') { scheduleQuery(event.target.value); return; }
   if (field === 'quickQuery') { scheduleQuery(event.target.value, 'quickQuery'); return; }
-  if (field === 'transparency') {
-    post('setTransparency', { value: Number(event.target.value) });
-    const output = document.getElementById('transparency-value');
-    if (output) output.textContent = `${event.target.value}%`;
-    return;
-  }
   if (field === 'translationText') { scheduleTranslationText(event.target.value); return; }
   if (field === 'note-title' || field === 'note-body') {
     if (field === 'note-body') {

@@ -354,7 +354,7 @@ private struct TranslationPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.quickPanelHover, true)
-        .background(theme == .native ? theme.surface.opacity(reduceTransparency ? 1 : controller.settings.quickPanelScrimOpacity) : theme.canvas)
+        .background(theme == .native ? theme.surface.opacity(reduceTransparency ? 1 : 0.087) : theme.canvas)
         .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius))
         .background {
             if let run = model.run(for: .builtIn(.apple)), run.isRunning {

@@ -125,7 +125,6 @@ final class WebTranslationPanelController: NSObject {
                 _ = translation.settings.enabledTranslationEntries
                 _ = translation.settings.translationEnginePreferences
                 _ = translation.settings.workspaceTheme
-                _ = translation.settings.quickPanelTransparency
             }
         } onChange: { [weak self] in
             Task { @MainActor in

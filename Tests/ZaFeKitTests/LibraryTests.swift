@@ -279,25 +279,6 @@ struct LibraryTests {
         #expect(!AppSettings(defaults: defaults).smartSelectionEnabled)
     }
 
-    @Test func quickPanelTransparencyDefaultsPersistsAndValidatesStoredValues() {
-        let defaults = MemoryDefaults()
-        let settings = AppSettings(defaults: defaults)
-        #expect(settings.quickPanelTransparency == 0.65)
-        for value in [0.0, 0.42, AppSettings.maximumQuickPanelTransparency] {
-            settings.quickPanelTransparency = value
-            #expect(AppSettings(defaults: defaults).quickPanelTransparency == value)
-        }
-        // 面板完全透明会让文字直接压在壁纸上，因此存储值上限被限制在可读范围内。
-        for (stored, expected) in [(-0.5, 0.0), (1.0, AppSettings.maximumQuickPanelTransparency),
-                                   (1.5, AppSettings.maximumQuickPanelTransparency),
-                                   (.nan, 0.65), (.infinity, 0.65), (-.infinity, 0.65)] {
-            defaults.set(stored, forKey: "quickPanelTransparency")
-            #expect(AppSettings(defaults: defaults).quickPanelTransparency == expected)
-        }
-        defaults.set("invalid", forKey: "quickPanelTransparency")
-        #expect(AppSettings(defaults: defaults).quickPanelTransparency == 0.65)
-    }
-
     @Test func workspaceAppearancePreferencesRoundTripIndependently() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
@@ -364,19 +345,6 @@ struct LibraryTests {
             #expect(wide > 140)
             #expect(editor.measuredHeight(forWidth: 210) > wide)
         }
-    }
-
-    @Test func quickPanelScrimTracksTransparency() {
-        func scrim(_ value: Double) -> Double { AppSettings.quickPanelScrimOpacity(for: value) }
-        #expect(abs(scrim(0) - 0.90) < 0.001)
-        #expect(abs(scrim(0.65) - 0.087) < 0.001)
-        #expect(abs(scrim(AppSettings.maximumQuickPanelTransparency) - 0.053) < 0.001)
-        // 通透度越高，玻璃上的遮罩越薄；但始终保留一层保底。
-        #expect(scrim(0.2) > scrim(0.5))
-        #expect(scrim(0.5) > scrim(0.85))
-        #expect(scrim(1) == scrim(AppSettings.maximumQuickPanelTransparency))
-        #expect(scrim(1) > 0)
-        #expect(scrim(-1) == scrim(0))
     }
 
     @Test func duplicateClipboardUpdatesExistingButNeverMergesNotes() throws {
@@ -1017,7 +985,6 @@ struct LibraryTests {
             controller.closeQuickDetail()
             #expect(panel.frame == target)
             controller.isAdjustingPanelAppearance = true
-            library.settings.quickPanelTransparency = 0.42
             let selection = controller.quickSelection
             for code: UInt16 in [36, 76, 123, 124, 125, 126] {
                 let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -1054,7 +1021,6 @@ struct LibraryTests {
             controller.closeQuickPanel(returnFocus: false)
         }
         let settings = AppSettings(defaults: library.settings.defaults)
-        #expect(settings.quickPanelTransparency == 0.42)
         let controller = AppController(store: store, settings: settings, pasteboard: pasteboard)
         controller.clipboard.stop()
         defer { controller.stop() }

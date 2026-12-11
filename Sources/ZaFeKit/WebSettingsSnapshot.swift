@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 /// 设置页的 Swift → 网页快照。
@@ -6,8 +5,6 @@ struct WebSettingsSnapshot: Encodable, Equatable {
     let tab: String
     let theme: String
     let layout: String
-    let transparency: Int
-    let reduceTransparency: Bool
     let loginEnabled: Bool
     let loginNeedsApproval: Bool
     let loginError: String?
@@ -46,8 +43,6 @@ enum WebSettingsSnapshotBuilder {
             tab: tab,
             theme: settings.workspaceTheme.rawValue,
             layout: settings.workspaceLayout.rawValue,
-            transparency: Int((settings.quickPanelTransparency * 100).rounded()),
-            reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
             loginEnabled: controller.loginItems.enabled,
             loginNeedsApproval: controller.loginItems.needsApproval,
             loginError: controller.loginItems.error,

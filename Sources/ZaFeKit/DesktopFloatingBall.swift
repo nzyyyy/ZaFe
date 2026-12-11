@@ -39,12 +39,9 @@ final class DesktopFloatingBall: NSPanel {
         let palette = theme.palette
         surface.wantsLayer = true
         surface.layer?.masksToBounds = true
-        let radius = theme == .native || theme == .geometry ? Self.diameter / 2 : theme.panelRadius
-        surface.layer?.cornerRadius = radius
         surface.layer?.backgroundColor = palette?.surface.cgColor
         surface.layer?.borderColor = palette?.line.cgColor
         surface.layer?.borderWidth = palette == nil ? 0 : 1
-        (contentView as? NSGlassEffectView)?.cornerRadius = radius
         handle.contentTintColor = palette?.accent
         countdown.contentTintColor = palette?.ink
         dropLabel.textColor = palette?.ink ?? .labelColor
@@ -199,6 +196,10 @@ final class DesktopFloatingBall: NSPanel {
         let showingTools = expanded && secondsRemaining == 0 && !dropTargeted
         let wide = expanded || secondsRemaining > 0 || dropTargeted
         let width = wide ? Self.toolbarWidth : diameter
+        let radius = wide && workspaceTheme != .native && workspaceTheme != .geometry
+            ? workspaceTheme.panelRadius : diameter / 2
+        surface.layer?.cornerRadius = radius
+        (contentView as? NSGlassEffectView)?.cornerRadius = radius
         let opensLeft = anchor.x > visible.midX
         let handleOrigin = opensLeft ? width - diameter : 0
         var frame = CGRect(x: anchor.x - diameter / 2 - handleOrigin, y: anchor.y - diameter / 2,

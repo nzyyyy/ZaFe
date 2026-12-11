@@ -14,7 +14,6 @@ struct WebSettingsTests {
         controller.settings.historyMegabytes = 500
         controller.settings.workspaceTheme = .paper
         controller.settings.workspaceLayout = .stack
-        controller.settings.quickPanelTransparency = 0.4
         controller.settings.smartSelectionEnabled = false
         controller.clipboard.stop()
 
@@ -22,7 +21,6 @@ struct WebSettingsTests {
         #expect(snapshot.tab == "history")
         #expect(snapshot.theme == "paper")
         #expect(snapshot.layout == "stack")
-        #expect(snapshot.transparency == 40)
         #expect(snapshot.historyDays == 45)
         #expect(snapshot.historyCount == 2_000)
         #expect(snapshot.historyMegabytes == 500)
@@ -50,6 +48,8 @@ struct WebSettingsTests {
         """)
         let hasTheme = try await waitForBool(webView, script: "document.querySelector('[data-field=\"theme\"]') !== null")
         #expect(hasTheme)
+        let appearanceSliders = try await webView.evaluateJavaScript("document.querySelectorAll('.setting-group input[type=range]').length")
+        #expect(appearanceSliders as? Int == 0)
         _ = try await webView.evaluateJavaScript("""
         const theme = document.querySelector('[data-field="theme"]');
         theme.value = 'paper';
@@ -63,18 +63,6 @@ struct WebSettingsTests {
         }
         #expect(environment.controller.settings.workspaceTheme == .paper)
         #expect(environment.controller.settings.workspaceLayout == .stack)
-        _ = try await webView.evaluateJavaScript("""
-        window.settingsSlider = document.querySelector('[data-field="transparency"]');
-        window.settingsSlider.focus();
-        """)
-        environment.controller.settings.quickPanelTransparency = 0.42
-        let sliderRetained = try await waitForBool(webView, script: """
-        window.settingsSlider === document.querySelector('[data-field="transparency"]') &&
-          document.activeElement === window.settingsSlider &&
-          window.settingsSlider.value === '42' &&
-          document.querySelector('#transparency-value').textContent === '42%';
-        """)
-        #expect(sliderRetained)
         let themeApplied = try await waitForBool(webView, script: "document.documentElement.dataset.theme === 'paper'")
         #expect(themeApplied)
         await writeDebugSnapshot(webView, name: "zafe-web-settings-appearance")

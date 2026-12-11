@@ -110,7 +110,7 @@ const readPreference=(key,choices,fallback)=>{
 };
 const state = {
  page:'library', layout:'columns', theme:'native',
- filter:'all', query:'', selection:1, multi:[], quickFilter:'all', quickQuery:'', quickSelection:1, quickDetail:false, pinned:false, quickAppearance:false, transparency:65, reduceTransparency:false, clipboard:'ready',
+ filter:'all', query:'', selection:1, multi:[], quickFilter:'all', quickQuery:'', quickSelection:1, quickDetail:false, pinned:false, quickAppearance:false, reduceTransparency:false, clipboard:'ready',
  previewType:'image', previewName:'发布清单.png', previewReturn:'library', previewZoom:100, previewURL:'', previewDetail:'', context:null,
  dropActive:false, ballExpanded:false, ballCountdown:0, pinType:'image', pinScale:100, pinOpacity:100, pinPass:false, pinMenu:false, pinClosed:false,
  mode:'window', tool:'', options:false, markBounds:null, area:null, markColor:'#ed706c', markThickness:3, annotationTab:'tools', hiddenTools:[],
@@ -136,7 +136,7 @@ const pageStyleLinks = [
 let toastTimer, countdownTimer;
 let dataSource = 'fixture';
 const live = { records: [], notice: null, clipboard: 'ready', copiedID: null, trashSelection: null, initialized: false,
-  counts: {}, pinned: false, appearance: false, transparency: 65, reduceTransparency: false, hotkey: '' };
+  counts: {}, pinned: false, appearance: false, reduceTransparency: false, hotkey: '' };
 function item(id){
  if(dataSource==='swift'&&live.selectedRecord?.id===id)return live.selectedRecord;
  return (dataSource==='fixture'?records:live.records).find(record=>String(record.id)===String(id));
@@ -334,7 +334,6 @@ function patchNode(before,after,keep){
   }else if(!draft&&before.value!==after.value)before.value=after.value;
   return;
  }
- if(before.id==='transparency-value'&&document.querySelector('[data-field="transparency"]:active'))return;
  patchChildren(before,after,keep);
  if(before.matches('select')&&before.value!==after.value)before.value=after.value;
 }
@@ -465,14 +464,13 @@ function applySnapshot(snapshot){
 }
 function quickWindowStyle(){
  if(state.reduceTransparency)return 'background:var(--canvas)';
- if(state.theme==='native')return `background:rgba(246,248,255,${(1-state.transparency*.0015).toFixed(2)})`;
+ if(state.theme==='native')return 'background:rgba(246,248,255,.90)';
  return '';
 }
 function quickAppearanceControls(){
  if(!state.quickAppearance)return '';
- return `<div class="controls-box">${formRow('主题',select('主题','theme',themes,state.theme))}
- ${state.theme==='native'?formRow('通透度',`<label class="actions"><input aria-label="通透度" type="range" min="0" max="100" data-field="transparency" value="${state.transparency}" ${state.reduceTransparency?'disabled':''}><output id="transparency-value">${state.transparency}%</output></label>`):''}
- ${state.reduceTransparency?'<div class="hint">系统已开启“减少透明度”，暂时使用实色背景。</div>':''}</div>`;
+ const title=esc(themes.find(([id])=>id===state.theme)?.[1]||themes[0][1]);
+ return `<div class="controls-box"><strong>主题</strong><button type="button" class="btn mini-btn" data-act="quick-theme-menu" aria-label="主题：${title}" aria-haspopup="menu">${title}${i('down')}</button></div>`;
 }
 function quickStatus(){
  const hotkey=state.hotkey||state.preferences.hotkey;
@@ -515,7 +513,6 @@ function applyQuickSnapshot(snapshot){
  live.copiedID=snapshot.copiedID||null;
  live.pinned=Boolean(snapshot.pinned);
  live.appearance=Boolean(snapshot.appearance);
- live.transparency=Number.isFinite(snapshot.transparency)?snapshot.transparency:65;
  live.reduceTransparency=Boolean(snapshot.reduceTransparency);
  live.hotkey=snapshot.hotkey||'';
  state.quickFilter=snapshot.filter||'all';
@@ -524,7 +521,6 @@ function applyQuickSnapshot(snapshot){
  state.quickDetail=Boolean(snapshot.detail);
  state.quickAppearance=live.appearance;
  state.pinned=live.pinned;
- state.transparency=live.transparency;
  state.reduceTransparency=live.reduceTransparency;
  state.hotkey=live.hotkey;
  state.clipboard=live.clipboard;
@@ -625,9 +621,7 @@ function settings(){
    +formRow('划词翻译授权',button('系统设置…','shield','accessibility-settings','','mini-btn'));
  } else {
   rows=formRow('内容库布局',select('内容库布局','layout',layouts.map(([id,text])=>[id,text]),state.layout))
-   +formRow('窗口主题',select('窗口主题','theme',themes,state.theme))
-   +formRow('快捷面板通透度',`${sliderInput('transparency',state.transparency,'快捷面板通透度',0,100)}<output id="transparency-value">${state.transparency}%</output>`,'用于系统玻璃主题。')
-   +(state.reduceTransparency?formRow('减少透明度','<span class="hint">系统已开启“减少透明度”，暂时使用实色背景。</span>'):'');
+   +formRow('窗口主题',select('窗口主题','theme',themes,state.theme));
  }
  const label=(settingsTabs.find(([id])=>id===tab)||settingsTabs[0])[1];
  return `<div class="window set-window">${windowBar('设置','settings',button('返回内容库','back','close-settings','','mini-btn'))}
@@ -640,8 +634,6 @@ function applySettingsSnapshot(snapshot){
  state.settingsTab=snapshot.tab||'general';
  state.theme=snapshot.theme||'native';
  state.layout=snapshot.layout||'columns';
- state.transparency=Number.isFinite(snapshot.transparency)?snapshot.transparency:65;
- state.reduceTransparency=Boolean(snapshot.reduceTransparency);
  state.loginEnabled=Boolean(snapshot.loginEnabled);
  state.loginNeedsApproval=Boolean(snapshot.loginNeedsApproval);
  state.loginError=snapshot.loginError||null;

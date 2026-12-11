@@ -157,7 +157,6 @@ final class WebQuickPanelController: NSObject {
             _ = controller.copiedRecordID
             _ = controller.store.notice
             _ = controller.settings.workspaceTheme
-            _ = controller.settings.quickPanelTransparency
             _ = controller.clipboard.state
             _ = controller.isPinned
             _ = controller.isAdjustingPanelAppearance
@@ -236,8 +235,7 @@ final class WebQuickPanelController: NSObject {
             case "closeQuickPanel": controller.closeQuickPanel()
             case "togglePin": controller.isPinned.toggle()
             case "toggleAppearance": controller.toggleQuickPanelAppearance()
-            case "setTheme": try setTheme(payload)
-            case "setTransparency": try setTransparency(payload)
+            case "showThemeMenu": try showThemeMenu(payload)
             case "prepareDrag":
                 let url = try prepareDrag(payload)
                 return ["ok": true, "url": url ?? ""]
@@ -368,22 +366,50 @@ final class WebQuickPanelController: NSObject {
         controller.revealFile(try record(payload))
     }
 
-    private func setTheme(_ payload: [String: Any]) throws {
-        guard let value = payload["theme"] as? String,
-              let theme = WorkspaceTheme(rawValue: value) else {
+    private func showThemeMenu(_ payload: [String: Any]) throws {
+        let view = host.webView
+        let bounds = view.bounds
+        guard let x = payload["x"] as? Double, let y = payload["y"] as? Double,
+              let width = payload["width"] as? Double, let height = payload["height"] as? Double,
+              [x, y, width, height].allSatisfy(\.isFinite),
+              x >= 0, y >= 0, width > 0, height > 0,
+              x + width <= bounds.width, y + height <= bounds.height
+        else {
             throw WebLibraryActionError.invalidRequest
         }
-        controller.changeWorkspaceTheme(theme)
+        let anchor = CGRect(x: bounds.minX + x, y: view.isFlipped ? bounds.minY + y : bounds.maxY - y - height,
+                            width: width, height: height)
+        let screenAnchor = panel.convertToScreen(view.convert(anchor, to: nil))
+        let center = CGPoint(x: screenAnchor.midX, y: screenAnchor.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? panel.screen else { return }
+
+        let menu = NSMenu()
+        for theme in WorkspaceTheme.allCases {
+            let item = NSMenuItem(title: theme.title, action: #selector(selectTheme(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = theme.rawValue
+            item.state = controller.settings.workspaceTheme == theme ? .on : .off
+            menu.addItem(item)
+        }
+        let origin = Self.themeMenuOrigin(anchor: screenAnchor, menuSize: menu.size, visibleFrame: screen.visibleFrame)
+        menu.popUp(positioning: nil, at: origin, in: nil)
     }
 
-    private func setTransparency(_ payload: [String: Any]) throws {
-        guard let value = payload["value"] as? Double else {
-            throw WebLibraryActionError.invalidRequest
-        }
-        controller.settings.quickPanelTransparency = min(
-            max(value / 100, 0),
-            AppSettings.maximumQuickPanelTransparency
+    static func themeMenuOrigin(anchor: CGRect, menuSize: CGSize, visibleFrame: CGRect) -> CGPoint {
+        let below = anchor.minY - 4
+        let above = anchor.maxY + 4
+        let spaceBelow = below - visibleFrame.minY
+        let spaceAbove = visibleFrame.maxY - above
+        let top = spaceBelow >= menuSize.height || spaceBelow >= spaceAbove ? below : above + menuSize.height
+        return CGPoint(
+            x: max(visibleFrame.minX, min(anchor.maxX - menuSize.width, visibleFrame.maxX - menuSize.width)),
+            y: min(visibleFrame.maxY, max(top, visibleFrame.minY + menuSize.height))
         )
+    }
+
+    @objc private func selectTheme(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String, let theme = WorkspaceTheme(rawValue: value) else { return }
+        controller.changeWorkspaceTheme(theme)
     }
 
     private func updateNoteTitle(_ payload: [String: Any]) throws {

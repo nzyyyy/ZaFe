@@ -109,7 +109,6 @@ final class WebSettingsController: NSObject {
         withObservationTracking {
             _ = controller.settings.workspaceTheme
             _ = controller.settings.workspaceLayout
-            _ = controller.settings.quickPanelTransparency
             _ = controller.settings.historyDays
             _ = controller.settings.historyCount
             _ = controller.settings.historyMegabytes
@@ -172,7 +171,6 @@ final class WebSettingsController: NSObject {
             case "setSmartSelection": controller.settings.smartSelectionEnabled = payload["enabled"] as? Bool == true
             case "setLayout": try setLayout(payload)
             case "setTheme": try setTheme(payload)
-            case "setTransparency": try setTransparency(payload)
             case "revealLibrary": NSWorkspace.shared.activateFileViewerSelecting([controller.store.directory])
             case "openLoginSettings": controller.loginItems.openSystemSettings()
             case "openAnnotationSettings": controller.captureTools.openAnnotationSettings()
@@ -240,16 +238,6 @@ final class WebSettingsController: NSObject {
             throw WebLibraryActionError.invalidRequest
         }
         controller.changeWorkspaceTheme(theme)
-    }
-
-    private func setTransparency(_ payload: [String: Any]) throws {
-        guard let value = payload["value"] as? Double else {
-            throw WebLibraryActionError.invalidRequest
-        }
-        controller.settings.quickPanelTransparency = min(
-            max(value / 100, 0),
-            AppSettings.maximumQuickPanelTransparency
-        )
     }
 
     private func openClipboardSettings() {

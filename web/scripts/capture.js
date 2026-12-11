@@ -38,7 +38,8 @@ function ball(snapshot) {
     snapshot.expanded ? [['截图','crop'],['贴图','pin'],['延时截图','clock'],['快捷面板','bolt']]
       .map(([label, icon]) => button(label, icon, '', '', 'icon-btn mini-btn ghost')).join('') : '';
   const handle = `<button class="ball" aria-label="桌面悬浮球" aria-pressed="${snapshot.pressed}">${i('focus')}</button>`;
-  return `<div class="ball-shelf" data-left="${snapshot.left}">${snapshot.left ? controls + handle : handle + controls}</div>`;
+  const actions = controls ? `<div class="capture-ball-actions">${controls}</div>` : '';
+  return `<div class="capture-ball-shelf">${snapshot.left ? actions + handle : handle + actions}</div>`;
 }
 
 let surface;

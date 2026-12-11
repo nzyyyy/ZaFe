@@ -12,7 +12,6 @@ struct WebTranslationSnapshot: Encodable, Equatable {
     let engines: [Engine]
     let pinned: Bool
     let theme: String
-    let transparency: Int
     let reduceTransparency: Bool
     let canTranslate: Bool
     let firstTitle: String?
@@ -98,7 +97,6 @@ enum WebTranslationSnapshotBuilder {
             engines: engines,
             pinned: controller.isPinned,
             theme: settings.workspaceTheme.rawValue,
-            transparency: Int((settings.quickPanelTransparency * 100).rounded()),
             reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
             canTranslate: model.canTranslate,
             firstTitle: settings.firstAvailableTranslationEntry?.shortTitle,

@@ -104,20 +104,65 @@ struct CaptureWebControlsTests {
         #expect(copied == "示例")
     }
 
-    @Test func floatingBallAndScreenshotToolbarRenderOnTheNativeHost() async throws {
+    @Test(arguments: [WorkspaceTheme.native, .comic], [false, true])
+    func floatingBallFitsItsNativeWindow(theme: WorkspaceTheme, opensLeft: Bool) async throws {
         let names = "ZaFeCapture-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: names))
+        let screen = try #require(NSScreen.main)
+        let visible = screen.visibleFrame
+        let center = CGPoint(x: visible.midX + (opensLeft ? 150 : -150), y: visible.midY)
+        defaults.set(NSStringFromPoint(center), forKey: "desktopFloatingBallPosition")
         let ball = DesktopFloatingBall(defaults: defaults)
         defer {
             ball.hide()
             defaults.removePersistentDomain(forName: names)
         }
-        ball.applyWorkspaceTheme(.graphite)
+        ball.canDelayCapture = { true }
+        ball.applyWorkspaceTheme(theme)
         ball.show()
         ball.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let ballView = try #require(webView(in: ball.contentView))
-        try await wait(ballView, for: "document.documentElement.dataset.theme === 'graphite' && !!document.querySelector('.ball')")
+        try await wait(ballView, for: "document.documentElement.dataset.theme === '\(theme.rawValue)' && !!document.querySelector('.ball')")
+        #expect((ball.contentView as? NSGlassEffectView)?.cornerRadius == 21)
+        try await checkBallLayout(ballView, width: 42, handleX: 2)
 
+        _ = ball.perform(NSSelectorFromString("toggleTools"))
+        ball.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        try await wait(ballView, for: "document.querySelectorAll('.icon-btn').length === 4")
+        try await checkBallLayout(ballView, width: 186, handleX: opensLeft ? 146 : 2)
+        let firstTool = try await WebWorkspaceHost.windowRect(in: ballView, selector: ".icon-btn")
+        #expect(firstTool == CGRect(x: opensLeft ? 4 : 46, y: 4, width: 34, height: 34))
+
+        _ = ball.perform(NSSelectorFromString("toggleCountdown"))
+        ball.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        try await wait(ballView, for: "!!document.querySelector('[data-act=cancel]')")
+        try await checkBallLayout(ballView, width: 186, handleX: opensLeft ? 146 : 2)
+    }
+
+    private func checkBallLayout(_ view: WKWebView, width: Int, handleX: Int) async throws {
+        let handle = try await WebWorkspaceHost.windowRect(in: view, selector: ".ball")
+        #expect(handle == CGRect(x: handleX, y: 2, width: 38, height: 38))
+        let fits = try await view.evaluateJavaScript("""
+        (() => {
+          const root = document.documentElement;
+          const app = document.getElementById('app');
+          const shelf = document.querySelector('.ball').parentElement;
+          return root.clientWidth === \(width) && root.clientHeight === 42 &&
+            root.scrollWidth === root.clientWidth && root.scrollHeight === root.clientHeight &&
+            app.scrollWidth === app.clientWidth && app.scrollHeight === app.clientHeight &&
+            getComputedStyle(shelf).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+            getComputedStyle(shelf).borderTopWidth === '0px' &&
+            [...shelf.querySelectorAll('button')].every(button => {
+              const bounds = button.getBoundingClientRect();
+              return bounds.left >= 0 && bounds.top >= 0 &&
+                bounds.right <= root.clientWidth && bounds.bottom <= root.clientHeight;
+            });
+        })()
+        """) as? Bool
+        #expect(fits == true)
+    }
+
+    @Test func screenshotToolbarRendersOnTheNativeHost() async throws {
         let frame = CGRect(x: 0, y: 0, width: 800, height: 460)
         let pixels = try #require(MarkupDocument.bitmap(width: 800, height: 460)?.makeImage())
         let selection = CaptureSelection(displayID: 0, frame: frame, snapshot: pixels, windowRects: [])

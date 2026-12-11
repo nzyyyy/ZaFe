@@ -18,7 +18,6 @@ struct WebQuickPanelTests {
         controller.quickSelection = note.id
         controller.isPinned = true
         controller.isAdjustingPanelAppearance = true
-        controller.settings.quickPanelTransparency = 0.4
         controller.settings.workspaceTheme = .paper
 
         let snapshot = WebQuickSnapshotBuilder.make(controller: controller)
@@ -27,7 +26,6 @@ struct WebQuickPanelTests {
         #expect(snapshot.counts?["note"] == 1)
         #expect(snapshot.pinned)
         #expect(snapshot.appearance)
-        #expect(snapshot.transparency == 40)
         #expect(snapshot.theme == "paper")
         #expect(snapshot.records.count == 1)
         #expect(snapshot.records.first?.type == "note")
@@ -205,9 +203,14 @@ struct WebQuickPanelTests {
         let webView = try #require(findWebView(in: panel.contentView))
         let ready = try await waitForBool(webView, script: """
         !!document.querySelector('[data-act="clear-search"]') &&
-          !!document.querySelector('#quick-controls [data-field="theme"]')
+          !!document.querySelector('#quick-controls [aria-haspopup="menu"]')
         """)
         try #require(ready)
+        let compact = try await webView.evaluateJavaScript("""
+        document.querySelector('#quick-controls').getBoundingClientRect().height <= 40 &&
+          !document.querySelector('#quick-controls input[type=range], #quick-controls select')
+        """)
+        #expect(compact as? Bool == true)
         _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"clear-search\"]').click()")
         let restored = try await waitForBool(webView, script: """
         document.querySelector('.record-row')?.textContent.includes('快捷列表') &&
@@ -225,17 +228,25 @@ struct WebQuickPanelTests {
         #expect(permitsDefaultKeys as? Bool == true)
         #expect(controller.quickSelection == nil)
 
-        _ = try await webView.evaluateJavaScript("""
-        const theme = document.querySelector('#quick-controls [data-field="theme"]');
-        theme.focus();
-        theme.value = 'paper';
-        theme.dispatchEvent(new Event('change', {bubbles: true}));
-        """)
-        let hidesTransparency = try await waitForBool(webView, script: """
+        controller.changeWorkspaceTheme(.paper)
+        let themeApplied = try await waitForBool(webView, script: """
         document.documentElement.dataset.theme === 'paper' &&
-          !document.querySelector('#quick-controls [data-field="transparency"]')
+          document.querySelector('[data-act="quick-theme-menu"]').textContent.includes('暖纸')
         """)
-        #expect(hidesTransparency)
+        #expect(themeApplied)
+    }
+
+    @Test func themeMenuUsesTheAvailableSpaceOnItsDisplay() {
+        let screen = CGRect(x: -800, y: 30, width: 800, height: 560)
+        let size = CGSize(width: 140, height: 220)
+        let top = CGRect(x: -88, y: 520, width: 84, height: 28)
+        let bottom = CGRect(x: -795, y: 56, width: 84, height: 28)
+        #expect(WebQuickPanelController.themeMenuOrigin(anchor: top, menuSize: size, visibleFrame: screen)
+                == CGPoint(x: -144, y: 516))
+        #expect(WebQuickPanelController.themeMenuOrigin(anchor: bottom, menuSize: size, visibleFrame: screen)
+                == CGPoint(x: -800, y: 308))
+        let right = top.offsetBy(dx: 12, dy: 0)
+        #expect(WebQuickPanelController.themeMenuOrigin(anchor: right, menuSize: size, visibleFrame: screen).x == -140)
     }
 
     private struct Environment {

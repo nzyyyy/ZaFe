@@ -444,7 +444,7 @@ struct QuickPanelView: View {
         .frame(minWidth: QuickPanel.minimumSize.width, maxWidth: .infinity,
                minHeight: QuickPanel.minimumSize.height, maxHeight: .infinity)
         .environment(\.quickPanelHover, true)
-        .background(theme == .native ? theme.surface.opacity(reduceTransparency ? 1 : controller.settings.quickPanelScrimOpacity) : theme.canvas)
+        .background(theme == .native ? theme.surface.opacity(reduceTransparency ? 1 : 0.087) : theme.canvas)
         .workspaceTheme(theme)
         .overlay { if dropTargeted { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 2).padding(6).allowsHitTesting(false) } }
         .fileDropDestination(controller: controller, origin: .quickPanel, isTargeted: $dropTargeted)
@@ -477,28 +477,11 @@ struct QuickPanelView: View {
     }
 
     @ViewBuilder private var appearanceControls: some View {
-        @Bindable var settings = controller.settings
         if controller.isAdjustingPanelAppearance {
-            VStack(alignment: .leading, spacing: 8) {
-                WorkspaceAppearancePickers(controller: controller).pickerStyle(.menu)
-                if theme == .native {
-                    HStack(spacing: 12) {
-                        Text("通透度").font(.system(size: 12))
-                        Slider(value: $settings.quickPanelTransparency, in: 0...AppSettings.maximumQuickPanelTransparency)
-                            .disabled(reduceTransparency)
-                            .accessibilityLabel("通透度")
-                            .accessibilityValue(controller.settings.quickPanelTransparency.formatted(.percent.precision(.fractionLength(0))))
-                        Text(controller.settings.quickPanelTransparency, format: .percent.precision(.fractionLength(0)))
-                            .font(.system(size: 12)).monospacedDigit().frame(width: 38, alignment: .trailing)
-                    }
-                    if reduceTransparency {
-                        Text("系统已开启“减少透明度”，暂时使用实色背景。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(theme.surface)
+            WorkspaceAppearancePickers(controller: controller)
+                .pickerStyle(.menu)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(theme.surface)
         }
     }
 
@@ -1196,12 +1179,6 @@ struct SettingsView: View {
                     case .appearance:
                         Section {
                             WorkspaceAppearancePickers(controller: controller, includesLayout: true)
-                            if theme == .native {
-                                LabeledContent("快捷面板通透度") {
-                                    Slider(value: $settings.quickPanelTransparency, in: 0...AppSettings.maximumQuickPanelTransparency)
-                                        .accessibilityLabel("快捷面板通透度")
-                                }
-                            }
                         }
                     }
                 }

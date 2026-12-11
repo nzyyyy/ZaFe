@@ -16,7 +16,6 @@ struct WebQuickSnapshot: Encodable, Equatable {
     let copiedID: String?
     let pinned: Bool
     let appearance: Bool
-    let transparency: Int
     let reduceTransparency: Bool
     let hotkey: String
     let focus: String?
@@ -65,7 +64,6 @@ enum WebQuickSnapshotBuilder {
             copiedID: controller.copiedRecordID?.uuidString,
             pinned: controller.isPinned,
             appearance: controller.isAdjustingPanelAppearance,
-            transparency: Int((controller.settings.quickPanelTransparency * 100).rounded()),
             reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
             hotkey: controller.settings.hotKeyLabel,
             focus: focus

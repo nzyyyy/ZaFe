@@ -73,6 +73,13 @@ html.quick-mode .quick-window {
   margin: 0 auto;
 }
 
+#quick-controls > .controls-box {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px;
+}
+
 .quick-window > .titlebar > .traffic {
   display: none;
 }
@@ -341,23 +348,34 @@ html.capture-drop .drop-pop {
   align-content: center;
 }
 
-html.capture-ball .ball-shelf {
-  position: relative;
-  inset: auto;
+html.capture-ball,
+html.capture-ball body,
+html.capture-ball #app.desktop {
+  overflow: hidden;
+}
+
+.capture-ball-shelf {
+  display: flex;
   width: 100%;
   height: 100%;
-  padding: 0 2px;
-  gap: 0;
   align-items: center;
-  justify-content: flex-start;
-  flex-wrap: nowrap;
 }
 
-html.capture-ball .ball-shelf[data-left=true] {
-  justify-content: flex-end;
+.capture-ball-shelf .ball {
+  flex: none;
+  margin-inline: 2px;
 }
 
-html.capture-ball .ball-shelf .icon-btn {
+.capture-ball-actions {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  margin-inline: 4px;
+}
+
+.capture-ball-actions .icon-btn {
+  flex: none;
   width: 34px;
   height: 34px;
   min-width: 34px;
