@@ -436,7 +436,7 @@ struct TranslationTests {
     @Test func placementPrefersClearAreaBesideTheSelectionAndClampsSecondaryDisplay() {
         let display = CGRect(x: -1200, y: 120, width: 1200, height: 760)
         let selection = CGRect(x: -230, y: 140, width: 195, height: 28)
-        let frame = TranslationController.frame(in: display, anchor: selection, pointer: .zero, compact: false)
+        let frame = TranslationController.frame(in: display, anchor: selection, pointer: .zero)
         #expect(display.insetBy(dx: 8, dy: 8).contains(frame))
         #expect(frame.minY >= selection.maxY)
         #expect(!frame.intersects(selection))

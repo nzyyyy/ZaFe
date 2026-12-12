@@ -205,9 +205,6 @@ final class WebTranslationPanelController: NSObject {
                     throw WebLibraryActionError.invalidRequest
                 }
                 translation.lookUp(word, engine: try engineID(payload))
-            case "openAccessibilitySettings":
-                translation.dismiss(returnFocus: false)
-                TranslationController.openAccessibilitySettings()
             case "translationComposition":
                 isComposing = payload["composing"] as? Bool == true
                 return ["ok": true]

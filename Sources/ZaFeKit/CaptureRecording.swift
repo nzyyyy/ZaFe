@@ -207,7 +207,6 @@ final class CaptureRecording {
     private let destination: URL
     private(set) var phase: Phase = .ready {
         didSet {
-            if (oldValue == .ready) != (phase == .ready) { onCaptureActivityChanged?() }
             updateRecorderAppearance()
             if oldValue != phase { updateRecordingClock() }
         }
@@ -225,7 +224,6 @@ final class CaptureRecording {
     var message: String? { didSet { updateRecorderAppearance() } }
     var completed: ((URL) -> Void)?
     var canceled: (() -> Void)?
-    var onCaptureActivityChanged: (() -> Void)?
     @ObservationIgnored private var stream: SCStream?
     @ObservationIgnored private var writer: ScreenRecordingWriter?
     @ObservationIgnored private var work: Task<Void, Never>?

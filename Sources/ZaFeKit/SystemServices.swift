@@ -45,16 +45,12 @@ final class GlobalHotKey {
     init() {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
-            var id = EventHotKeyID()
-            guard let event, let userData,
-                  GetEventParameter(event, OSType(kEventParamDirectObject), OSType(typeEventHotKeyID), nil,
-                                    MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
-                  id.signature == 0x5A614665 else {
+            guard let userData, let id = GlobalHotKey.hotKeyID(event) else {
                 return OSStatus(eventNotHandledErr)
             }
             MainActor.assumeIsolated {
                 let owner = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
-                if let action = owner.references.first(where: { $0.value.id == id.id })?.key {
+                if let action = owner.references.first(where: { $0.value.id == id })?.key {
                     owner.onPress?(action)
                 }
             }
@@ -76,6 +72,37 @@ final class GlobalHotKey {
     }
 
     func registeredShortcut(for action: HotKeyAction) -> HotKeyCombination? { references[action]?.shortcut }
+
+    private nonisolated static func hotKeyID(_ event: EventRef?) -> UInt32? {
+        var id = EventHotKeyID()
+        guard let event, GetEventClass(event) == kEventClassKeyboard, GetEventKind(event) == kEventHotKeyPressed,
+              GetEventParameter(event, OSType(kEventParamDirectObject), OSType(typeEventHotKeyID), nil,
+                                MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
+              id.signature == 0x5A614665 else { return nil }
+        return id.id
+    }
+
+    // AppKit's menu loop can leave Carbon hot keys queued until tracking ends.
+    static func takeQueuedPress(id: UInt32) -> Bool {
+        var expected = id
+        let queue = GetMainEventQueue()
+        guard let event = FindSpecificEventInQueue(queue, { event, context in
+            guard let context else { return false }
+            return DarwinBoolean(GlobalHotKey.hotKeyID(event) == context.load(as: UInt32.self))
+        }, &expected) else { return false }
+        return RemoveEventFromQueue(queue, event) == noErr
+    }
+
+    func trackScreenshotDuringMenu() -> Timer? {
+        guard let id = references[.screenshot]?.id else { return nil }
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if Self.takeQueuedPress(id: id) { self?.onPress?(.screenshot) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        return timer
+    }
 
     func stop() {
         for binding in references.values { UnregisterEventHotKey(binding.reference) }

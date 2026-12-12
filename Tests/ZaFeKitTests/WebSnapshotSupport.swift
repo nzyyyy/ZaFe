@@ -571,11 +571,11 @@ final class WebSnapshotHarness {
         return comparison
     }
 
-    func translationState(_ state: String, engines: [[String: Any]], issue: String? = nil) async throws {
+    func translationState(_ state: String, engines: [[String: Any]]) async throws {
         let snapshot: [String: Any] = [
-            "theme": "native", "mode": issue == nil ? "input" : "selection", "issue": issue.map { $0 as Any } ?? NSNull(),
-            "text": issue == nil ? "Release checklist" : "", "sourceLabel": "自动检测", "targetLabel": "简体中文",
-            "canTranslate": issue == nil, "engines": engines
+            "theme": "native", "mode": "input",
+            "text": "Release checklist", "sourceLabel": "自动检测", "targetLabel": "简体中文",
+            "canTranslate": true, "engines": engines
         ]
         let result = try await product.callAsyncJavaScript("""
         document.activeElement?.blur();
@@ -583,14 +583,12 @@ final class WebSnapshotHarness {
         return {
           cards: document.querySelectorAll('.engine-card').length,
           expanded: document.querySelectorAll('.engine-result').length,
-          permission: !!document.querySelector('[data-act="translate-accessibility"]'),
           hasDemo: !!document.querySelector('[data-act="translate-permission"]')
         };
         """, arguments: ["snapshot": snapshot], contentWorld: .page)
         let dom = try #require(result as? [String: Any])
         #expect(dom["cards"] as? Int == engines.count)
         #expect(dom["expanded"] as? Int == engines.filter { $0["expanded"] as? Bool == true }.count)
-        #expect(dom["permission"] as? Bool == (issue != nil))
         #expect(dom["hasDemo"] as? Bool == false)
         let candidate = try await capture(product, region: ".window")
 
@@ -598,7 +596,7 @@ final class WebSnapshotHarness {
         state.page = 'translate';
         state.translationText = snapshot.text;
         state.translationMode = snapshot.mode;
-        state.translationPermission = snapshot.issue !== 'accessibility';
+        state.translationPermission = true;
         state.openedEngines = snapshot.engines.filter(engine => engine.expanded).map(engine => engine.id);
         state.runs = Object.fromEntries(snapshot.engines.map(engine => [engine.id, engine.run]));
         state.engines.forEach(engine => { engine.enabled = snapshot.engines.some(entry => entry.id === engine.id); });

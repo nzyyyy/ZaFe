@@ -51,6 +51,60 @@ struct LibraryTests {
         #expect(store.records.map(\.id) == [favorite.id])
     }
 
+    @Test func statusMenuConsumesOnlyTheQueuedScreenshotPressOnce() throws {
+        var event: EventRef?
+        let status = CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                                 GetCurrentEventTime(), 0, &event)
+        try #require(status == noErr)
+        let press = try #require(event)
+        defer { ReleaseEvent(press) }
+        var key = EventHotKeyID(signature: 0x5A614665, id: 98765)
+        let result = SetEventParameter(press, OSType(kEventParamDirectObject), OSType(typeEventHotKeyID),
+                                       MemoryLayout<EventHotKeyID>.size, &key)
+        try #require(result == noErr)
+        try #require(PostEventToQueue(GetMainEventQueue(), press, Int16(kEventPriorityStandard)) == noErr)
+        defer { RemoveEventFromQueue(GetMainEventQueue(), press) }
+        #expect(!GlobalHotKey.takeQueuedPress(id: key.id + 1))
+        #expect(GlobalHotKey.takeQueuedPress(id: key.id))
+        #expect(!GlobalHotKey.takeQueuedPress(id: key.id))
+    }
+
+    @Test func screenshotPreservesPanelsAndBlocksCompetingShortcutsUntilCancelled() async throws {
+        let application = NSApplication.shared
+        let library = try TestLibrary(); defer { library.clean() }
+        let pasteboard = NSPasteboard(name: .init("ZaFeCapture-" + UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        let controller = AppController(store: try library.store(), settings: library.settings, pasteboard: pasteboard)
+        controller.clipboard.stop()
+        defer { controller.stop() }
+        controller.toggleQuickPanel()
+        let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller })
+        try await waitForQuickPanelPresentation(panel)
+        controller.quickQuery = "keep me"
+        controller.translation.requestSelectionAccess = { Issue.record("unexpected authorization request"); return false }
+        for pinned in [false, true] {
+            controller.isPinned = pinned
+            controller.captureTools.prepareSelection()
+            #expect(controller.captureTools.isSelecting)
+            controller.windowDidResignKey(.init(name: NSWindow.didResignKeyNotification, object: panel))
+            for action in HotKeyAction.allCases where action != .screenshot { controller.performShortcut(action) }
+            #expect(panel.isVisible)
+            #expect(controller.quickQuery == "keep me")
+            #expect(controller.isPinned == pinned)
+            controller.performShortcut(.screenshot)
+            #expect(!controller.captureTools.isCapturing)
+            #expect(panel.isVisible)
+        }
+        controller.performShortcut(.translateInput)
+        let translation = try #require(application.windows.first { $0.delegate === controller.translation })
+        controller.captureTools.prepareSelection()
+        controller.translation.windowDidResignKey(.init(name: NSWindow.didResignKeyNotification, object: translation))
+        #expect(translation.isVisible)
+        controller.performShortcut(.screenshot)
+        #expect(!controller.translation.isSelectingScreen)
+        #expect(translation.isVisible)
+    }
+
     @Test func statusMenuUsesNativeShortcutColumn() {
         let item = NSMenuItem()
         for (index, action) in (HotKeyAction.captureActions + HotKeyAction.translationActions).enumerated() {
@@ -778,10 +832,12 @@ struct LibraryTests {
         """)
         #expect(caret as? String == "13,13")
 
-        controller.translation.open(.selection, from: nil, menuAnchor: nil)
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(controller.translation.issue == .accessibility)
-        #expect(panel.isVisible)
+        var requested = false
+        controller.translation.requestSelectionAccess = { requested = true; return false }
+        controller.performShortcut(.translateSelection)
+        #expect(requested)
+        #expect(!panel.isVisible)
+        #expect(controller.translation.model.text == "Original text")
     }
 
     @Test func translationPanelDismissesOnFocusLossUnlessPinnedOrPresentingASheet() throws {

@@ -131,7 +131,6 @@ enum WebTranslationSnapshotBuilder {
 
     private static func issue(_ issue: TranslationController.Issue?) -> String? {
         switch issue {
-        case .accessibility: "accessibility"
         case .clipboardDenied: "clipboardDenied"
         case .clipboardEmpty: "clipboardEmpty"
         case nil: nil

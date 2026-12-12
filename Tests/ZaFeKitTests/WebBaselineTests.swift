@@ -97,7 +97,7 @@ struct WebBaselineTests {
         }
     }
 
-    @Test @MainActor func translationRendersFixedSingleMultiPendingFailureAndPermissionStates() async throws {
+    @Test @MainActor func translationRendersFixedSingleMultiPendingAndFailureStates() async throws {
         let harness = try await WebSnapshotHarness(page: .translation)
         defer { harness.close() }
         let apple: [String: Any] = ["id": "apple", "title": "Apple 翻译", "tag": "A", "available": true]
@@ -110,7 +110,6 @@ struct WebBaselineTests {
         try await harness.translationState("failure", engines: [
             apple.merging(["state": "failure", "run": "error", "expanded": true, "failure": "暂时无法连接到翻译引擎。"]) { _, new in new }
         ])
-        try await harness.translationState("permission", engines: [], issue: "accessibility")
     }
 
     @Test @MainActor func libraryAndQuickUpdatesRetainRowsScrollAndEditing() async throws {

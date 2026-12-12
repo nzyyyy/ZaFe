@@ -61,7 +61,6 @@ final class PinShelf: NSObject, NSWindowDelegate {
     private var loaded = false
     private var windows: [UUID: PinPanel] = [:]
     private var persistTask: Task<Void, Never>?
-    var hasVisibleWindows: Bool { windows.values.contains { $0.isVisible } }
     var onCommand: ((CaptureCommand, CaptureCanvas, NSWindow) -> Void)?
     var report: ((Error) -> Void)?
     var workspaceTheme: WorkspaceTheme = .native {

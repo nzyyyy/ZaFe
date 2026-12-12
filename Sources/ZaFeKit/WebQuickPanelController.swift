@@ -83,8 +83,10 @@ final class WebQuickPanelController: NSObject {
                     isLoaded = true
                 }
                 try Task.checkCancellation()
-                panel.makeKeyAndOrderFront(nil)
-                panel.makeFirstResponder(host.webView)
+                if !controller.captureTools.isSelecting {
+                    panel.makeKeyAndOrderFront(nil)
+                    panel.makeFirstResponder(host.webView)
+                }
                 try await host.evaluateAsync("await window.ZaFeApp.prepareQuickPresentation(waitForPaint)",
                                              arguments: ["waitForPaint": firstPresentation])
                 try Task.checkCancellation()

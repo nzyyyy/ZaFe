@@ -202,6 +202,20 @@ struct CaptureTests {
         #expect(selection.pixelSize == CGSize(width: 380, height: 170))
     }
 
+    @Test @MainActor func screenshotIncludesOwnWindowsAndMenusInFrontToBackOrder() {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        func window(_ level: NSWindow.Level, alpha: Double = 1) -> [String: Any] {
+            [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: level.rawValue,
+             kCGWindowAlpha as String: alpha,
+             kCGWindowBounds as String: CGRect(x: 5, y: 5, width: 200 + CGFloat(level.rawValue), height: 90).dictionaryRepresentation]
+        }
+        let targets = CaptureTools.selectionWindows(from: [
+            window(.popUpMenu), window(.floating), window(.normal), window(.normal, alpha: 0), window(.statusBar)
+        ])
+        #expect(targets.map { $0.frame.width } == [NSWindow.Level.popUpMenu, .floating, .normal].map { 200 + CGFloat($0.rawValue) })
+        #expect(targets.allSatisfy { $0.processID == pid })
+    }
+
     @Test @MainActor func screenshotPreselectsWindowsMenuBarAndDesktopWithSmartSelectionOff() throws {
         let displayID = CGMainDisplayID()
         let origin = CGDisplayBounds(displayID).origin

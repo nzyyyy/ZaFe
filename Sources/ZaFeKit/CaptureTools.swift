@@ -17,13 +17,13 @@ final class CaptureTools {
     private var playbacks: [URL: RecordingPlayback] = [:]
     private var annotationSettingsWindow: NSWindow?
     private var annotationPreferencesWindow: CaptureAnnotationPreferencesWindow?
-    private var isPreparing = false
-    var prepareCapture: (() -> Bool)?
+    private var restoreFocusAfterCapture: (() -> Void)?
+    weak var trackingMenu: NSMenu?
     var onCaptureActivityChanged: (() -> Void)?
-    var canStartCapture: Bool { panels.isEmpty && captureTask == nil && !isPreparing && recorder == nil }
-    var isCapturing: Bool { isPreparing || !panels.isEmpty || (recorder.map { $0.phase != .ready } ?? false) }
+    private(set) var isSelecting = false
+    var isCapturing: Bool { isSelecting || recorder != nil }
 
-    private struct Overlay {
+    @MainActor private struct Overlay {
         let screen: NSScreen
         let panel: CapturePanel
         let selection: CaptureSelection
@@ -54,24 +54,42 @@ final class CaptureTools {
         annotationPreferencesWindow?.applyTheme(theme)
     }
 
-    func begin(returnTo fallback: NSRunningApplication? = nil) {
-        if !panels.isEmpty || captureTask != nil || isPreparing {
+    func prepareSelection() {
+        guard !isCapturing else { return }
+        let current = NSWorkspace.shared.frontmostApplication
+        returnApplication = current?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : current
+        let window = NSApp.keyWindow
+        restoreFocusAfterCapture = { [weak window, weak responder = window?.firstResponder, returnApplication] in
+            if let window, window.isVisible, !window.isMiniaturized {
+                if !window.styleMask.contains(.nonactivatingPanel) { NSApp.activate() }
+                window.makeKeyAndOrderFront(nil)
+                if let responder, window.firstResponder !== responder { window.makeFirstResponder(responder) }
+            } else if let returnApplication, !returnApplication.isTerminated {
+                returnApplication.activate()
+            }
+        }
+
+        isSelecting = true
+        NSCursor.crosshair.set()
+        onCaptureActivityChanged?()
+    }
+
+    func begin() {
+        if isSelecting {
             endSelection(restoreFocus: true)
             return
         }
-        guard recorder == nil else { return }
+        guard recorder == nil else {
+            if recorder?.phase == .ready { recorder?.message = "请先关闭录屏准备窗口再截图" }
+            NSSound.beep()
+            return
+        }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            trackingMenu?.cancelTrackingWithoutAnimation()
             showError(CaptureFailure.screenPermission, settings: true)
             return
         }
-        let current = NSWorkspace.shared.frontmostApplication
-        if current?.processIdentifier == ProcessInfo.processInfo.processIdentifier { returnApplication = fallback }
-        else { returnApplication = current }
-
-        isPreparing = true
-        NSCursor.crosshair.set()
-        onCaptureActivityChanged?()
-        let safeForLegacy = prepareCapture?() ?? true
+        prepareSelection()
         let windows = Self.visibleWindows()
         let smartSelectionEnabled = store.settings.smartSelectionEnabled
         let mouse = NSEvent.mouseLocation
@@ -85,39 +103,69 @@ final class CaptureTools {
                                     selection: selection))
         }
         guard !overlays.isEmpty else {
-            isPreparing = false
-            NSCursor.arrow.set()
-            onCaptureActivityChanged?()
-            returnApplication = nil
+            trackingMenu?.cancelTrackingWithoutAnimation()
+            endSelection(restoreFocus: true)
             showError(CaptureFailure.displayUnavailable)
             return
         }
         if let index = overlays.firstIndex(where: { $0.screen.frame.contains(mouse) }) { overlays.swapAt(0, index) }
         panels = overlays.map(\.panel)
 
-        if safeForLegacy, !hasVisibleAuxiliaryWindows,
-           let snapshots = LegacyDisplayCapture.capture(overlays.map {
-               LegacyDisplayCapture.Target(displayID: $0.selection.displayID, frame: $0.screen.frame)
-           }) {
+        let targets = overlays.map {
+            LegacyDisplayCapture.Target(displayID: $0.selection.displayID, frame: $0.screen.frame)
+        }
+        if let snapshots = LegacyDisplayCapture.capture(targets) {
             present(overlays, snapshots: snapshots)
             return
         }
 
-        captureTask = Task { [weak self] in
-            guard let self else { return }
-            defer { captureTask = nil }
-            await captureWithScreenCaptureKit(overlays)
+        // The status menu may still be running its nested event loop.
+        let sizes = overlays.map { overlay in
+            let screen = overlay.screen
+            return (overlay.selection.displayID, Int((screen.frame.width * screen.backingScaleFactor).rounded()),
+                    Int((screen.frame.height * screen.backingScaleFactor).rounded()))
+        }
+        captureTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let result: Result<[CGDirectDisplayID: CGImage], Error>
+            do {
+                result = .success(try await Self.captureWithScreenCaptureKit(sizes))
+            } catch {
+                result = .failure(error)
+            }
+            guard !Task.isCancelled else { return }
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.panels.first === overlays.first?.panel else { return }
+                    self.captureTask = nil
+                    switch result {
+                    case .success(let snapshots):
+                        self.present(overlays.filter { snapshots[$0.selection.displayID] != nil }, snapshots: snapshots)
+                    case .failure(let error):
+                        self.trackingMenu?.cancelTrackingWithoutAnimation()
+                        self.endSelection(restoreFocus: true)
+                        self.showError(error)
+                    }
+                }
+            }
         }
     }
 
-    private var hasVisibleAuxiliaryWindows: Bool {
-        annotationSettingsWindow?.isVisible == true || annotationPreferencesWindow?.isVisible == true
-            || ocrWindow?.isVisible == true
-            || pins.hasVisibleWindows
-            || playbacks.values.contains(where: \.isVisible)
+    private func present(_ overlays: [Overlay], snapshots: [CGDirectDisplayID: CGImage]) {
+        // Freeze the menu in the image before unwinding AppKit's tracking loop.
+        if let menu = trackingMenu {
+            menu.cancelTrackingWithoutAnimation()
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.panels.contains(where: { $0 === overlays.first?.panel }) else { return }
+                    self.showOverlays(overlays, snapshots: snapshots)
+                }
+            }
+        } else {
+            showOverlays(overlays, snapshots: snapshots)
+        }
     }
 
-    private func present(_ overlays: [Overlay], snapshots: [CGDirectDisplayID: CGImage]) {
+    private func showOverlays(_ overlays: [Overlay], snapshots: [CGDirectDisplayID: CGImage]) {
         panels = overlays.map(\.panel)
         for overlay in overlays {
             guard let image = snapshots[overlay.selection.displayID] else { continue }
@@ -125,59 +173,49 @@ final class CaptureTools {
             overlay.panel.isOpaque = true
             overlay.selection.installSnapshot(image)
         }
-        isPreparing = false
         for panel in panels { panel.orderFrontRegardless() }
         let first = overlays[0]
         focus(first.panel, selection: first.selection)
         first.selection.updateHover(at: first.selection.convert(first.panel.mouseLocationOutsideOfEventStream, from: nil))
     }
 
-    private func captureWithScreenCaptureKit(_ overlays: [Overlay]) async {
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let pid = ProcessInfo.processInfo.processIdentifier
-            let ownApps = content.applications.filter { $0.processID == pid }
-            let ownWindows = content.windows.filter { $0.owningApplication?.processID == pid }
-            var snapshots: [CGDirectDisplayID: CGImage] = [:]
-            var available: [Overlay] = []
-            for overlay in overlays {
-                try Task.checkCancellation()
-                guard let display = content.displays.first(where: { $0.displayID == overlay.selection.displayID }) else {
-                    overlay.selection.cancelPendingWork()
-                    overlay.panel.orderOut(nil)
-                    continue
-                }
-                let config = SCStreamConfiguration()
-                config.width = Int((overlay.screen.frame.width * overlay.screen.backingScaleFactor).rounded())
-                config.height = Int((overlay.screen.frame.height * overlay.screen.backingScaleFactor).rounded())
-                config.showsCursor = false
-                let filter = ownApps.isEmpty ? SCContentFilter(display: display, excludingWindows: ownWindows)
-                    : SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
-                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                try Task.checkCancellation()
-                snapshots[overlay.selection.displayID] = image
-                available.append(overlay)
-            }
-            guard !available.isEmpty else { throw CaptureFailure.displayUnavailable }
-            present(available, snapshots: snapshots)
-        } catch {
-            if !Task.isCancelled {
-                endSelection(restoreFocus: true)
-                showError(error)
-            }
+    private nonisolated static func captureWithScreenCaptureKit(
+        _ sizes: [(CGDirectDisplayID, Int, Int)]
+    ) async throws -> [CGDirectDisplayID: CGImage] {
+        try Task.checkCancellation()
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        var snapshots: [CGDirectDisplayID: CGImage] = [:]
+        for (id, width, height) in sizes {
+            try Task.checkCancellation()
+            guard let display = content.displays.first(where: { $0.displayID == id }) else { continue }
+            let config = SCStreamConfiguration()
+            config.width = width
+            config.height = height
+            config.showsCursor = false
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            snapshots[id] = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         }
+        guard !snapshots.isEmpty else { throw CaptureFailure.displayUnavailable }
+        return snapshots
     }
 
     private static func visibleWindows() -> [CaptureWindow] {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return windows.compactMap { window in
-            guard let layer = window[kCGWindowLayer as String] as? Int else { return nil }
-            let isMenuBar = layer == NSWindow.Level.mainMenu.rawValue
-            guard layer == NSWindow.Level.normal.rawValue || isMenuBar,
+        return selectionWindows(from: windows)
+    }
+
+    static func selectionWindows(from windows: [[String: Any]]) -> [CaptureWindow] {
+        windows.compactMap { window in
+            guard let layer = window[kCGWindowLayer as String] as? Int,
                   let processID = window[kCGWindowOwnerPID as String] as? Int32,
-                  processID != ProcessInfo.processInfo.processIdentifier,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds), rect.width >= 20, rect.height >= 20 else { return nil }
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.width >= 20, rect.height >= 20,
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return nil }
+            let isMenuBar = layer == NSWindow.Level.mainMenu.rawValue
+            guard isMenuBar || layer == NSWindow.Level.normal.rawValue ||
+                    layer == NSWindow.Level.popUpMenu.rawValue ||
+                    (processID == ProcessInfo.processInfo.processIdentifier && layer == NSWindow.Level.floating.rawValue)
+            else { return nil }
             return CaptureWindow(processID: processID, frame: rect, isMenuBar: isMenuBar)
         }
     }
@@ -234,33 +272,33 @@ final class CaptureTools {
     }
 
     private func endSelection(restoreFocus: Bool) {
-        let wasPreparing = isPreparing || captureTask != nil
+        let wasSelecting = isSelecting
         captureTask?.cancel()
-        isPreparing = false
+        captureTask = nil
+        isSelecting = false
         let closing = panels
         panels.removeAll()
         selected = nil
-        let previous = returnApplication
+        let restore = restoreFocusAfterCapture
+        restoreFocusAfterCapture = nil
         returnApplication = nil
         for panel in closing {
             (panel.contentView as? CaptureSelection)?.cancelPendingWork()
             if let sheet = panel.attachedSheet { panel.endSheet(sheet, returnCode: .cancel) }
             panel.orderOut(nil)
         }
-        if restoreFocus {
-            if wasPreparing || !closing.isEmpty { NSCursor.arrow.set() }
-            if let previous, !previous.isTerminated { previous.activate() }
-        }
+        if wasSelecting { NSCursor.arrow.set() }
+        if restoreFocus { restore?() }
         onCaptureActivityChanged?()
     }
 
     func otherApplicationActivated(_ processID: pid_t) {
-        guard !panels.isEmpty || isPreparing, processID != returnApplication?.processIdentifier else { return }
+        guard isSelecting, processID != returnApplication?.processIdentifier else { return }
         endSelection(restoreFocus: false)
     }
 
     func pinClipboard() {
-        guard panels.isEmpty, captureTask == nil else { return }
+        guard !isSelecting else { return }
         do {
             guard let payload = try ClipboardMonitor.read(from: pasteboard) else { throw CaptureFailure.emptyClipboard }
             try pins.open(payload)
@@ -394,7 +432,7 @@ final class CaptureTools {
     private func recognize(_ canvas: CaptureCanvas, host: NSWindow, isSelection: Bool) throws {
         let image = try canvas.document.renderedImage()
         let screen = host.screen
-        let previousApplication = returnApplication
+        let restore = restoreFocusAfterCapture
         let window = ocrWindow ?? CaptureOCRWindow(copyText: { [weak self] text in
             guard let self else { return }
             do {
@@ -416,12 +454,11 @@ final class CaptureTools {
         window.onClose = { [weak host, weak window] in
             guard window?.isVisible != true else { return }
             if isSelection {
-                if let previousApplication, !previousApplication.isTerminated { previousApplication.activate() }
+                restore?()
             } else if host?.isVisible == true { host?.makeKeyAndOrderFront(nil) }
         }
         if isSelection {
             endSelection(restoreFocus: false)
-            NSCursor.arrow.set()
         }
         window.load(image)
         window.present(on: screen)
@@ -438,7 +475,6 @@ final class CaptureTools {
             self?.onCaptureActivityChanged?()
         }
         recorder.completed = { [weak self] in self?.showPlayback($0) }
-        recorder.onCaptureActivityChanged = { [weak self] in self?.onCaptureActivityChanged?() }
         self.recorder = recorder
         endSelection(restoreFocus: true)
         recorder.show(near: frame)

@@ -97,6 +97,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored private var previewURLs: [URL] = []
     @ObservationIgnored var statusItem: NSStatusItem?
+    @ObservationIgnored var onSelectionStart: (() -> Void)?
 
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
          temporaryContent: TemporaryContentStore = TemporaryContentStore()) {
@@ -109,17 +110,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         super.init()
         nextResponder = NSApp
         translation.onManageEngines = { [weak self] in self?.openTranslationSettings() }
-        captureTools.prepareCapture = { [weak self] in
-            guard let self else { return false }
-            self.closeQuickPanel(returnFocus: false)
-            self.translation.dismiss(returnFocus: false)
-            self.floatingBall?.hide()
-            return !(self.panel?.isVisible ?? false)
-                && !(self.mainWindow?.isVisible ?? false)
-                && !(self.settingsWindow?.isVisible ?? false)
-                && !(self.notePreviewWindow?.isVisible ?? false)
+        captureTools.onCaptureActivityChanged = { [weak self] in
+            guard let self else { return }
+            if self.captureTools.isSelecting { self.onSelectionStart?() }
+            self.translation.isSelectingScreen = self.captureTools.isSelecting
+            self.updateDesktopFloatingBall()
         }
-        captureTools.onCaptureActivityChanged = { [weak self] in self?.updateDesktopFloatingBall() }
         hotKey.onPress = { [weak self] in self?.performShortcut($0) }
         for action in HotKeyAction.allCases {
             do { try hotKey.register(action, shortcut: settings.shortcut(for: action)) }
@@ -405,7 +401,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func windowDidResignKey(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === panel {
-            if notePreviewWindow?.isVisible == true { return }
+            if captureTools.isSelecting || notePreviewWindow?.isVisible == true { return }
             quickWeb?.flushPendingNote()
             window.makeFirstResponder(nil)
             if !isPinned, store.flush() {
@@ -924,9 +920,10 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func performShortcut(_ action: HotKeyAction, sourceApplication: NSRunningApplication? = nil) {
+        guard action == .screenshot || !captureTools.isSelecting else { return }
         switch action {
         case .quickPanel: toggleQuickPanel()
-        case .screenshot: captureTools.begin(returnTo: previousApplication)
+        case .screenshot: captureTools.begin()
         case .pinClipboard: captureTools.pinClipboard()
         case .restorePin: captureTools.restoreLastPin()
         case .translateInput, .translateClipboard, .translateSelection:
@@ -957,7 +954,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 let ball = DesktopFloatingBall(defaults: settings.defaults)
                 ball.applyWorkspaceTheme(settings.workspaceTheme)
                 ball.onAction = { [weak self] in self?.performShortcut($0) }
-                ball.canDelayCapture = { [weak self] in self?.captureTools.canStartCapture == true }
+                ball.canDelayCapture = { [weak self] in self?.captureTools.isCapturing == false }
                 ball.onDrop = { [weak self] in self?.captureTools.pinDrop($0) == true }
                 floatingBall = ball
             }
@@ -1067,6 +1064,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.button?.toolTip = "ZaFe · \(settings.hotKeyLabel)"
             statusItem = item
             controller.statusItem = item
+            controller.onSelectionStart = { [weak self] in
+                self?.statusDragTracking?.cancel()
+                self?.hideStatusDropPanel()
+            }
             controller.captureTools.restoreOpenPins()
             controller.updateDesktopFloatingBall()
             item.button?.window?.delegate = self
@@ -1130,6 +1131,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func showStatusDropPanel(below anchor: NSRect, in visible: NSRect) {
+        guard controller?.captureTools.isSelecting != true else { return }
         let panel = statusDropPanel ?? StatusDropPanel()
         panel.applyWorkspaceTheme(controller?.settings.workspaceTheme ?? .native)
         panel.delegate = self
@@ -1244,6 +1246,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if controller?.captureTools.isSelecting == true {
+            return menuItem.action == #selector(quit) ||
+                (menuItem.action == #selector(captureCommand(_:)) && menuItem.tag == Int(HotKeyAction.screenshot.rawValue))
+        }
         if menuItem.action == #selector(toggleDockIcon) {
             menuItem.state = NSApp.activationPolicy() == .regular ? .on : .off
         }
@@ -1256,9 +1262,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             menuItem.state = controller.settings.desktopFloatingBallEnabled ? .on : .off
         }
         if menuItem.action == #selector(captureCommand(_:)) || menuItem.action == #selector(translationCommand(_:)),
-           let action = HotKeyAction(rawValue: UInt32(menuItem.tag)),
-           let shortcut = controller?.hotKey.registeredShortcut(for: action) {
-            shortcut.apply(to: menuItem)
+           let action = HotKeyAction(rawValue: UInt32(menuItem.tag)), let controller {
+            controller.hotKey.registeredShortcut(for: action)?.apply(to: menuItem)
+            if action == .screenshot { return !controller.captureTools.isCapturing }
         }
         return true
     }
@@ -1267,7 +1273,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem?.button,
            let menu = NSApp.mainMenu?.items.first?.submenu {
             statusMenuSource = NSWorkspace.shared.frontmostApplication
-            defer { statusMenuSource = nil }
+            controller?.captureTools.trackingMenu = menu
+            let timer = controller?.hotKey.trackScreenshotDuringMenu()
+            defer {
+                timer?.invalidate()
+                controller?.captureTools.trackingMenu = nil
+                statusMenuSource = nil
+            }
             NSMenu.popUpContextMenu(menu, with: NSApp.currentEvent!, for: button)
         } else { controller?.toggleQuickPanel() }
     }
@@ -1291,7 +1303,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func newNote() { controller?.newNoteFromMenu() }
     @objc private func addFiles() { controller?.addFilesFromMenu() }
     @objc private func captureCommand(_ sender: NSMenuItem) {
-        if let action = HotKeyAction(rawValue: UInt32(sender.tag)) { controller?.performShortcut(action) }
+        guard let action = HotKeyAction(rawValue: UInt32(sender.tag)) else { return }
+        if action == .screenshot, NSApp.currentEvent?.type != .keyDown {
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                MainActor.assumeIsolated { self?.controller?.performShortcut(.screenshot) }
+            }
+        } else {
+            controller?.performShortcut(action)
+        }
     }
     @objc private func translationCommand(_ sender: NSMenuItem) {
         guard let action = HotKeyAction(rawValue: UInt32(sender.tag)) else { return }

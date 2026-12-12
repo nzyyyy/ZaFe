@@ -14,6 +14,11 @@ final class TranslationController: NSObject, NSWindowDelegate {
     let settings: AppSettings
     private(set) var issue: Issue?
     private var collapsedRuns: [TranslationEngineID: UUID] = [:]
+    @ObservationIgnored var isSelectingScreen = false {
+        didSet {
+            if isSelectingScreen { selectionTask?.cancel() }
+        }
+    }
     var isPinned = false
     @ObservationIgnored var onManageEngines: (() -> Void)?
     @ObservationIgnored private let clipboard: ClipboardMonitor
@@ -28,8 +33,12 @@ final class TranslationController: NSObject, NSWindowDelegate {
     @ObservationIgnored private var resizeTask: Task<Void, Never>?
     @ObservationIgnored private var hasPresented = false
 
+    @ObservationIgnored var requestSelectionAccess: () -> Bool = {
+        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
     enum Issue {
-        case clipboardEmpty, clipboardDenied, accessibility
+        case clipboardEmpty, clipboardDenied
     }
 
     init(settings: AppSettings, clipboard: ClipboardMonitor, model: TranslationModel = TranslationModel()) {
@@ -70,8 +79,8 @@ final class TranslationController: NSObject, NSWindowDelegate {
                 present(origin, issue: .clipboardDenied, menuAnchor: menuAnchor, pointer: pointer)
             }
         case .selection:
-            guard AXIsProcessTrusted() else {
-                present(origin, issue: .accessibility, pointer: pointer)
+            guard requestSelectionAccess() else {
+                dismiss(returnFocus: false)
                 return
             }
             guard let application, !application.isTerminated else {
@@ -221,7 +230,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) {
         guard let panel, notification.object as? NSWindow === panel,
-              panel.isVisible, !isPinned, panel.attachedSheet == nil else { return }
+              panel.isVisible, !isSelectingScreen, !isPinned, panel.attachedSheet == nil else { return }
         dismiss(returnFocus: false)
     }
 
@@ -229,7 +238,6 @@ final class TranslationController: NSObject, NSWindowDelegate {
                          menuAnchor: CGRect? = nil, pointer: CGPoint) {
         resizeTask?.cancel()
         resizeTask = nil
-        let wasCompact = self.issue == .accessibility
         self.issue = issue
         if origin == .input, hasPresented {
             model.resume(preferences: settings.translationLanguagePreferences)
@@ -261,23 +269,12 @@ final class TranslationController: NSObject, NSWindowDelegate {
             panel = window
         }
         guard let panel else { return }
-        let compact = issue == .accessibility
-        if panel.isVisible {
-            if compact != wasCompact, let screen = panel.screen {
-                let available = screen.visibleFrame.insetBy(dx: 8, dy: 8)
-                let width = min(compact ? 334 : 510, available.width)
-                let height = compact ? 270 : Self.normalPanelHeight
-                var frame = Self.frame(for: panel.frame, visible: screen.visibleFrame, height: height)
-                frame.size.width = width
-                frame.origin.x = min(max(frame.minX, available.minX), available.maxX - width)
-                panel.setFrame(frame, display: true)
-            }
-        } else {
+        if !panel.isVisible {
             let point = menuAnchor.map { CGPoint(x: $0.midX, y: $0.midY) } ?? pointer
             let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
             if let screen {
                 panel.setFrame(Self.frame(in: screen.visibleFrame, anchor: menuAnchor,
-                                          pointer: point, compact: compact), display: true)
+                                          pointer: point), display: true)
             } else { panel.center() }
         }
         web?.prepare()
@@ -286,10 +283,10 @@ final class TranslationController: NSObject, NSWindowDelegate {
         panel.makeFirstResponder(nil)
     }
 
-    static func frame(in visible: CGRect, anchor: CGRect?, pointer: CGPoint, compact: Bool) -> CGRect {
+    static func frame(in visible: CGRect, anchor: CGRect?, pointer: CGPoint) -> CGRect {
         let available = visible.insetBy(dx: 8, dy: 8)
-        let width = min(compact ? 334 : 510, available.width)
-        let height = min(compact ? 270 : normalPanelHeight, available.height)
+        let width = min(510, available.width)
+        let height = min(normalPanelHeight, available.height)
         let x = (anchor?.midX ?? pointer.x) - width / 2
         let below = (anchor?.minY ?? pointer.y) - height - 8
         let y = anchor.flatMap { below < available.minY ? $0.maxY + 8 : nil } ?? below
@@ -342,15 +339,7 @@ private struct TranslationPanelView: View {
         VStack(spacing: 0) {
             header
             WorkspaceDivider()
-            switch controller.issue {
-            case .accessibility:
-                notice("允许 ZaFe 读取选中的文字", "划词翻译需要 macOS 辅助功能授权。", "打开系统设置") {
-                    controller.dismiss(returnFocus: false)
-                    TranslationController.openAccessibilitySettings()
-                }
-            default:
-                editor
-            }
+            editor
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.quickPanelHover, true)
@@ -390,15 +379,13 @@ private struct TranslationPanelView: View {
             Divider().frame(height: 16)
             Text("翻译").font(theme.titleFont(14)).foregroundStyle(theme.chromeInk).accessibilityAddTraits(.isHeader)
             Spacer()
-            if controller.issue != .accessibility {
-                Text(entries.isEmpty ? "未启用引擎" : "\(entries.count) 个引擎")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("管理翻译引擎", systemImage: "slider.horizontal.3") { showEngineSettings = true }
-                    .labelStyle(.iconOnly)
-                    .help("管理翻译引擎")
-                    .accessibilityLabel("管理翻译引擎")
-                    .modifier(PanelHover())
-            }
+            Text(entries.isEmpty ? "未启用引擎" : "\(entries.count) 个引擎")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("管理翻译引擎", systemImage: "slider.horizontal.3") { showEngineSettings = true }
+                .labelStyle(.iconOnly)
+                .help("管理翻译引擎")
+                .accessibilityLabel("管理翻译引擎")
+                .modifier(PanelHover())
             Button { controller.isPinned.toggle() } label: {
                 Image(systemName: controller.isPinned ? "pin.fill" : "pin")
                     .foregroundStyle(controller.isPinned ? .primary : .secondary)
@@ -558,14 +545,6 @@ private struct TranslationPanelView: View {
                     .help(first.map { "用 \($0.title) 翻译（⌘↩）" } ?? "未启用翻译引擎")
             }.font(.caption).padding(.horizontal, 16).frame(height: 42)
         }
-    }
-
-    private func notice(_ title: String, _ detail: String, _ button: String, action: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
-            Text(detail).font(.callout).foregroundStyle(.secondary)
-            HStack { Spacer(); Button(button, action: action).controlSize(.small) }
-        }.padding(.horizontal, 16).padding(.top, 12)
     }
 }
 

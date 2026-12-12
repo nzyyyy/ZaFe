@@ -115,7 +115,7 @@ const state = {
  dropActive:false, ballExpanded:false, ballCountdown:0, pinType:'image', pinScale:100, pinOpacity:100, pinPass:false, pinMenu:false, pinClosed:false,
  mode:'window', tool:'', options:false, markBounds:null, area:null, markColor:'#ed706c', markThickness:3, annotationTab:'tools', hiddenTools:[],
  ocrText:ocrSource, ocrState:'ready', recordPhase:'ready', recordSeconds:0, mic:false, systemAudio:true, showClicks:false, playing:false, playSeconds:4, trimStart:0, trimEnd:23, lastExport:'',
- translationMode:'input', translationText:'Release checklist', language:'简体中文', sourceLanguage:'自动检测', translationPinned:false, translationPermission:true, englishProviders:false,
+ translationMode:'input', translationText:'Release checklist', language:'简体中文', sourceLanguage:'自动检测', translationPinned:false, englishProviders:false,
  engines:[], enginesSelected:null, enginesShortcut:'',
  openedEngines:['youdao'], runs:{youdao:'done'}, chosenEngine:'youdao', engineResultLayout:'stack', settingsTab:'general',
  engines:[{id:'apple',name:'Apple 翻译',tag:'A',enabled:true},{id:'youdao',name:'有道词典',tag:'有',enabled:true},{id:'deepl',name:'DeepL',tag:'D',enabled:true},{id:'model',name:'本地演示模型',tag:'AI',enabled:true,protocol:'OpenAI Chat Completions',address:'https://example.invalid/v1',model:'sample-model'}],
@@ -684,12 +684,6 @@ function translationEngineCards(){
  <span class="engine-icon">${esc(engine.tag)}</span><b>${esc(engine.title)}</b><small>${esc(translationEngineStatus(engine))}</small>${i(engine.expanded?'down':'arrow')}</button>
  ${engine.expanded?translationEngineResult(engine):''}</div>`).join('');
 }
-function translationIssueNotice(){
- const issue=state.translationIssue;
- if(issue==='accessibility')return empty('shield','允许读取当前选中的文字','划词翻译需要 macOS 辅助功能授权。你也可以切换成输入或剪贴板翻译。',
-   button('打开系统设置','shield','translate-accessibility','','primary'));
- return '';
-}
 function translationClipboardHint(){
  if(state.translationText)return '';
  if(state.translationIssue==='clipboardDenied')return '<div class="hint">剪贴板读取被拒绝。可按 ⌘V 手动粘贴。</div>';
@@ -700,21 +694,15 @@ function translationStatus(){
  return status('<kbd>⌘↩</kbd> 使用首个可用引擎','','translation-status');
 }
 function translation(){
- const issue=state.translationIssue;
  const modes=`<div class="actions" style="margin-bottom:9px">${[['input','输入翻译'],['clipboard','剪贴板翻译'],['selection','划词翻译']].map(([id,text])=>switchButton(text,'','translate-mode',id,state.translationMode)).join('')}</div>`;
  const header=windowBar('翻译','language',
   button('管理引擎','sliders','manage-engines','','icon-btn')+
   button('置于前台','pin','translation-pin','','icon-btn',state.translationPinned)+
   button('关闭','close','translation-close','','icon-btn ghost'));
- let body;
- if(issue==='accessibility'){
-  body=modes+translationIssueNotice();
- } else {
-  body=`${modes}<textarea class="translate-source" aria-label="原文" data-field="translationText" spellcheck="false" placeholder="输入要翻译的文字">${esc(state.translationText)}</textarea>
+ const body=`${modes}<textarea class="translate-source" aria-label="原文" data-field="translationText" spellcheck="false" placeholder="输入要翻译的文字">${esc(state.translationText)}</textarea>
    <div class="translate-lang"><select class="form-select" data-field="sourceLanguage" aria-label="源语言"><option selected>${esc(state.translationSourceLabel||'自动检测')}</option></select>${i('arrow')}<select class="form-select" data-field="targetLanguage" aria-label="目标语言"><option selected>${esc(state.translationTargetLabel||'简体中文')}</option></select><span class="space"></span>${button('翻译','language','translate-first','','mini-btn primary',undefined,!state.translationCanTranslate||!(state.translationEngines||[]).length)}</div>
    ${translationClipboardHint()}
    <div id="translation-engines">${translationEngineCards()}</div>`;
- }
  return `<div class="window translate-window">${header}<div class="translate-main">${body}</div>${translationStatus()}</div>`;
 }
 function applyTranslationSnapshot(snapshot){

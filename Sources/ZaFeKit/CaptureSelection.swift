@@ -60,7 +60,8 @@ final class CapturePanel: NSPanel {
 
 enum AccessibilityHitTest {
     static func ancestors(at point: CGPoint, in window: CaptureWindow) -> [CGRect] {
-        guard AXIsProcessTrusted() else { return [] }
+        // Our own topmost AX element is now the full-screen selection panel.
+        guard window.processID != ProcessInfo.processInfo.processIdentifier, AXIsProcessTrusted() else { return [] }
         // Scope hit-testing to the window owner so the selection overlay cannot intercept it.
         let application = AXUIElementCreateApplication(window.processID)
         AXUIElementSetMessagingTimeout(application, 0.12)

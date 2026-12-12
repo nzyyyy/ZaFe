@@ -90,8 +90,10 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
                 await pushSnapshot()
                 window.alphaValue = 1
                 window.ignoresMouseEvents = false
-                window.makeKeyAndOrderFront(nil)
-                window.makeFirstResponder(host.webView)
+                if !controller.captureTools.isSelecting {
+                    window.makeKeyAndOrderFront(nil)
+                    window.makeFirstResponder(host.webView)
+                }
             } catch {
                 isLoading = false
                 window.orderOut(nil)

@@ -270,7 +270,6 @@ const actions = {
   'translation-close': () => post('closeTranslation'),
   'translate-source-language': () => post('chooseSourceLanguage'),
   'translate-target-language': () => post('chooseTargetLanguage'),
-  'translate-accessibility': () => post('openAccessibilitySettings'),
   'translate-pronounce': value => {
     const [word, language] = value.split('|');
     post('pronounce', { word, language });
