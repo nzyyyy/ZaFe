@@ -281,6 +281,7 @@ final class AppSettings {
     var hotKeyLabel: String { didSet { defaults.set(hotKeyLabel, forKey: "hotKeyLabel") } }
     var workspaceLayout: WorkspaceLayout { didSet { defaults.set(workspaceLayout.rawValue, forKey: "workspaceLayout") } }
     var workspaceTheme: WorkspaceTheme { didSet { defaults.set(workspaceTheme.rawValue, forKey: "workspaceTheme") } }
+    var showInDock: Bool { didSet { defaults.set(showInDock, forKey: "showInDock") } }
     var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
     var smartSelectionEnabled: Bool { didSet { defaults.set(smartSelectionEnabled, forKey: "smartSelectionEnabled") } }
     var translationTarget: String { didSet { defaults.set(translationTarget, forKey: "translationTarget") } }
@@ -300,6 +301,7 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        showInDock = defaults.bool(forKey: "showInDock")
         desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")
         smartSelectionEnabled = defaults.object(forKey: "smartSelectionEnabled") as? Bool ?? true
         translationTarget = defaults.string(forKey: "translationTarget") ?? "auto"

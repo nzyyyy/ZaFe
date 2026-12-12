@@ -918,6 +918,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         do {
             try hotKey.register(action, shortcut: combination)
             settings.setShortcut(combination, for: action)
+            NSApp?.mainMenu?.items.first?.submenu?.update()
             return true
         } catch { store.notify(error.localizedDescription); return false }
     }
@@ -1074,6 +1075,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 MainActor.assumeIsolated { self?.trackStatusDrag() }
             }
             installMenu()
+            if settings.showInDock {
+                NSApp.setActivationPolicy(.regular)
+            }
         } catch {
             let alert = NSAlert()
             alert.messageText = "无法打开 ZaFe 资料库"
@@ -1222,6 +1226,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let appearanceItem = NSMenuItem(title: "界面主题", action: nil, keyEquivalent: "")
         appearanceItem.submenu = appearance
         app.addItem(appearanceItem)
+        add("在 Dock 中显示", #selector(toggleDockIcon))
         add("设置…", #selector(showSettings), key: ",")
         app.addItem(.separator())
         add("退出 ZaFe", #selector(quit), key: "q")
@@ -1239,6 +1244,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleDockIcon) {
+            menuItem.state = NSApp.activationPolicy() == .regular ? .on : .off
+        }
         if menuItem.action == #selector(selectWorkspaceTheme(_:)) {
             guard let controller, let raw = menuItem.representedObject as? String else { return false }
             menuItem.state = controller.settings.workspaceTheme.rawValue == raw ? .on : .off
@@ -1247,10 +1255,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             guard let controller else { return false }
             menuItem.state = controller.settings.desktopFloatingBallEnabled ? .on : .off
         }
-        if menuItem.action == #selector(translationCommand(_:)), let controller,
-           let action = HotKeyAction(rawValue: UInt32(menuItem.tag)) {
-            let suffix = controller.hotKey.registeredShortcut(for: action).map { "    \($0.label)" } ?? ""
-            menuItem.title = action.title + suffix
+        if menuItem.action == #selector(captureCommand(_:)) || menuItem.action == #selector(translationCommand(_:)),
+           let action = HotKeyAction(rawValue: UInt32(menuItem.tag)),
+           let shortcut = controller?.hotKey.registeredShortcut(for: action) {
+            shortcut.apply(to: menuItem)
         }
         return true
     }
@@ -1264,6 +1272,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         } else { controller?.toggleQuickPanel() }
     }
     @objc private func showManager() { controller?.showManager() }
+    @objc private func toggleDockIcon() {
+        let show = NSApp.activationPolicy() != .regular
+        if NSApp.setActivationPolicy(show ? .regular : .accessory) {
+            controller?.settings.showInDock = show
+        }
+    }
     @objc private func selectWorkspaceTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let theme = WorkspaceTheme(rawValue: raw) else { return }
         controller?.changeWorkspaceTheme(theme)

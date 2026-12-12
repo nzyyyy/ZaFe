@@ -121,6 +121,21 @@ struct HotKeyCombination: Codable, Equatable {
 
     func matches(_ other: Self) -> Bool { code == other.code && modifiers == other.modifiers }
 
+    @MainActor
+    func apply(to item: NSMenuItem) {
+        // Resolve the unmodified key using the keyboard layout, without posting the event.
+        guard let key = CGKeyCode(exactly: code),
+              let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true) else { return }
+        event.flags = []
+        item.keyEquivalent = NSEvent(cgEvent: event)?.charactersIgnoringModifiers ?? ""
+        var flags: NSEvent.ModifierFlags = []
+        if modifiers & UInt32(controlKey) != 0 { flags.insert(.control) }
+        if modifiers & UInt32(optionKey) != 0 { flags.insert(.option) }
+        if modifiers & UInt32(shiftKey) != 0 { flags.insert(.shift) }
+        if modifiers & UInt32(cmdKey) != 0 { flags.insert(.command) }
+        item.keyEquivalentModifierMask = flags
+    }
+
     init?(event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard !flags.intersection([.control, .option, .command]).isEmpty,

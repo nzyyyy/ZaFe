@@ -51,6 +51,32 @@ struct LibraryTests {
         #expect(store.records.map(\.id) == [favorite.id])
     }
 
+    @Test func statusMenuUsesNativeShortcutColumn() {
+        let item = NSMenuItem()
+        for (index, action) in (HotKeyAction.captureActions + HotKeyAction.translationActions).enumerated() {
+            item.title = action.title
+            action.defaultShortcut.apply(to: item)
+            #expect(item.title == action.title)
+            #expect(item.keyEquivalent == String(index + 1))
+            #expect(item.keyEquivalentModifierMask == .option)
+        }
+        HotKeyCombination(code: UInt32(kVK_F10), modifiers: UInt32(controlKey | shiftKey | cmdKey),
+                          label: "⌃⇧⌘F10").apply(to: item)
+        #expect(item.keyEquivalent == "\u{F70D}")
+        #expect(item.keyEquivalentModifierMask == [.control, .shift, .command])
+    }
+
+    @Test func dockIconDefaultsToHiddenAndPersistsChanges() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(!settings.showInDock)
+        settings.showInDock = true
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.showInDock)
+        reloaded.showInDock = false
+        #expect(!AppSettings(defaults: defaults).showInDock)
+    }
+
     @Test func captureShortcutPersistsIndependentlyFromQuickPanel() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
