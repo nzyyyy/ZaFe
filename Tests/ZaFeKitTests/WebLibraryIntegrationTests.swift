@@ -8,7 +8,7 @@ struct WebLibraryIntegrationTests {
     @Test func rendersRealRecordsAndSavesSimpleNoteEdits() async throws {
         let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
-        let text = try environment.store.capture(.text("网页列表标题"))
+        let text = try environment.store.capture(.text("网页列表标题\n第二行正文"))
         let note = try #require(environment.store.newNote())
         environment.store.updateNote(note, title: "网页便签", body: "原始正文")
         environment.controller.mainFilter = .all
@@ -52,7 +52,8 @@ struct WebLibraryIntegrationTests {
         """)
         let selected = try await waitForBool(webView, script: """
         window.latestLibraryUpdate?.selection === '\(text.id.uuidString)' &&
-          document.getElementById('record-detail').textContent.includes('网页列表标题');
+          document.querySelector('.record-row[data-record="\(text.id.uuidString)"] .row-summary')?.textContent === '第二行正文' &&
+          document.querySelector('#record-detail .detail-content')?.textContent === '网页列表标题\\n第二行正文';
         """)
         #expect(selected)
         #expect(text.kind == .text)

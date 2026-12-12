@@ -259,8 +259,9 @@ function detail(record,quick=false) {
   }
  }
  else content=`<p>${esc(record.body)}</p>`;
+ const header=record.type==='text'?'':`${titleMarkup}<small>${esc(record.type==='note'&&!record.trash?'更新于 '+record.when:record.summary)}</small>`;
  return `<section class="detail"><div class="detail-top"><span class="chip"${record.type==='file'?' title="仅保存文件引用" aria-description="仅保存文件引用"':''}>${i(icon)} ${title}${record.trash?' · 最近删除':''}</span>${actions}</div>
- <div class="detail-content">${titleMarkup}<small>${esc(record.type==='note'&&!record.trash?'更新于 '+record.when:record.summary)}</small>${content}</div>
+ <div class="detail-content">${header}${content}</div>
  ${record.trash || record.type!=='note'?`<footer class="detail-foot">${record.trash?'保留至 '+esc(record.retainUntil):esc(record.when)}</footer>`:''}
  ${!quick&&state.multi.length?status(`${state.multi.length} 项已选`,state.filter==='trash'?button('批量恢复','refresh','bulk-restore','','mini-btn')+button('彻底删除…','trash','bulk-delete','','mini-btn danger'):button('批量收藏','star','bulk-star','','mini-btn')+button('删除所选…','trash','bulk-delete','','mini-btn danger')):''}</section>`;
 }
