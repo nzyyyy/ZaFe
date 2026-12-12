@@ -824,7 +824,7 @@ struct LibraryTests {
         #expect(controller.translation.model.origin == .input)
         #expect(controller.translation.model.text == "Original text")
         #expect(pasteboard.string(forType: .string) == "Original text")
-        let focused = try await waitForWeb(webView, script: "document.activeElement?.matches('[data-field=\"translationText\"]') ?? false")
+        let focused = try await waitForBool(webView, attempts: 200, script: "document.activeElement?.matches('[data-field=\"translationText\"]') ?? false")
         #expect(focused)
         let caret = try? await webView.evaluateJavaScript("""
         (() => { const el = document.querySelector('[data-field="translationText"]');
@@ -1365,30 +1365,38 @@ struct LibraryTests {
         let bindings = GlobalHotKey()
         let probe = GlobalHotKey()
         defer { bindings.stop(); probe.stop() }
-        let first = HotKeyCombination(code: 79, modifiers: 6912, label: "F18")
-        let second = HotKeyCombination(code: 80, modifiers: 6912, label: "F19")
-        try bindings.register(.quickPanel, shortcut: first)
-        try bindings.register(.screenshot, shortcut: second)
-        #expect(throws: (any Error).self) { try bindings.register(.screenshot, shortcut: first) }
-        #expect(throws: (any Error).self) { try probe.register(.pinClipboard, shortcut: second) }
+        let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        var candidates = [kVK_F18, kVK_F19, kVK_F20, kVK_F17, kVK_F16, kVK_F15, kVK_F14, kVK_F13].makeIterator()
+        func isConflict(_ error: Error) -> Bool {
+            let error = error as NSError
+            return error.domain == "ZaFe.HotKey" && error.code == Int(eventHotKeyExistsErr)
+        }
+        func registerAvailable(_ action: HotKeyAction) throws -> HotKeyCombination {
+            while let code = candidates.next() {
+                let shortcut = HotKeyCombination(code: UInt32(code), modifiers: modifiers, label: "Test-\(code)")
+                do {
+                    try bindings.register(action, shortcut: shortcut)
+                    return shortcut
+                } catch where isConflict(error) { continue }
+            }
+            throw NSError(domain: "ZaFe.HotKey", code: Int(eventHotKeyExistsErr),
+                          userInfo: [NSLocalizedDescriptionKey: "测试需要两个可用的 ⌃⌥⇧⌘F13–F20 快捷键"])
+        }
+
+        let first = try registerAvailable(.quickPanel)
+        let second = try registerAvailable(.screenshot)
+        #expect { try bindings.register(.screenshot, shortcut: first) } throws: { isConflict($0) }
+        #expect(bindings.registeredShortcut(for: .screenshot) == second)
+        #expect { try probe.register(.pinClipboard, shortcut: second) } throws: { isConflict($0) }
         bindings.stop()
         try probe.register(.pinClipboard, shortcut: second)
     }
 
-    @Test func hotKeyRecorderUsesStandardButtonActionAndDoesNotPostKeyboardEvents() throws {
-        let button = RecorderButton(frame: .zero)
-        button.label = "⌃⌥Space"
-        var captured: HotKeyCombination?
-        button.onChange = { captured = $0; return true }
-        button.performClick(nil)
-        #expect(button.recording)
-        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: 0,
-                                                windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
-        button.keyDown(with: event)
-        #expect(captured?.code == 49)
-        #expect(captured?.modifiers == 6144)
-        #expect(captured?.label == "⌃⌥Space")
-        #expect(!button.recording)
+    @Test func quickPanelDefaultsToControlOptionSpace() {
+        let shortcut = HotKeyAction.quickPanel.defaultShortcut
+        #expect(shortcut.code == 49)
+        #expect(shortcut.modifiers == 6144)
+        #expect(shortcut.label == "⌃⌥Space")
     }
 
     @Test func rowPresentationAvoidsDuplicateTitlesAndUsesDeletionLabels() throws {
@@ -2019,31 +2027,5 @@ struct LibraryTests {
         #expect(image.pixelWidth == 4)
         #expect(image.pixelHeight == 2)
         #expect(image.image.width > image.image.height)
-    }
-
-    private func findWebView(in view: NSView?) -> WKWebView? {
-        guard let view else { return nil }
-        if let webView = view as? WKWebView { return webView }
-        for subview in view.subviews {
-            if let webView = findWebView(in: subview) { return webView }
-        }
-        return nil
-    }
-
-    private func waitForWeb(_ webView: WKWebView, script: String) async throws -> Bool {
-        for _ in 0..<200 {
-            if let value = try? await webView.evaluateJavaScript(script), (value as? Bool) == true {
-                return true
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        return false
-    }
-
-    private func samplePNG() throws -> Data {
-        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
-                                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 8, bitsPerPixel: 32))
-        rep.bitmapData?.initialize(repeating: 255, count: 16)
-        return try #require(rep.representation(using: .png, properties: [:]))
     }
 }

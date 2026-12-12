@@ -190,14 +190,4 @@ struct WebLibrarySnapshotTests {
         try await send(selection: first.id, query: "first")
         #expect(sent == [false, true, true, false, false, false])
     }
-
-    private func samplePNG() throws -> Data {
-        let representation = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8,
-            samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 8, bitsPerPixel: 32
-        ))
-        representation.bitmapData?.initialize(repeating: 255, count: 16)
-        return try #require(representation.representation(using: .png, properties: [:]))
-    }
 }

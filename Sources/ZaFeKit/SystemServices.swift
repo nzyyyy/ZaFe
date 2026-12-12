@@ -162,20 +162,4 @@ struct HotKeyCombination: Codable, Equatable {
         if modifiers & UInt32(cmdKey) != 0 { flags.insert(.command) }
         item.keyEquivalentModifierMask = flags
     }
-
-    init?(event: NSEvent) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard !flags.intersection([.control, .option, .command]).isEmpty,
-              ![54, 55, 56, 57, 58, 59, 60, 61, 62, 63].contains(Int(event.keyCode)) else { return nil }
-        code = UInt32(event.keyCode)
-        var modifiers: UInt32 = 0
-        var label = ""
-        if flags.contains(.control) { modifiers |= UInt32(controlKey); label += "⌃" }
-        if flags.contains(.option) { modifiers |= UInt32(optionKey); label += "⌥" }
-        if flags.contains(.shift) { modifiers |= UInt32(shiftKey); label += "⇧" }
-        if flags.contains(.command) { modifiers |= UInt32(cmdKey); label += "⌘" }
-        self.modifiers = modifiers
-        let names: [UInt16: String] = [49: "Space", 36: "Return", 48: "Tab", 51: "Delete", 123: "←", 124: "→", 125: "↓", 126: "↑"]
-        self.label = label + (names[event.keyCode] ?? event.charactersIgnoringModifiers?.uppercased() ?? "\(event.keyCode)")
-    }
 }

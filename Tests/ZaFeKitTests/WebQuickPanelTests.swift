@@ -6,7 +6,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct WebQuickPanelTests {
     @Test func quickSnapshotMapsFilterCountsAndAppearance() throws {
-        let environment = try makeEnvironment()
+        let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
         _ = try environment.store.capture(.text("alpha"))
         let note = try #require(environment.store.newNote())
@@ -32,7 +32,7 @@ struct WebQuickPanelTests {
     }
 
     @Test func opensNativeNoteEditorWindow() throws {
-        let environment = try makeEnvironment()
+        let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
         let note = try #require(environment.store.newNote())
         environment.store.updateNote(note, title: "富便签", body: "正文")
@@ -47,7 +47,7 @@ struct WebQuickPanelTests {
     }
 
     @Test func quickPanelRendersRealRecordsAndSavesSimpleNote() async throws {
-        let environment = try makeEnvironment()
+        let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
         let note = try #require(environment.store.newNote())
         environment.store.updateNote(note, title: "快捷便签", body: "快捷正文")
@@ -60,9 +60,9 @@ struct WebQuickPanelTests {
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let webView = try #require(findWebView(in: panel.contentView))
 
-        let hasText = try await waitForBool(webView, script: "document.body.textContent.includes('快捷列表文本')")
+        let hasText = try await waitForBool(webView, attempts: 240, script: "document.body.textContent.includes('快捷列表文本')")
         #expect(hasText)
-        let hasNote = try await waitForBool(webView, script: "document.body.textContent.includes('快捷便签')")
+        let hasNote = try await waitForBool(webView, attempts: 240, script: "document.body.textContent.includes('快捷便签')")
         #expect(hasNote)
         await writeDebugSnapshot(webView, name: "zafe-web-quick-list")
 
@@ -70,7 +70,7 @@ struct WebQuickPanelTests {
         [...document.querySelectorAll('.record-row')]
           .find(row => row.textContent.includes('快捷便签'))?.click();
         """)
-        let title = try await waitForString(webView, script: "document.querySelector('.note-title')?.value")
+        let title = try await waitForString(webView, attempts: 240, script: "document.querySelector('.note-title')?.value")
         #expect(title == "快捷便签")
         await writeDebugSnapshot(webView, name: "zafe-web-quick-detail")
 
@@ -86,13 +86,13 @@ struct WebQuickPanelTests {
         #expect(note.body == "快捷更新正文")
 
         environment.store.notify("测试保存失败", action: .retrySave)
-        let showsRetry = try await waitForBool(webView, script: """
+        let showsRetry = try await waitForBool(webView, attempts: 240, script: """
         document.querySelector('#quick-feedback')?.textContent.includes('测试保存失败') &&
           !!document.querySelector('[data-act="quick-notice-action"]')
         """)
         try #require(showsRetry)
         _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"quick-notice-action\"]').click()")
-        let retryClearsNotice = try await waitForBool(webView, script: """
+        let retryClearsNotice = try await waitForBool(webView, attempts: 240, script: """
         !document.querySelector('#quick-feedback')?.textContent.includes('测试保存失败')
         """)
         #expect(retryClearsNotice)
@@ -108,7 +108,7 @@ struct WebQuickPanelTests {
     }
 
     @Test func firstPresentationWaitsForRecordsAndMouseDoesNotFocusFilters() async throws {
-        let environment = try makeEnvironment()
+        let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
         let controller = environment.controller
         controller.isPinned = true
@@ -128,7 +128,7 @@ struct WebQuickPanelTests {
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
 
         let webView = try #require(findWebView(in: panel.contentView))
-        let ready = try await waitForBool(webView, script: """
+        let ready = try await waitForBool(webView, attempts: 240, script: """
         document.querySelector('.record-row')?.textContent.includes('首屏记录') &&
           document.activeElement === document.getElementById('app');
         """)
@@ -175,18 +175,18 @@ struct WebQuickPanelTests {
         })();
         """)
         #expect(neutralOnMouse as? Bool == true)
-        #expect(try await waitForBool(webView, script: """
+        #expect(try await waitForBool(webView, attempts: 240, script: """
         document.querySelector('[data-act="quick-filter"][data-value="star"]').getAttribute('aria-pressed') === 'true';
         """))
 
         controller.toggleQuickPanel()
         controller.toggleQuickPanel()
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        #expect(try await waitForBool(webView, script: "document.activeElement === document.getElementById('app')"))
+        #expect(try await waitForBool(webView, attempts: 240, script: "document.activeElement === document.getElementById('app')"))
     }
 
     @Test func clearsQuickSearchAndUpdatesFocusedAppearanceWithoutListNavigation() async throws {
-        let environment = try makeEnvironment()
+        let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
         _ = try environment.store.capture(.text("快捷列表"))
         let controller = environment.controller
@@ -201,7 +201,7 @@ struct WebQuickPanelTests {
         })
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let webView = try #require(findWebView(in: panel.contentView))
-        let ready = try await waitForBool(webView, script: """
+        let ready = try await waitForBool(webView, attempts: 240, script: """
         !!document.querySelector('[data-act="clear-search"]') &&
           !!document.querySelector('#quick-controls [aria-haspopup="menu"]')
         """)
@@ -212,7 +212,7 @@ struct WebQuickPanelTests {
         """)
         #expect(compact as? Bool == true)
         _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"clear-search\"]').click()")
-        let restored = try await waitForBool(webView, script: """
+        let restored = try await waitForBool(webView, attempts: 240, script: """
         document.querySelector('.record-row')?.textContent.includes('快捷列表') &&
           document.querySelector('[data-field="quickQuery"]').value === ''
         """)
@@ -229,7 +229,7 @@ struct WebQuickPanelTests {
         #expect(controller.quickSelection == nil)
 
         controller.changeWorkspaceTheme(.paper)
-        let themeApplied = try await waitForBool(webView, script: """
+        let themeApplied = try await waitForBool(webView, attempts: 240, script: """
         document.documentElement.dataset.theme === 'paper' &&
           document.querySelector('[data-act="quick-theme-menu"]').textContent.includes('暖纸')
         """)
@@ -249,39 +249,6 @@ struct WebQuickPanelTests {
         #expect(WebQuickPanelController.themeMenuOrigin(anchor: right, menuSize: size, visibleFrame: screen).x == -140)
     }
 
-    private struct Environment {
-        let root: URL
-        let suite: String
-        let defaults: UserDefaults
-        let store: LibraryStore
-        let controller: AppController
-        let pasteboard: NSPasteboard
-
-        @MainActor func cleanUp() {
-            controller.stop()
-            pasteboard.releaseGlobally()
-            defaults.removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: root)
-        }
-    }
-
-    private func makeEnvironment() throws -> Environment {
-        _ = NSApplication.shared
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ZaFeWebQuick-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let suite = "ZaFeWebQuick-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        let settings = AppSettings(defaults: defaults)
-        let store = try LibraryStore(directory: root, settings: settings, inMemory: true)
-        let pasteboard = NSPasteboard(name: .init("ZaFeWebQuick-\(UUID().uuidString)"))
-        let controller = AppController(store: store, settings: settings, pasteboard: pasteboard)
-        controller.clipboard.stop()
-        store.clearNotice()
-        return Environment(root: root, suite: suite, defaults: defaults, store: store,
-                           controller: controller, pasteboard: pasteboard)
-    }
-
     private func waitForPanel(for controller: AppController) async throws -> QuickPanel {
         for _ in 0..<120 {
             if let panel = NSApp.windows.first(where: { $0 is QuickPanel && $0.delegate === controller }) as? QuickPanel {
@@ -290,52 +257,6 @@ struct WebQuickPanelTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         throw TestError.panelNotFound
-    }
-
-    private func findWebView(in view: NSView?) -> WKWebView? {
-        guard let view else { return nil }
-        if let webView = view as? WKWebView { return webView }
-        for subview in view.subviews {
-            if let webView = findWebView(in: subview) { return webView }
-        }
-        return nil
-    }
-
-    private func waitForString(_ webView: WKWebView, script: String) async throws -> String? {
-        for _ in 0..<240 {
-            if let value = try? await webView.evaluateJavaScript(script),
-               let string = value as? String, !string.isEmpty {
-                return string
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        return nil
-    }
-
-    private func waitForBool(_ webView: WKWebView, script: String) async throws -> Bool {
-        for _ in 0..<240 {
-            if let value = try? await webView.evaluateJavaScript(script), (value as? Bool) == true {
-                return true
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        return false
-    }
-
-    private func writeDebugSnapshot(_ webView: WKWebView, name: String) async {
-        guard ProcessInfo.processInfo.environment["ZAFE_WEB_DEBUG"] == "1" else { return }
-        let configuration = WKSnapshotConfiguration()
-        configuration.afterScreenUpdates = true
-        let image: NSImage? = await withCheckedContinuation { continuation in
-            webView.takeSnapshot(with: configuration) { image, _ in
-                continuation.resume(returning: image)
-            }
-        }
-        guard let image,
-              let tiff = image.tiffRepresentation,
-              let representation = NSBitmapImageRep(data: tiff),
-              let png = representation.representation(using: .png, properties: [:]) else { return }
-        try? png.write(to: URL(fileURLWithPath: "/tmp/\(name).png"))
     }
 
     enum TestError: Error {
