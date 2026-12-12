@@ -106,13 +106,16 @@ struct WebLibrarySnapshotTests {
         )
         #expect(filesSnapshot.filter == "file")
 
-        #expect(store.delete([file.id]))
+        #expect(filesSnapshot.records.first?.retainUntil == nil)
+        #expect(store.delete([file.id], now: now))
         let trash = store.visibleRecords(query: "", filter: .trash)
         let trashSnapshot = WebLibrarySnapshotBuilder.make(
             records: trash, filter: .trash, query: "", selection: file.id, multi: [file.id],
             trashSelection: file.id, theme: .native, layout: .columns,
             clipboard: .running, notice: nil, copiedID: nil, store: store
         )
+        let deadline = now.addingTimeInterval(7 * 86_400).formatted(date: .abbreviated, time: .omitted)
+        #expect(trashSnapshot.records.first?.retainUntil == deadline)
         #expect(trashSnapshot.filter == "trash")
         #expect(trashSnapshot.selection == file.id.uuidString)
         #expect(trashSnapshot.trashSelection == file.id.uuidString)

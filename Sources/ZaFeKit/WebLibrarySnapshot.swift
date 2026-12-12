@@ -24,6 +24,7 @@ struct WebLibrarySnapshot: Encodable, Equatable {
         let rawTitle: String?
         let summary: String
         let when: String
+        let retainUntil: String?
         let star: Bool
         let trash: Bool
         let protected: Bool
@@ -161,6 +162,9 @@ enum WebLibrarySnapshotBuilder {
             rawTitle: record.kind == .note ? record.title : nil,
             summary: summary(for: record, store: store),
             when: WebLibraryTime.string(for: record.deletedAt ?? record.touchedAt),
+            retainUntil: record.deletedAt.map {
+                $0.addingTimeInterval(Double(HistoryLimits.trashDays) * 86_400).formatted(date: .abbreviated, time: .omitted)
+            },
             star: record.isFavorite,
             trash: record.deletedAt != nil,
             protected: record.isProtected,

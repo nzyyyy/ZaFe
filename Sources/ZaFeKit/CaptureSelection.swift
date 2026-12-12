@@ -125,8 +125,9 @@ final class CaptureSelection: NSView {
     }
     private let captureDate = Date()
     var isCurrentDisplay = false { didSet { needsDisplay = true } }
+    var entryHintEnabled = true
     var showsEntryHint: Bool {
-        isCurrentDisplay && selection == nil && pendingSelection == nil && dragRect == nil
+        entryHintEnabled && isCurrentDisplay && selection == nil && pendingSelection == nil && dragRect == nil
     }
     private(set) var canvas: CaptureCanvas?
     var onSelection: (() -> Void)?

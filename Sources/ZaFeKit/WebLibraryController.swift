@@ -572,7 +572,7 @@ enum WebLibraryActionError: LocalizedError {
         switch self {
         case .invalidRequest: "操作参数无效。"
         case .missingRecord: "找不到对应的记录。"
-        case .readOnlyNote: "这条便签包含图片或附件，请在原生编辑器中修改。"
+        case .readOnlyNote: "这条便签包含图片或附件，请点“编辑便签”修改。"
         }
     }
 }

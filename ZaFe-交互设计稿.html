@@ -987,7 +987,7 @@ const select = (label, key, choices, value, classes='form-select') => `<select c
 const asPairs = choices => choices.map(item=>[item,item]);
 const windowBar = (title, icon, end='') => `<div class="titlebar"><div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div><h2>${icon?i(icon):''}${title}</h2><div class="space"></div>${end}</div>`;
 const status = (left, right='') => `<div class="status">${left}<span class="space"></span>${right}</div>`;
-const empty = (icon, title, body, buttons='') => `<div class="empty">${i(icon)}<strong>${title}</strong><p>${body}</p>${buttons ? `<div class="actions">${buttons}</div>` : ''}</div>`;
+const empty = (icon, title, body, buttons='') => `<div class="empty">${i(icon)}<strong>${title}</strong>${body?`<p>${body}</p>`:''}${buttons ? `<div class="actions">${buttons}</div>` : ''}</div>`;
 const groups = [
  ['记录与取用', [
   ['library','内容库','stack','搜索、类型筛选、便签编辑和批量操作'],
@@ -1025,8 +1025,8 @@ const records = [
  {id:5,type:'note',title:'快捷键备忘',summary:'⌥1 截图 · ⌥4 输入翻译',when:'08:54',body:'⌃⌥Space　快捷面板\n⌥1　开始截图\n⌥2　剪贴板贴图\n⌥3　恢复最近关闭的贴图\n⌥4　输入翻译\n⌥5　剪贴板翻译\n⌥6　划词翻译'},
  {id:6,type:'file',title:'录屏素材',summary:'文件夹 · 本机引用',when:'昨天',body:'~/Movies/ZaFe/录屏素材'},
  {id:7,type:'text',title:'翻译测试样例',summary:'Keep the clipboard available.',when:'昨天',body:'Keep the clipboard available after the panel closes.'},
- {id:8,type:'note',title:'旧版菜单草稿',summary:'便签 · 今天移除',when:'今天',trash:true,body:'待对照旧版菜单分组。'},
- {id:9,type:'file',title:'界面草稿-v1.pdf',summary:'文件引用 · 昨天移除',when:'昨天',trash:true,body:'~/Documents/ZaFe/界面草稿-v1.pdf'}
+ {id:8,type:'note',title:'旧版菜单草稿',summary:'便签 · 今天移除',when:'今天',trash:true,retainUntil:'12 月 19 日',body:'待对照旧版菜单分组。'},
+ {id:9,type:'file',title:'界面草稿-v1.pdf',summary:'文件引用 · 昨天移除',when:'昨天',trash:true,retainUntil:'12 月 18 日',body:'~/Documents/ZaFe/界面草稿-v1.pdf'}
 ];
 const sample = () => `<div class="sample" role="img" aria-label="模拟截图，英文发布清单中列出面板权限、屏幕捕获和更新说明"><div class="sample-top"><i></i><b>Release desk</b><span class="space"></span><span class="mono">ZAFE / RELEASE</span></div><div class="sample-grid"><div><p class="mono">FRIDAY · PRE-FLIGHT</p><h4>Release<br>checklist.</h4><p>Review the Quick Panel and system permissions.</p><p>Verify screen capture, OCR, and video export.</p></div><div class="sample-stack"><b>Before shipping</b><div>✓ Panel & permissions</div><div>✓ Capture & OCR</div><div>□ Update release notes</div></div></div></div>`;
 const ocrSource='Release checklist\nReview the Quick Panel and system permissions.\nVerify screen capture, OCR, and video export.\nUpdate the release notes.';
@@ -1073,7 +1073,11 @@ const quickItems=()=>listRecords(state.quickFilter,state.quickQuery);
 const activeRecord=()=>item(state.page==='quick'?state.quickSelection:state.selection);
 const menuRow=(label,icon,action,value='',key='')=>`<button type="button" data-act="${action}" data-value="${esc(value)}">${i(icon)}<span>${esc(label)}</span>${key?`<kbd>${esc(key)}</kbd>`:''}</button>`;
 const filterDropdown = () => select('分类','filter',filters.map(([id,title])=>[id,title]),state.filter);
+const clipboardIndicator = () => state.clipboard==='ready'
+ ? '<span class="status-light" role="img" aria-label="剪贴板记录中" title="剪贴板记录中"></span>' : '';
 const libraryTools = () => `
+ <span id="clipboard-indicator" style="display:contents">${clipboardIndicator()}</span>
+ ${goButton('快捷面板','bolt','quick','icon-btn')}
  ${button('添加文件','add','add-file','','icon-btn')}${button('新建便签','note','new-note','','icon-btn')}
  ${button('外观与布局','sliders','appearance','','icon-btn')}
  ${goButton('设置','settings','settings','icon-btn')}`;
@@ -1093,7 +1097,7 @@ function listBody(quick=false) {
  const next=filter==='note'?button('新建便签','note','new-note'):filter==='file'?button('添加文件','add','add-file'):button('查看全部','stack',quick?'quick-filter':'filter','all');
  return `<div class="list-title"><strong>${label}</strong><span>${items.length} 项</span><span class="space"></span>
  ${!quick&&filter==='trash'&&items.length?`<label><input type="checkbox" data-field="trash-all" ${items.every(record=>state.multi.includes(record.id))?'checked':''}>全选</label>`:''}</div>
- <div class="rows">${items.length?items.map(record=>renderRow(record,selection,quick)).join(''):empty(query?'search':'stack',query?'没有找到记录':filter==='trash'?'最近删除为空':'这个分类还没有记录',query?'试试其他关键词，或清除搜索。':filter==='trash'?'主动移除的可恢复内容会出现在这里。':'添加示例内容，或切换到其他分类。',query?button('清除搜索','close','clear-search'):filter==='trash'?'':next)}</div>`;
+ <div class="rows">${items.length?items.map(record=>renderRow(record,selection,quick)).join(''):empty(query?'search':'stack',query?'无匹配记录':filter==='trash'?'最近删除为空':'暂无记录',!query && filter==='all'?'添加文件、复制内容或新建便签。':'',query?button('清除搜索','close','clear-search'):filter==='trash'||filter==='all'?'':next)}</div>`;
 }
 function libraryList(quick=false) {
  const query=quick?state.quickQuery:state.query;
@@ -1103,7 +1107,7 @@ function libraryList(quick=false) {
  <div id="records-content" style="display:contents">${listBody(quick)}</div>${quick&&state.clipboard!=='ready'?clipboardNotice():''}</section>`;
 }
 function detail(record,quick=false) {
- if (!record) return `<div class="detail">${empty('dual','选择一条记录','查看记录详情，或在列表中按住 Shift / ⌘ 多选。')}</div>`;
+ if (!record) return `<div class="detail">${empty('dual','选择一条记录','')}</div>`;
  const [title,icon]=typeInfo[record.type];
  const actions=record.trash?button('恢复','refresh','restore',record.id)+button('彻底删除','trash','delete',record.id,'danger'):
  button(record.star?'取消收藏':'收藏','star','star',record.id,'icon-btn',Boolean(record.star))+
@@ -1119,15 +1123,15 @@ function detail(record,quick=false) {
   const editor=`<textarea class="note-edit" spellcheck="false" aria-label="便签正文" data-field="note-body">${body}</textarea>`;
   content=record.trash?`<p>${body}</p>`:`<div class="note-sheet" data-note-text="${body}">${editor}</div>`;
   if (record.attachment) {
-   content+=`<button class="attach" data-act="attachment" data-value="${record.id}"><span class="type-mark">${i('image')}</span><span><b>发布清单.png</b><small>图片附件 · 点击查看</small></span></button>`;
+   content+=`<button class="attach" data-act="attachment" data-value="${record.id}"><span class="type-mark">${i('image')}</span><span><b>发布清单.png</b><small>图片附件</small></span></button>`;
   }
  }
  else if(record.type==='image') content=`<div style="margin-top:13px">${sample()}</div>`;
  else if(record.type==='file') content=`<div class="attach"><span class="type-mark">${i('file')}</span><div><b>${esc(record.title)}</b><small>${esc(record.summary)}</small></div></div><div class="file-path">${esc(record.body)}</div>${record.trash?'':`<div class="actions" style="margin-top:13px">${button('打开','file','notice','模拟使用系统应用打开文件')}${button('Finder 中显示','files','notice','模拟在 Finder 中显示文件')}${button('复制路径','link','notice','已模拟复制文件路径')}</div>`}`;
  else content=`<p>${esc(record.body)}</p>`;
- return `<section class="detail"><div class="detail-top"><span class="chip">${i(icon)} ${title}${record.trash?' · 最近删除':''}</span>${actions}</div>
- <div class="detail-content">${titleMarkup}<small>${esc(record.type==='note'&&!record.trash?'自动保存 · 更新于 '+record.when:record.summary)}</small>${content}</div>
- <footer class="detail-foot">${record.trash?'移除后保留 7 天':esc(record.when)}<span class="space"></span>${record.type==='note'?'本机便签':record.type==='file'?'仅保存文件引用':''}</footer>
+ return `<section class="detail"><div class="detail-top"><span class="chip"${record.type==='file'?' title="仅保存文件引用" aria-description="仅保存文件引用"':''}>${i(icon)} ${title}${record.trash?' · 最近删除':''}</span>${actions}</div>
+ <div class="detail-content">${titleMarkup}<small>${esc(record.type==='note'&&!record.trash?'更新于 '+record.when:record.summary)}</small>${content}</div>
+ ${record.trash || record.type!=='note'?`<footer class="detail-foot">${record.trash?'保留至 '+esc(record.retainUntil):esc(record.when)}</footer>`:''}
  ${!quick&&state.multi.length?status(`${state.multi.length} 项已选`,state.filter==='trash'?button('批量恢复','refresh','bulk-restore','','mini-btn')+button('彻底删除…','trash','bulk-delete','','mini-btn danger'):button('批量收藏','star','bulk-star','','mini-btn')+button('删除所选…','trash','bulk-delete','','mini-btn danger')):''}</section>`;
 }
 function clipboardNotice(){
@@ -1136,10 +1140,10 @@ function clipboardNotice(){
 }
 function library(){
  const items=libraryItems(), record=items.find(record=>record.id===state.selection);
- const rail=`<aside class="rail"><div class="section-label">内容库</div>${filters.map(([id,label,icon])=>`<button aria-pressed="${state.filter===id}" data-act="filter" data-value="${id}">${i(icon)}${label}</button>`).join('')}<span class="space"></span><div class="rail-foot">${i('shield')} 仅在本机</div></aside>`;
+ const rail=`<aside class="rail"><div class="section-label">内容库</div>${filters.map(([id,label,icon])=>`<button aria-pressed="${state.filter===id}" data-act="filter" data-value="${id}">${i(icon)}${label}</button>`).join('')}</aside>`;
  return `<div class="window library-window">${windowBar('ZaFe · 内容库','stack',libraryTools())}
  <div class="work layout-${state.layout}">${state.layout==='columns'?rail:''}${libraryList()}<div id="record-detail" style="display:contents">${detail(record)}</div></div>
- ${state.clipboard==='ready'?status('<span class="status-light"></span> 剪贴板记录中',`<span class="mono">⌘ / Shift 多选</span>${button('快捷面板','bolt','go','quick','mini-btn ghost')}`):clipboardNotice()}</div>`;
+ ${state.clipboard==='ready'?'':clipboardNotice()}</div>`;
 }
 function quick(){
  return `<div class="window quick-window" ${state.theme==='native'&&!state.reduceTransparency?`style="background:rgba(246,248,255,${(1-state.transparency*.0015).toFixed(2)})"`:state.reduceTransparency?'style="background:var(--canvas)"':''}>
@@ -1149,7 +1153,7 @@ function quick(){
  ${state.theme==='native'?formRow('通透度',`<label class="actions"><input aria-label="通透度" type="range" min="0" max="100" data-field="transparency" value="${state.transparency}" ${state.reduceTransparency?'disabled':''}><output id="transparency-value">${state.transparency}%</output></label>`):''}
  ${formRow('模拟减少透明度',toggle('reduceTransparency',state.reduceTransparency,'模拟减少透明度'))}</div>`:''}
  ${state.quickDetail?detail(item(state.quickSelection),true):libraryList(true)}
- ${status(`<kbd>${esc(state.preferences.hotkey)}</kbd>`,button('添加文件','add','add-file','','icon-btn ghost')+button('新建便签','note','new-note','','icon-btn ghost')+goButton('设置','settings','settings','icon-btn ghost'))}</div>`;
+ ${status('',button('添加文件','add','add-file','','icon-btn ghost')+button('新建便签','note','new-note','','icon-btn ghost')+goButton('设置','settings','settings','icon-btn ghost'))}</div>`;
 }
 function preview(){
  const isImage=state.previewType==='image'||state.previewType==='attachment';
@@ -1165,7 +1169,7 @@ function nativeMenu(){
  ${menuRow('设置…','settings','go','settings','⌘,')}${menuRow('退出 ZaFe','close','notice','已进入模拟退出状态')}</div>`;
 }
 function dropPanel(){
- return `<div class="drop-pop" data-active="${state.dropActive}" id="drop-zone">${i('drop')}<strong>${state.dropActive?'松手添加文件引用':'拖到这里添加文件'}</strong><small>ZaFe-Release-Notes.pdf · PDF</small>${button(state.dropActive?'模拟松手':'模拟拖入','files','drop-toggle','','mini-btn')}</div>
+ return `<div class="drop-pop" data-active="${state.dropActive}" id="drop-zone">${i('drop')}<strong>${state.dropActive?'松开以添加引用':'拖到这里添加文件'}</strong><small>ZaFe-Release-Notes.pdf · PDF</small>${button(state.dropActive?'模拟松手':'模拟拖入','files','drop-toggle','','mini-btn')}</div>
  <div class="capture-instruction" draggable="true" data-demo-file="true">可以把这个示例文件拖到右上角接收区</div>`;
 }
 
@@ -1227,7 +1231,7 @@ function pins(){
  <div class="titlebar"><h2>${i('pin')} 桌面贴图</h2><span class="space"></span>${select('贴图类型','pinType',types,state.pinType)}${button('贴图菜单','more','pin-menu','','icon-btn',state.pinMenu)}${button('关闭','close','pin-close','','icon-btn ghost')}</div>
  <div data-act="pin-area" style="opacity:${state.pinOpacity/100};overflow:hidden">${state.pinType==='image'?`<div style="transform:scale(${state.pinScale/100})">${sample()}</div>`:state.pinType==='text'?`<div class="pin-text">${esc(ocrSource).replace(/\n/g,'<br>')}</div>`:`<div class="pin-text">${i('file')} ZaFe-Release-Notes.pdf</div>`}</div>
  ${state.pinMenu?`<div class="pin-context">${button('标注','pen','go','capture','mini-btn')}${button('鼠标穿透','mouse','pin-pass','','mini-btn',state.pinPass)}${button('复制','copy','notice','已模拟复制贴图','mini-btn')}${button('保持原始大小','focus','pin-reset','','mini-btn')}${button('关闭贴图','close','pin-close','','mini-btn')}</div>`:''}
- ${status(state.pinPass?'鼠标穿透已开启 · 可从菜单栏解除':'滚轮缩放 · ⌘滚轮调透明度',`${slider('pinOpacity',state.pinOpacity,'贴图透明度',25,100)}<output id="pin-opacity">${state.pinOpacity}%</output>${state.pinPass?button('解除','mouse','pin-unlock','','mini-btn'):''}`)}
+ ${status(state.pinPass?'鼠标穿透已开启 · 可从菜单栏解除':'',`<label title="⌘ 滚轮调透明度">${slider('pinOpacity',state.pinOpacity,'贴图透明度',25,100)}</label><output id="pin-opacity">${state.pinOpacity}%</output>${state.pinPass?button('解除','mouse','pin-unlock','','mini-btn'):''}`)}
  </div>`;
 }
 function ocr(){
@@ -1273,18 +1277,18 @@ function engineResult(engine,run){
 function translation(){
  const shown=state.engines.filter(engine=>engine.enabled);
  const showCards=state.translationMode!=='selection'||state.translationPermission;
- return `<div class="window translate-window">${windowBar('翻译','language',button('管理引擎','sliders','go','engines','icon-btn')+button('置于前台','pin','translate-pin','','icon-btn',state.translationPinned)+goButton('关闭','close','library','icon-btn ghost'))}
+ return `<div class="window translate-window">${windowBar('翻译','language',(state.translationMode==='selection'?button('模拟权限状态','shield','translate-permission','','mini-btn'):button('示例原文','text','translation-example','Release checklist','mini-btn'))+button('管理引擎','sliders','go','engines','icon-btn')+button('置于前台','pin','translate-pin','','icon-btn',state.translationPinned)+goButton('关闭','close','library','icon-btn ghost'))}
  <div class="translate-main">
  <div class="actions" style="margin-bottom:9px">${modes.map(([id,text])=>switchButton(text,'','translate-mode',id,state.translationMode)).join('')}</div>
- ${showCards?`<textarea class="translate-source" aria-label="原文" data-field="translationText" spellcheck="false" placeholder="输入要翻译的文字">${esc(state.translationText)}</textarea>
+ ${showCards?`<textarea class="translate-source" aria-label="原文" data-field="translationText" spellcheck="false" placeholder="输入原文">${esc(state.translationText)}</textarea>
  <div class="translate-lang">${select('源语言','sourceLanguage',asPairs(languages),state.sourceLanguage)}${i('arrow')}${select('目标语言','language',asPairs(languages.slice(1)),state.language)}
- <span class="space"></span>${button('翻译','language','run-first','','mini-btn primary',undefined,!state.translationText.trim()||!shown.length)}</div>
+ <span class="space"></span><kbd title="优先使用排序靠前的可用引擎">⌘↩</kbd>${button('翻译','language','run-first','','mini-btn primary',undefined,!state.translationText.trim()||!shown.length)}</div>
  ${shown.length?shown.map(engine=>{
   const open=state.openedEngines.includes(engine.id),run=state.runs[engine.id];
-  return `<div class="engine-card"><button class="engine-head" data-act="engine-card" data-value="${engine.id}" aria-expanded="${open}" ${!state.translationText.trim()?'disabled':''}><span class="engine-icon">${esc(engine.tag)}</span><b>${esc(engine.name)}</b><small>${run==='done'?'译文就绪':run==='pending'?'翻译中':run==='error'?'可重试':'点击翻译'}</small>${i(open?'down':'arrow')}</button>${open?engineResult(engine,run):''}</div>`;
- }).join(''):empty('spark','没有启用的翻译引擎','启用一个引擎后再试。',goButton('管理引擎','settings','engines'))}`:
+  return `<div class="engine-card"><button class="engine-head" data-act="engine-card" data-value="${engine.id}" aria-expanded="${open}" ${!state.translationText.trim()?'disabled':''}><span class="engine-icon">${esc(engine.tag)}</span><b>${esc(engine.name)}</b><small>${open||!state.translationText.trim()?'':run==='done'?'译文就绪':run==='pending'?'翻译中':run==='error'?'可重试':'点击翻译'}</small>${i(open?'down':'arrow')}</button>${open?engineResult(engine,run):''}</div>`;
+ }).join(''):empty('spark','没有启用的翻译引擎','',goButton('管理引擎','settings','engines'))}`:
  empty('shield','允许读取当前选中的文字','划词翻译需要 macOS 辅助功能授权。你也可以切换成输入或剪贴板翻译。',button('模拟授权','shield','translate-grant','','primary'))}</div>
- ${status('<kbd>⌘↩</kbd> 使用首个可用引擎',state.translationMode==='selection'?button('模拟权限状态','shield','translate-permission','','mini-btn'):button('示例原文','text','translation-example','Release checklist','mini-btn'))}</div>`;
+</div>`;
 }
 const settingsTabs=[['general','通用','settings'],['history','剪贴板历史','clipboard'],['capture','屏幕捕获','crop'],['translate','翻译','language'],['appearance','外观','sliders']];
 function shortcutRow(label,value,index){
@@ -1301,7 +1305,7 @@ function settings(){
  formRow('容量上限（MB）',numberField('setting-historyMegabytes',pref.historyMegabytes,'容量上限'))+
  formRow('保留规则',button('应用','check','notice','已应用示例历史保留设置','mini-btn'),'收藏与主动保存的条目长期保留。');
  if(tab==='capture') rows=formRow('桌面悬浮球',toggle('setting-float',pref.float,'桌面悬浮球'))+
- formRow('智能选区',toggle('setting-smart',pref.smart,'智能选区'),'界面元素识别使用辅助功能权限。')+
+ formRow('智能选区',toggle('setting-smart',pref.smart,'智能选区'),'识别界面元素需要辅助功能权限')+
  ['开始截图','剪贴板贴图','恢复最近贴图'].map((label,n)=>shortcutRow(label,pref['captureKey'+n]||'⌥'+(n+1),'captureKey'+n)).join('')+
  formRow('标注工具栏',goButton('标注设置','sliders','annotation','mini-btn'))+formRow('系统授权',button('管理权限','shield','permission','屏幕录制与辅助功能','mini-btn'));
  if(tab==='translate') rows=formRow('翻译引擎',goButton('管理…','spark','engines','mini-btn'),`${state.engines.filter(engine=>engine.enabled).length} 个引擎已启用`)+
@@ -1322,7 +1326,7 @@ function engines(){
  return `<div class="window engine-window">${windowBar('翻译引擎管理','spark',button('添加模型…','add','model-add','','mini-btn primary')+goButton('完成','check','translate','mini-btn'))}
  <div class="engine-grid"><aside class="rail"><div class="section-label">引擎和顺序</div>${state.engines.map(engine=>`<button data-act="engine-select" data-value="${esc(engine.id)}" aria-pressed="${active.id===engine.id}"><span class="engine-icon">${esc(engine.tag)}</span><span class="ellipsis">${esc(engine.name)}</span>${engine.enabled?'<span aria-label="已启用">✓</span>':''}</button>`).join('')}</aside>
  <section class="form-area"><h3>${esc(active.name)}</h3><div class="setting-group">${formRow('在浮窗中显示',toggle('engine-enabled',active.enabled,'启用 '+active.name))}
- ${formRow('优先级',`<div class="actions">${button('上移','','engine-up',active.id,'mini-btn',undefined,state.engines[0].id===active.id)}${button('下移','','engine-down',active.id,'mini-btn',undefined,state.engines.at(-1).id===active.id)}</div>`,'⌘↩ 使用列表中最靠前的可用引擎。')}
+ ${formRow('优先级',`<div class="actions">${button('上移','','engine-up',active.id,'mini-btn',undefined,state.engines[0].id===active.id)}${button('下移','','engine-down',active.id,'mini-btn',undefined,state.engines.at(-1).id===active.id)}</div>`,'优先使用排序靠前的可用引擎')}
  ${isModel?formRow('协议',`<span class="chip">${esc(active.protocol)}</span>`)+formRow('服务地址',`<span class="mono" style="overflow-wrap:anywhere">${esc(active.address)}</span>`)+formRow('模型 ID',`<span class="mono">${esc(active.model)}</span>`):''}
  ${isCredential?formRow('官方 API',toggle('engine-official',Boolean(active.official),'使用官方 API'))+formRow('服务凭据',button('配置…','shield','engine-credentials',active.id,'mini-btn'),active.configured?'已保存示例配置':'尚未设置') :''}
  </div><div class="actions">${isModel?button('编辑模型…','pen','model-edit',active.id)+button('删除模型…','trash','model-delete',active.id,'danger'):''}</div></section></div></div>`;
@@ -1454,7 +1458,10 @@ function removeRecords(ids){
   const row=item(id);
   if(!row) continue;
   if(row.trash||(!row.star&&!['note','file'].includes(row.type))) records.splice(records.indexOf(row),1);
-  else row.trash=true;
+  else {
+   row.trash=true;
+   row.retainUntil=new Date(Date.now()+7*86400000).toLocaleDateString('zh-CN',{month:'long',day:'numeric'});
+  }
  }
  state.multi=[];
  reconcileRecords();
@@ -1768,6 +1775,7 @@ function handleField(node){
 }
 function syncTranslationButtons(){
  const available=Boolean(state.translationText.trim());
+ for(const label of $('stage').querySelectorAll('[data-act=engine-card] small'))label.textContent=available?'点击翻译':'';
  for(const button of $('stage').querySelectorAll('[data-act=run-first],[data-act=engine-card]'))button.disabled=!available||!state.engines.some(engine=>engine.enabled);
 }
 function updateRecordsTitle(id,title){

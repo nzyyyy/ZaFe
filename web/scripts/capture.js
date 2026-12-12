@@ -5,7 +5,7 @@ const { i, esc, button, toggleInput, status, select, windowBar, formRow, sliderI
 
 function drop(snapshot) {
   return `<div class="drop-pop" data-active="${snapshot.targeted}" role="status">
-    ${i('drop')}<strong>${snapshot.targeted ? '松手添加文件引用' : '拖到这里添加文件'}</strong>
+    ${i('drop')}<strong>${snapshot.targeted ? '松开以添加引用' : '拖到这里添加文件'}</strong>
   </div>`;
 }
 
@@ -118,8 +118,8 @@ function pin(snapshot) {
       ${button('关闭','close','close','','icon-btn ghost')}</div>
     <div class="pin-body"></div>
     <footer>${context}
-      ${status(snapshot.passesMouse?'鼠标穿透已开启 · 可从菜单栏解除':'⌘ 滚轮调透明度',
-        `<label class="actions">${sliderInput('opacity',snapshot.opacity,'贴图透明度',20,100)}<output>${snapshot.opacity}%</output></label>`)}
+      ${status(snapshot.passesMouse?'鼠标穿透已开启 · 可从菜单栏解除':'',
+        `<label class="actions" title="⌘ 滚轮调透明度">${sliderInput('opacity',snapshot.opacity,'贴图透明度',20,100)}<output>${snapshot.opacity}%</output></label>`)}
     </footer>
   </div>`;
 }

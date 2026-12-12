@@ -420,7 +420,7 @@ final class WebSnapshotHarness {
         };
         if (quick) return {
           ...libraryFields, detail: input.detail, pinned: false, appearance: false,
-          reduceTransparency: false, hotkey: '⌃⌥Space',
+          reduceTransparency: false,
           counts: Object.fromEntries(filters.map(([id]) => [id, listRecords(id, input.query).length]))
         };
         if (input.page === 'settings') return {
@@ -510,7 +510,22 @@ final class WebSnapshotHarness {
         apply({ ...noteSnapshot, notice: {message: '后台通知', level: 'success'} });
         const sameEditor = document.activeElement === editor && editor.value === '正在编辑的正文' &&
           editor.selectionStart === 2 && editor.selectionEnd === 4;
-        return { identicalIsIdle, sameRows, selectionUpdated, selectionDetail, sameScroll, sameSearch, sameRowsAfterFilter, sameEditor };
+        const noteMetadata = !document.querySelector('.detail-foot') &&
+          document.querySelector('.detail-content small')?.textContent === '更新于 刚刚';
+        const feedback = document.body.textContent.includes('后台通知');
+        apply({ ...noteSnapshot, clipboard: 'denied' });
+        const denied = !!document.querySelector('[data-act="clipboard-ready"]') && !document.querySelector('.status-light');
+        apply(noteSnapshot);
+        const restored = !document.querySelector('[data-act="clipboard-ready"]') &&
+          (method === 'applyQuickSnapshot' ? !document.querySelector('#quick-status kbd') :
+            !!document.querySelector('.titlebar .status-light') && !document.querySelector('#library-status .status'));
+        apply({ records: [], filter: 'note' });
+        const emptyCategory = !document.querySelector('.rows .empty p') &&
+          !!document.querySelector('.rows [data-act="new-note"]');
+        apply({ records: [], filter: 'all' });
+        const emptyLibrary = !!document.querySelector('.rows .empty p') &&
+          !document.querySelector('.rows [data-value="all"]');
+        return { emptyCategory, emptyLibrary, noteMetadata, feedback, denied, restored, identicalIsIdle, sameRows, selectionUpdated, selectionDetail, sameScroll, sameSearch, sameRowsAfterFilter, sameEditor };
         """, arguments: ["method": page.snapshotMethod], contentWorld: .page)
         let checks = try #require(result as? [String: Bool])
         for (check, passed) in checks.sorted(by: { $0.key < $1.key }) {
@@ -579,16 +594,23 @@ final class WebSnapshotHarness {
         ]
         let result = try await product.callAsyncJavaScript("""
         document.activeElement?.blur();
+        window.ZaFeApp.applyTranslationSnapshot({ ...snapshot, text: '', canTranslate: false });
+        const emptySource = !document.querySelector('#translation-engines').textContent.includes('点击翻译');
         window.ZaFeApp.applyTranslationSnapshot(snapshot);
         return {
+          emptySource,
           cards: document.querySelectorAll('.engine-card').length,
           expanded: document.querySelectorAll('.engine-result').length,
+          concise: !document.querySelector('.engine-head[aria-expanded=true] small:not(:empty), #translation-status')
+            && !!document.querySelector('.translate-lang kbd'),
           hasDemo: !!document.querySelector('[data-act="translate-permission"]')
         };
         """, arguments: ["snapshot": snapshot], contentWorld: .page)
         let dom = try #require(result as? [String: Any])
         #expect(dom["cards"] as? Int == engines.count)
         #expect(dom["expanded"] as? Int == engines.filter { $0["expanded"] as? Bool == true }.count)
+        #expect(dom["emptySource"] as? Bool == true)
+        #expect(dom["concise"] as? Bool == true)
         #expect(dom["hasDemo"] as? Bool == false)
         let candidate = try await capture(product, region: ".window")
 

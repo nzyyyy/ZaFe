@@ -4,7 +4,6 @@ import Foundation
 struct WebEnginesSnapshot: Encodable, Equatable {
     let engines: [Engine]
     let theme: String
-    let shortcutHint: String
 
     struct Engine: Encodable, Equatable {
         let id: String
@@ -52,8 +51,7 @@ enum WebEnginesSnapshotBuilder {
         }
         return WebEnginesSnapshot(
             engines: engines,
-            theme: settings.workspaceTheme.rawValue,
-            shortcutHint: "⌘↩ 使用排在最前的可用引擎"
+            theme: settings.workspaceTheme.rawValue
         )
     }
 

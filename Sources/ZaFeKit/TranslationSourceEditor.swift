@@ -49,7 +49,7 @@ struct TranslationSourceEditor: NSViewRepresentable {
 }
 
 final class TranslationSourceTextView: NSTextView {
-    private let placeholder = "输入或粘贴要翻译的文字"
+    private let placeholder = "输入原文"
     private let entryUndoManager = UndoManager()
     private var editingInput = false
     var entryID: UUID?

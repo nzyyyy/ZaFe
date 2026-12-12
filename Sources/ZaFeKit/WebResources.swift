@@ -8,7 +8,7 @@ enum WebResources {
     static let productDirectoryName = "web"
     static let indexName = "index.html"
     static let referenceName = "ZaFe-交互设计稿.html"
-    static let referenceSHA256 = "d86fed1a50ddb13625c60789888ba41be8e272aedb91b175d5d15387b439322a"
+    static let referenceSHA256 = "b62b6897ec4bab27902cfb01702674f413d2e3333c010ab9b7295e8b2880b2d4"
 
     static var productDirectory: URL {
         if let bundled = Bundle.main.resourceURL?

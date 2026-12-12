@@ -98,6 +98,7 @@ final class CaptureTools {
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { continue }
             let selection = CaptureSelection(displayID: id, frame: screen.frame, windowRects: windows,
                                              smartSelectionEnabled: smartSelectionEnabled)
+            selection.entryHintEnabled = !store.settings.hasCompletedScreenshotSelection
             selection.workspaceTheme = store.settings.workspaceTheme
             overlays.append(Overlay(screen: screen, panel: makePanel(frame: screen.frame, selection: selection),
                                     selection: selection))
@@ -241,6 +242,7 @@ final class CaptureTools {
         selection.onCancel = { [weak self] in self?.endSelection(restoreFocus: true) }
         selection.onSelection = { [weak self, weak panel, weak selection] in
             guard let self, let panel, let selection else { return }
+            if selection.entryHintEnabled { store.settings.hasCompletedScreenshotSelection = true }
             selected = selection
             focus(panel, selection: selection)
             for other in panels where other !== panel {

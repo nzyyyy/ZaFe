@@ -96,7 +96,7 @@ private struct StatusDropView: View {
                     .opacity(targeted ? 0 : 1)
                     .accessibilityHidden(targeted)
                     .animation(reduceMotion ? nil : .easeIn(duration: 0.19), value: targeted)
-                Text("松手添加文件")
+                Text("松开以添加引用")
                     .opacity(targeted ? 1 : 0)
                     .accessibilityHidden(!targeted)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.14).delay(targeted ? 0.15 : 0), value: targeted)

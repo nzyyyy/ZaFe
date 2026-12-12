@@ -564,7 +564,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func convertToNote(_ source: LibraryRecord, origin: OperationOrigin) {
         guard let record = store.makeNote(from: source) else { return }
-        store.notify("已保存为便签，原剪贴板记录已保留", level: .success)
+        store.notify("已转为便签，原记录已保留", level: .success)
         revealNote(record, origin: origin)
     }
 
@@ -593,7 +593,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         }
     }
 
-    /// 富文本便签专用原生编辑器；网页中的“在原生编辑器打开”落到这里。
+    /// 富文本便签专用原生编辑器；网页中的“编辑便签”落到这里。
     func openNoteEditor(_ record: LibraryRecord) {
         guard record.kind == .note, record.deletedAt == nil else { return }
         _ = store.flush()

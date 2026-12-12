@@ -102,8 +102,6 @@ struct RecordDetailView: View {
         case .files:
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text("ZaFe 仅保存文件引用，不会移动或删除原文件。")
-                        .font(.caption).foregroundStyle(.secondary)
                     ForEach(record.references) { reference in fileCard(reference) }
                     if record.deletedAt == nil {
                         HStack(spacing: 12) {
@@ -131,6 +129,7 @@ struct RecordDetailView: View {
             Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
                 .resizable().scaledToFit().frame(width: 56, height: 56).padding(.vertical, 6)
             Text(reference.name).font(.system(size: 21, weight: .semibold)).textSelection(.enabled)
+                .help("仅保存文件引用，不会移动或删除原文件。")
             HStack(spacing: 8) {
                 Text(type)
                 if let size = values?.fileSize {

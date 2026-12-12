@@ -283,6 +283,10 @@ final class AppSettings {
     var workspaceTheme: WorkspaceTheme { didSet { defaults.set(workspaceTheme.rawValue, forKey: "workspaceTheme") } }
     var showInDock: Bool { didSet { defaults.set(showInDock, forKey: "showInDock") } }
     var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
+    var hasCompletedScreenshotSelection: Bool {
+        get { defaults.bool(forKey: "hasCompletedScreenshotSelection") }
+        set { defaults.set(newValue, forKey: "hasCompletedScreenshotSelection") }
+    }
     var smartSelectionEnabled: Bool { didSet { defaults.set(smartSelectionEnabled, forKey: "smartSelectionEnabled") } }
     var translationTarget: String { didSet { defaults.set(translationTarget, forKey: "translationTarget") } }
     private(set) var translationEnginePreferences: [TranslationEnginePreference] {

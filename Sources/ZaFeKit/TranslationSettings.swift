@@ -167,7 +167,7 @@ struct TranslationModelEditor: View {
                     TextField("模型 ID", text: $draft.model).labelsHidden()
                 }
                 LabeledContent("API Key") {
-                    SecureField("API Key", text: $key, prompt: Text(canKeepKey ? "留空以保留已保存的密钥" : "输入密钥"))
+                    SecureField("API Key", text: $key, prompt: Text(canKeepKey ? "留空则保留原密钥" : "输入密钥"))
                         .labelsHidden()
                 }
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
@@ -379,6 +379,6 @@ struct TranslationEngineDetail: View {
     }
 
     private func secretPrompt(_ configured: Bool) -> Text {
-        Text(configured ? "留空以保留已保存的密钥" : "输入密钥")
+        Text(configured ? "留空则保留原密钥" : "输入密钥")
     }
 }

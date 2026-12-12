@@ -119,6 +119,10 @@ struct CaptureTests {
         #expect(!selection.showsEntryHint)
         selection.isCurrentDisplay = true
         #expect(selection.showsEntryHint)
+        selection.entryHintEnabled = false
+        #expect(!selection.showsEntryHint)
+        #expect(selection.accessibilityHelp()?.contains("拖动框选") == true)
+        selection.entryHintEnabled = true
         var copies = 0
         selection.onCommand = { if case .copy = $0 { copies += 1 } }
         try drag(selection)

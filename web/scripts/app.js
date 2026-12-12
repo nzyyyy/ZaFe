@@ -36,7 +36,7 @@ if (settingsMode) document.documentElement.classList.add('settings-mode');
 if (enginesMode) {
   view.setDataSource('swift');
   view.setState({
-    theme: params.get('theme') || 'native', engines: [], enginesSelected: null, enginesShortcut: ''
+    theme: params.get('theme') || 'native', engines: [], enginesSelected: null
   });
   document.documentElement.dataset.theme = view.state.theme;
   document.getElementById('app').innerHTML = view.renderEngines();
@@ -73,7 +73,7 @@ if (enginesMode) {
   view.setState({
     theme: params.get('theme') || 'native', quickFilter: 'all', quickQuery: '',
     quickSelection: null, quickDetail: false, quickAppearance: false,
-    pinned: false, reduceTransparency: false, hotkey: ''
+    pinned: false, reduceTransparency: false
   });
   document.documentElement.dataset.theme = view.state.theme;
   document.getElementById('app').innerHTML = view.renderQuick();

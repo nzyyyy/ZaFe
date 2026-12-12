@@ -131,6 +131,14 @@ struct LibraryTests {
         #expect(!AppSettings(defaults: defaults).showInDock)
     }
 
+    @Test func screenshotEntryHintIsRememberedAcrossLaunches() {
+        let defaults = MemoryDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(!settings.hasCompletedScreenshotSelection)
+        settings.hasCompletedScreenshotSelection = true
+        #expect(AppSettings(defaults: defaults).hasCompletedScreenshotSelection)
+    }
+
     @Test func captureShortcutPersistsIndependentlyFromQuickPanel() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
