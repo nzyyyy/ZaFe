@@ -422,15 +422,6 @@ html.capture-pin .pin footer { min-height: 36px; }
 html.capture-pin .pin-context { flex-wrap: nowrap; overflow-x: auto; }
 html.capture-pin .status input[type=range] { width: 72px; }
 
-html.capture-toolbar .capture-tools {
-  position: relative;
-  inset: auto;
-  width: 100%;
-  height: 100%;
-  max-width: 100%;
-  padding: 0;
-}
-
 .record-control .capture-message {
   flex-basis: 100%;
   margin: 0;

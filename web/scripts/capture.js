@@ -124,9 +124,7 @@ function pin(snapshot) {
   </div>`;
 }
 
-const toolbar = () => '<div class="capture-tools" aria-hidden="true"></div>';
-
-const renderers = { drop, recording, ball, ocr, playback, annotation, pin, toolbar };
+const renderers = { drop, recording, ball, ocr, playback, annotation, pin };
 
 window.ZaFeCapture = {
   boot(name) {

@@ -104,10 +104,6 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         super.init(frame: frame)
         appearance = NSAppearance(named: .darkAqua)
         bar.addSubview(mainRow)
-        bar.onChromeChanged = { [weak self] in
-            guard let self else { return }
-            updateButtonThemes(in: bar, force: true)
-        }
         settings.addSubview(settingsRow)
         sizeBadge.addSubview(pixelLabel)
         addSubview(bar)
@@ -313,7 +309,6 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
 
     private func updateButtonThemes(in view: NSView, force: Bool = false) {
         for child in view.subviews {
-            if child is CaptureWebControls { continue }
             if let button = child as? CaptureToolbarButton, force || button.workspaceTheme != workspaceTheme {
                 button.workspaceTheme = workspaceTheme
             }
@@ -322,6 +317,8 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
     }
 
     private func buildMainRow() {
+        // Button tint depends on the surface ancestor, available only after insertion.
+        defer { updateButtonThemes(in: mainRow, force: true) }
         mainRow.alignment = .centerY
         mainRow.spacing = 3
         mainRow.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
@@ -972,10 +969,7 @@ private final class CaptureToolbarSurface: NSView {
     private let radius: CGFloat
     private let usesPrototypeChrome: Bool
     private var theme: WorkspaceTheme = .native
-    private weak var web: CaptureWebControls?
-    private var webReady = false
-    var onChromeChanged: (() -> Void)?
-    var usesLightChrome: Bool { webReady && theme == .native }
+    var usesLightChrome: Bool { usesPrototypeChrome && theme == .native }
 
     init(radius: CGFloat, usesPrototypeChrome: Bool = false) {
         self.radius = radius
@@ -993,36 +987,34 @@ private final class CaptureToolbarSurface: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard usesPrototypeChrome, window != nil, web == nil else { return }
-        let web = CaptureWebControls(.toolbar, frame: bounds, fallback: NSView(), interactive: false)
-        web.autoresizingMask = [.width, .height]
-        web.setAccessibilityHidden(true)
-        web.onPresentationChanged = { [weak self] visible in
-            self?.webReady = visible
-            self?.updateShell()
-            self?.onChromeChanged?()
-        }
-        addSubview(web, positioned: .below, relativeTo: nil)
-        self.web = web
-        web.update(["theme": theme.rawValue])
-    }
-
     func applyTheme(_ theme: WorkspaceTheme) {
         self.theme = theme
-        updateShell()
-        web?.update(["theme": theme.rawValue])
-    }
-
-    private func updateShell() {
         let palette = theme.palette
-        glass.isHidden = webReady || palette != nil
-        layer?.cornerRadius = webReady ? 0 : palette == nil ? radius : theme.panelRadius
-        layer?.borderWidth = webReady ? 0 : (theme == .deco || theme == .comic ? 2 : 1)
+        glass.isHidden = usesPrototypeChrome || palette != nil
+        if usesPrototypeChrome {
+            // Keep one backing layer from the first frame. Match .capture-tools in app.css.
+            let color = WorkspaceTheme.Palette.color
+            let style: (fill: NSColor, edge: NSColor, width: CGFloat, radius: CGFloat) = switch theme {
+            case .native: (color(0xf6f8ff).withAlphaComponent(0.91), color(0xf5f8ff).withAlphaComponent(201/255), 1, 19)
+            case .paper: (color(0xfffbf1), color(0xdbd0b9), 1, 3)
+            case .graphite: (color(0x222835), color(0x536079), 1, 7)
+            case .comic: (color(0xfffdf3), color(0x221e25), 2, 1)
+            case .pixel: (color(0x28223d), color(0xa789e4), 2, 0)
+            case .geometry: (color(0xfffefa), color(0x191b26), 2, 0)
+            case .collage: (color(0xfff9ea), color(0x5a4d42), 1, 2)
+            case .blueprint: (color(0x1c3a5a), color(0x9cc0e0), 1, 1)
+            case .deco: (color(0x22302b), color(0xad955a), 1, 2)
+            }
+            layer?.cornerRadius = style.radius
+            layer?.borderWidth = style.width
+            layer?.borderColor = style.edge.cgColor
+            layer?.backgroundColor = style.fill.cgColor
+            return
+        }
+        layer?.cornerRadius = palette == nil ? radius : theme.panelRadius
+        layer?.borderWidth = theme == .deco || theme == .comic ? 2 : 1
         layer?.borderColor = (palette?.line ?? NSColor.white.withAlphaComponent(0.15)).cgColor
-        layer?.backgroundColor = webReady ? NSColor.clear.cgColor
-            : (palette?.surface ?? NSColor(srgbRed: 0.13, green: 0.15, blue: 0.19, alpha: 0.9)).cgColor
+        layer?.backgroundColor = (palette?.surface ?? NSColor(srgbRed: 0.13, green: 0.15, blue: 0.19, alpha: 0.9)).cgColor
     }
 }
 

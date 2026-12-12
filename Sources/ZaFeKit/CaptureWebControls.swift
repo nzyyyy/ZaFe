@@ -5,7 +5,7 @@ import WebKit
 @MainActor
 final class CaptureWebControls: NSView {
     enum Surface: String {
-        case drop, recording, ball, ocr, playback, annotation, pin, toolbar
+        case drop, recording, ball, ocr, playback, annotation, pin
     }
 
     private let fallback: NSView

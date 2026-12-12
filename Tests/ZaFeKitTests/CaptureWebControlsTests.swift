@@ -162,7 +162,7 @@ struct CaptureWebControlsTests {
         #expect(fits == true)
     }
 
-    @Test func screenshotToolbarRendersOnTheNativeHost() async throws {
+    @Test func screenshotToolbarKeepsNativeBackgroundAcrossThemes() throws {
         let frame = CGRect(x: 0, y: 0, width: 800, height: 460)
         let pixels = try #require(MarkupDocument.bitmap(width: 800, height: 460)?.makeImage())
         let selection = CaptureSelection(displayID: 0, frame: frame, snapshot: pixels, windowRects: [])
@@ -171,10 +171,22 @@ struct CaptureWebControlsTests {
         host.contentView = selection
         host.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         host.orderFrontRegardless()
-        selection.workspaceTheme = .paper
         selection.select(CGRect(x: 45, y: 40, width: 640, height: 260))
-        let toolbarView = try #require(webView(in: selection))
-        try await wait(toolbarView, for: "document.documentElement.dataset.theme === 'paper' && !!document.querySelector('.capture-tools')")
+        let toolbar = try #require(selection.subviews.compactMap { $0 as? CaptureToolbar }.first)
+        let row = try #require(toolbar.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSStackView }.first {
+            $0.arrangedSubviews.last?.accessibilityLabel() == "复制 (⌘C)"
+        })
+        let surface = try #require(row.superview)
+        let copy = try #require(row.arrangedSubviews.last as? NSButton)
+        for theme in WorkspaceTheme.allCases {
+            selection.workspaceTheme = theme
+            #expect(webView(in: toolbar) == nil)
+            #expect((surface.layer?.backgroundColor?.alpha ?? 0) > 0)
+            #expect(surface.subviews.compactMap { $0 as? NSVisualEffectView }.first?.isHidden == true)
+        }
+        selection.workspaceTheme = .native
+        #expect(copy.contentTintColor == .white)
+        #expect(surface.layer?.cornerRadius == 19)
     }
 
     @Test func textPinKeepsNativeTextAndReceivesTheWebOpacitySetting() async throws {
