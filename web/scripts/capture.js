@@ -106,21 +106,11 @@ function annotation(snapshot) {
 }
 
 function pin(snapshot) {
-  const context = snapshot.controls ? `<div class="pin-context">
-    ${snapshot.kind === 'image' ? button('标注','pen','mark','','mini-btn',snapshot.annotating) : ''}
-    ${snapshot.kind === 'file' ? button('打开','files','open','','mini-btn') : button('复制','copy','copy','','mini-btn')}
-    ${button(snapshot.locked?'解锁':'锁定','shield','lock','','mini-btn',snapshot.locked)}
-    ${button('鼠标穿透','mouse','pass','','mini-btn',snapshot.passesMouse)}
-  </div>` : '';
+  const title = snapshot.passesMouse ? '鼠标穿透已开启 · 从菜单栏解除' : '桌面贴图';
+  const actions = snapshot.passesMouse ? '' :
+    button('贴图菜单','more','controls','','icon-btn') + button('关闭','close','close','','icon-btn ghost');
   return `<div class="pin">
-    <div class="titlebar"><h2>${i('pin')} 桌面贴图</h2><div class="space"></div>
-      ${button('贴图菜单','more','controls','','icon-btn',snapshot.controls)}
-      ${button('关闭','close','close','','icon-btn ghost')}</div>
-    <div class="pin-body"></div>
-    <footer>${context}
-      ${status(snapshot.passesMouse?'鼠标穿透已开启 · 可从菜单栏解除':'',
-        `<label class="actions" title="⌘ 滚轮调透明度">${sliderInput('opacity',snapshot.opacity,'贴图透明度',20,100)}<output>${snapshot.opacity}%</output></label>`)}
-    </footer>
+    <div class="titlebar"><h2>${i('pin')} ${title}</h2><div class="space"></div>${actions}</div>
   </div>`;
 }
 

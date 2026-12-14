@@ -18,6 +18,7 @@ final class CaptureWebControls: NSView {
     private var loaded = false
     var onAction: ((String, String) -> Void)?
     var onPresentationChanged: ((Bool) -> Void)?
+    var onFirstPaint: (() -> Void)?
 
     init(_ surface: Surface, frame: CGRect, fallback: NSView, interactive: Bool = true) {
         self.fallback = fallback
@@ -72,12 +73,23 @@ final class CaptureWebControls: NSView {
                 submittedSnapshot = snapshot
                 try await host.evaluateAsync("window.ZaFeCapture.update(snapshot)", arguments: ["snapshot": snapshot])
                 setWebVisible(true)
+                if onFirstPaint != nil && pendingSnapshot == nil {
+                    try await host.evaluateAsync("""
+                    await Promise.race([
+                      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+                      new Promise(resolve => setTimeout(resolve, 100))
+                    ])
+                    """)
+                }
             }
         } catch {
             loaded = false
             submittedSnapshot = nil
             setWebVisible(false)
         }
+        // Reveal native content even when the web controls failed to load.
+        onFirstPaint?()
+        onFirstPaint = nil
     }
 
     private func setWebVisible(_ visible: Bool) {

@@ -969,7 +969,7 @@ struct CaptureTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = PinArchive(directory: directory)
         let frame = CGRect(x: -320, y: 100, width: 310, height: 170)
-        let openPin = PinRecord(id: UUID(), content: .text("保留文字"), frame: frame, opacity: 0.6, locked: true, passesMouse: true)
+        let openPin = PinRecord(id: UUID(), content: .text("保留文字"), frame: frame, locked: true, passesMouse: true)
         var closed = (0..<25).map { index in
             PinRecord(id: UUID(), content: .image, frame: frame, closedAt: Date(timeIntervalSince1970: Double(index)))
         }
@@ -977,12 +977,17 @@ struct CaptureTests {
         closed.append(openPin)
         #expect(Set(PinArchive.prune(&closed)) == dropped)
         try archive.write(closed)
+        let manifest = directory.appendingPathComponent("pins.json")
+        var legacy = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [[String: Any]])
+        #expect(legacy.last?["opacity"] == nil)
+        legacy[legacy.count - 1]["opacity"] = 0.6
+        try JSONSerialization.data(withJSONObject: legacy).write(to: manifest)
         let restored = try archive.load()
         #expect(restored.count == 21)
         let item = try #require(restored.first { $0.id == openPin.id })
         #expect(item.closedAt == nil)
         #expect(item.frame == frame)
-        #expect(item.opacity == 0.6 && item.locked && item.passesMouse)
+        #expect(item.locked && item.passesMouse)
         if case .text(let text) = item.content { #expect(text == "保留文字") }
         else { Issue.record("Expected text pin") }
     }

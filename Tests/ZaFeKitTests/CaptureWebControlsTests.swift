@@ -189,27 +189,85 @@ struct CaptureWebControlsTests {
         #expect(surface.layer?.cornerRadius == 19)
     }
 
-    @Test func textPinKeepsNativeTextAndReceivesTheWebOpacitySetting() async throws {
+    @Test func imagePinDragRegionsAndFrameAcrossTitleBarThreshold() throws {
+        let pin = PinBody(frame: CGRect(x: 0, y: 0, width: 620, height: 158))
+        let image = NSView()
+        pin.addSubview(image)
+        pin.body = image
+        pin.imageSize = pin.bounds.size
+        pin.theme = .comic
+        pin.layoutSubtreeIfNeeded()
+        #expect(!pin.showsChrome)
+        #expect(image.frame == pin.bounds)
+        #expect(pin.canDragWindow(at: CGPoint(x: 310, y: 79)))
+        #expect(!pin.canDragWindow(at: CGPoint(x: 16, y: 142)))
+
+        pin.setFrameSize(CGSize(width: 620, height: 242))
+        pin.needsLayout = true
+        pin.layoutSubtreeIfNeeded()
+        #expect(pin.showsChrome)
+        #expect(image.frame.minX == 2 && image.frame.maxX == 618)
+        #expect(pin.canDragWindow(at: CGPoint(x: 310, y: 220)))
+        #expect(pin.canDragWindow(at: CGPoint(x: 310, y: 100)))
+        #expect(!pin.canDragWindow(at: CGPoint(x: 550, y: 220)))
+        for point in [CGPoint(x: 310, y: 241), CGPoint(x: 310, y: 1),
+                      CGPoint(x: 1, y: 120), CGPoint(x: 619, y: 120)] {
+            #expect(!pin.canDragWindow(at: point))
+        }
+        let tools = CaptureToolbar(frame: .zero, embedded: true)
+        pin.addSubview(tools)
+        pin.tools = tools
+        #expect(!pin.canDragWindow(at: CGPoint(x: 310, y: 100)))
+    }
+
+    @Test(arguments: ["image", "text", "file"])
+    func pinKeepsContentFrameWhenControlsLoadAndMenuUpdates(kind: String) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let shelf = PinShelf(directory: directory)
+        shelf.workspaceTheme = .comic
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         defer { try? FileManager.default.removeItem(at: directory) }
-        let opened = try shelf.open(.text("真实贴图正文"))
-        try #require(opened)
+        if kind == "file" {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("贴图.md")
+            try Data().write(to: file)
+            try #require(try shelf.open(.files([file])))
+        } else if kind == "image" {
+            try shelf.openImage(MarkupDocument.decode(samplePNG()), marks: [], near: CGRect(x: 0, y: 0, width: 380, height: 230))
+        } else {
+            try #require(try shelf.open(.text("真实贴图正文")))
+        }
         let window = try #require(NSApp.windows.first {
             $0.title == "ZaFe 贴图" && !existing.contains(ObjectIdentifier($0))
         })
         defer { window.close() }
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let view = try #require(webView(in: window.contentView))
-        try await wait(view, for: "!!document.querySelector('[data-field=\"opacity\"]')")
-        _ = try await view.evaluateJavaScript("""
-        const opacity = document.querySelector('[data-field="opacity"]');
-        opacity.value = '70';
-        opacity.dispatchEvent(new Event('change', {bubbles:true}));
-        """)
-        for _ in 0..<50 where abs(window.alphaValue - 0.7) > 0.001 { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(abs(window.alphaValue - 0.7) < 0.001)
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        #expect(window.alphaValue == 0 && window.ignoresMouseEvents)
+        let body = try #require(content.subviews.first { !($0 is CaptureWebControls) })
+        let initial = body.frame
+        #expect(initial.height > 0 && initial.maxY <= content.bounds.height - 49)
+        for _ in 0..<200 where window.alphaValue == 0 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(window.alphaValue == 1 && !window.ignoresMouseEvents)
+        #expect(try await view.evaluateJavaScript("""
+            !!document.querySelector('[data-act=controls]') &&
+            document.querySelector('.pin .titlebar').getBoundingClientRect().bottom === 51 &&
+            getComputedStyle(document.querySelector('.pin .titlebar')).backgroundColor === 'rgb(255, 218, 86)'
+        """) as? Bool == true)
+        try await wait(view, for: "getComputedStyle(document.querySelector('.pin')).animationName === 'none'")
+        #expect(try await view.evaluateJavaScript("!document.querySelector('[data-field=opacity]')") as? Bool == true)
+        content.layoutSubtreeIfNeeded()
+        #expect(body.frame == initial)
+        let menu = try #require(content.menu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        #expect(menu.item(withTitle: "锁定") != nil)
+        content.layoutSubtreeIfNeeded()
+        #expect(body.frame == initial)
+        #expect(window.alphaValue == 1)
     }
 
     private func webView(in view: NSView?) -> WKWebView? {

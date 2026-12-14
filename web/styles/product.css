@@ -405,6 +405,7 @@ html.capture-annotation .form-row strong .ico {
 }
 
 html.capture-pin .pin {
+  animation: none;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -412,15 +413,11 @@ html.capture-pin .pin {
 }
 
 html.capture-pin .titlebar {
-  min-height: 49px;
+  flex: 0 0 49px;
+  padding-block: 0;
   padding-left: 59px;
   flex-wrap: nowrap;
 }
-
-html.capture-pin .pin-body { flex: 1; }
-html.capture-pin .pin footer { min-height: 36px; }
-html.capture-pin .pin-context { flex-wrap: nowrap; overflow-x: auto; }
-html.capture-pin .status input[type=range] { width: 72px; }
 
 .record-control .capture-message {
   flex-basis: 100%;
