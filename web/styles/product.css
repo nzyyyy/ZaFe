@@ -343,8 +343,13 @@ html.capture-runtime :is(.record-control,.drop-pop) {
   max-width: 100%;
 }
 
+/* The panel casts its own shadow. Web shadows clip at the window edges. */
 html.capture-drop .drop-pop {
-  min-height: 59px;
+  box-shadow: none;
+  outline-offset: -2px;
+  width: 100%;
+  height: 100%;
+  padding-block: 0;
   align-content: center;
 }
 

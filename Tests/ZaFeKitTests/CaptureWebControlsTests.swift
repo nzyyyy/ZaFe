@@ -10,8 +10,13 @@ struct CaptureWebControlsTests {
         defer { panel.orderOut(nil) }
         panel.show(below: CGRect(x: -19_870, y: -19_600, width: 24, height: 24),
                    in: CGRect(x: -20_000, y: -20_000, width: 600, height: 450))
+        #expect(panel.alphaValue == 0)
         let view = try #require(webView(in: panel.contentView))
         try await wait(view, for: "document.querySelector('.drop-pop')?.dataset.active === 'false'")
+        for _ in 0..<100 where panel.alphaValue == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(panel.alphaValue == 1)
         let reference = try await loadReference()
         defer { reference.close() }
         for targeted in [false, true] {
@@ -22,8 +27,26 @@ struct CaptureWebControlsTests {
             state.dropActive = targeted;
             render();
             document.querySelectorAll('.drop-pop small,.drop-pop button').forEach(el => el.remove());
+            Object.assign(document.querySelector('.drop-pop').style, {
+              width:'256px', height:'94px', paddingBlock:'0', alignContent:'center',
+              boxShadow:'none', outlineOffset:'-2px'
+            });
             """, arguments: ["targeted": targeted])
             try await compare(reference.webView, view, region: ".drop-pop", label: "drop-\(targeted)")
+        }
+        for theme in WorkspaceTheme.allCases {
+            panel.applyWorkspaceTheme(theme)
+            try await wait(view, for: "document.documentElement.dataset.theme === '\(theme.rawValue)'")
+            let fits = try await view.evaluateJavaScript("""
+            (() => {
+              const box = document.querySelector('.drop-pop');
+              const rect = box.getBoundingClientRect();
+              const style = getComputedStyle(box);
+              return style.boxShadow === 'none' && parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0
+                && rect.left === 0 && rect.top === 0 && rect.right === innerWidth && rect.bottom === innerHeight;
+            })()
+            """)
+            #expect(fits as? Bool == true, "Drop border does not fit window in \(theme.rawValue)")
         }
         #expect(!panel.canBecomeKey)
     }

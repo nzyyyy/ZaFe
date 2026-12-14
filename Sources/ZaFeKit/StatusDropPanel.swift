@@ -17,8 +17,12 @@ final class StatusDropPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         let content = NSHostingView(rootView: StatusDropView(feedback: feedback))
         content.safeAreaRegions = []
-        contentView = CaptureWebControls(.drop, frame: NSRect(origin: .zero, size: Self.size),
-                                         fallback: content, interactive: false)
+        let controls = CaptureWebControls(.drop, frame: NSRect(origin: .zero, size: Self.size),
+                                          fallback: content, interactive: false)
+        contentView = controls
+        // Order the panel for WebKit without briefly showing the native fallback.
+        alphaValue = 0
+        controls.onFirstPaint = { [weak self] in self?.alphaValue = 1 }
         registerForDraggedTypes([.fileURL])
     }
 
@@ -107,6 +111,5 @@ private struct StatusDropView: View {
         .background(theme != .native ? AnyShapeStyle(theme.canvas)
                     : reduceTransparency ? AnyShapeStyle(.background) : AnyShapeStyle(.regularMaterial), in: shape)
         .overlay { shape.strokeBorder(targeted ? theme.accent : theme.line, lineWidth: targeted ? 1.5 : 1) }
-        .padding(.top, 7)
     }
 }
