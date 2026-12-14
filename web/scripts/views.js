@@ -239,8 +239,7 @@ function renderRow(record,active,quick=false,multi=!quick&&state.multi.includes(
  return `<div class="actions" style="gap:1px;flex-wrap:nowrap">${isTrash?`<input type="checkbox" aria-label="勾选 ${esc(record.title)}" data-field="trash-check" value="${record.id}" ${multi?'checked':''}>`:''}
  <button type="button" class="record-row" data-kind="${record.type}" aria-pressed="${selected}" data-multi="${multi}" data-act="${quick?'quick-record':'record'}" data-value="${record.id}" ${quick?'':`data-record="${record.id}"`} ${dataSource === 'swift' ? 'draggable="true"' : ''}>
  <span class="type-mark">${i(icon)}${record.imageURL?`<img class="row-thumb" loading="lazy" draggable="false" alt="" src="zafe-resource://thumbnail/${esc(record.id)}">`:''}</span><span class="row-copy"><strong class="ellipsis">${esc(record.title)}</strong><span class="row-summary ellipsis">${esc(record.summary)}</span></span>
- ${record.star?'<span class="fav" aria-label="已收藏">★</span>':''}<time>${esc(record.when)}</time></button>
- ${quick&&selected&&record.type!=='note'?button('复制','copy','quick-copy',record.id,'icon-btn ghost'):''}</div>`;
+ ${record.star?'<span class="fav" aria-label="已收藏">★</span>':''}<time>${esc(record.when)}</time></button></div>`;
 }
 function listTitle(quick,filter,items){
  if(quick)return '';
@@ -550,7 +549,12 @@ function quick(includeRows=true){
  <div id="quick-feedback">${quickFeedback()}</div>
  ${quickStatus()}</div>`;
 }
+let quickListScrollTop=0;
 function applyQuickSnapshot(snapshot){
+ const returningToList=state.quickDetail&&!snapshot.detail;
+ if(!state.quickDetail&&snapshot.detail){
+  quickListScrollTop=document.querySelector('.quick-window .rows')?.scrollTop||0;
+ }
  if(live.initialized&&state.quickDetail&&(!snapshot.detail||state.quickSelection!==(snapshot.selection||null))){
   window.ZaFeApp.flushPendingNote();
   $('quick-body')?.replaceChildren();
@@ -576,6 +580,7 @@ function applyQuickSnapshot(snapshot){
  live.initialized=true;
  patchMarkup($('app'),quick(false),'#records-content');
  if(!state.quickDetail)updateList(true);
+ if(returningToList)document.querySelector('.quick-window .rows').scrollTop=quickListScrollTop;
  focusSnapshotField(snapshot.focus);
 }
 function preview(){

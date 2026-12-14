@@ -45,6 +45,38 @@ struct WebQuickPanelTests {
         window.close()
     }
 
+    @Test func returningFromDetailRestoresQuickListPositionAndRowWidth() async throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        for index in 0..<32 {
+            _ = try environment.store.capture(.text("滚动记录 \(index)"))
+        }
+        environment.controller.toggleQuickPanel()
+        let panel = try await waitForPanel(for: environment.controller)
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let view = try #require(findWebView(in: panel.contentView))
+        try #require(try await waitForBool(view, script: "document.querySelectorAll('.record-row').length === 32"))
+        let offset = try await view.evaluateJavaScript("""
+        (() => {
+          const list = document.querySelector('.rows');
+          list.scrollTop = 350;
+          document.querySelectorAll('.record-row')[9].click();
+          return list.scrollTop;
+        })()
+        """) as? Int
+        try #require(offset == 350)
+        try #require(try await waitForBool(view, script: "!!document.querySelector('[data-act=quick-back]')"))
+        _ = try await view.evaluateJavaScript("document.querySelector('[data-act=quick-back]').click()")
+        #expect(try await waitForBool(view, script: """
+        (() => {
+          const row = document.querySelector('.record-row[aria-pressed=true]');
+          return row && document.querySelector('.rows').scrollTop === 350 &&
+            row.offsetWidth === row.parentElement.clientWidth &&
+            getComputedStyle(row.querySelector('strong')).webkitUserSelect === 'none';
+        })()
+        """))
+    }
+
     @Test func quickPanelRendersRealRecordsAndSavesSimpleNote() async throws {
         let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }

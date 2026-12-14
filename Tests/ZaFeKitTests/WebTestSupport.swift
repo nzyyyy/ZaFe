@@ -42,7 +42,19 @@ func checkWorkspaceContextMenu(_ webView: WKWebView) async throws {
         const allowsDefault = selector => document.querySelector(selector).dispatchEvent(
           new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
         );
-        return !allowsDefault('.searchbar') && allowsDefault('.searchbar input[type="search"]');
+        if (allowsDefault('.searchbar') || !allowsDefault('.searchbar input[type="search"]')) return false;
+        const bridge = window.webkit.messageHandlers.zafe;
+        const post = bridge.postMessage;
+        let message;
+        try {
+          bridge.postMessage = request => { message = request; };
+          const title = '.record-row strong';
+          const row = document.querySelector(title).closest('.record-row');
+          return !allowsDefault(title) && message?.action === 'recordMenu' &&
+            message.payload.id === row.dataset.value;
+        } finally {
+          bridge.postMessage = post;
+        }
       })()
     """)
     #expect(handled as? Bool == true)

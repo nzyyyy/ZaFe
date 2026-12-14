@@ -220,7 +220,6 @@ final class WebQuickPanelController: NSObject {
             case "quickBack": controller.closeQuickDetail()
             case "quickFilter": try quickFilter(payload)
             case "quickQuery": try quickQuery(payload)
-            case "quickCopy": try quickCopy(payload)
             case "copy": try copy(payload)
             case "recordMenu":
                 return recordMenu.show(for: try record(payload))
@@ -300,10 +299,6 @@ final class WebQuickPanelController: NSObject {
     private func quickQuery(_ payload: [String: Any]) throws {
         controller.quickQuery = try string(payload, key: "query", maxBytes: 2_000)
         if controller.quickDetail == nil { controller.quickSelection = nil }
-    }
-
-    private func quickCopy(_ payload: [String: Any]) throws {
-        controller.activateFromQuick(try record(payload))
     }
 
     private func copy(_ payload: [String: Any]) throws {

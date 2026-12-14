@@ -220,7 +220,6 @@ const actions = {
     const { x, y, width, height } = control.getBoundingClientRect();
     post('showThemeMenu', { x, y, width, height });
   },
-  'quick-copy': value => post('quickCopy', { id: value }),
   'quick-notice-action': id => post('performNoticeAction', { id }),
   'dismiss-quick-notice': id => post('dismissNotice', { id }),
   'settings-tab': value => post('setSettingsTab', { tab: value }),
@@ -329,11 +328,11 @@ if (liveMode || quickMode) {
   document.addEventListener('contextmenu', async event => {
     const target = event.target;
     if (target.closest('input:not([type="checkbox"]), textarea, [contenteditable="true"]')) return;
+    const row = target.closest('.record-row');
     const selection = window.getSelection();
-    if (selection && !selection.isCollapsed && selection.containsNode(target, true)) return;
+    if (!row && selection && !selection.isCollapsed && selection.containsNode(target, true)) return;
     event.preventDefault();
 
-    const row = target.closest('.record-row, [data-act="quick-copy"]');
     const id = row?.dataset.value || (target.closest('.detail') &&
       (quickMode ? view.state.quickSelection : view.state.selection));
     if (!id) return;
