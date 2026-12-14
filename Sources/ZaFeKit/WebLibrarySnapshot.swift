@@ -7,6 +7,8 @@ struct WebLibrarySnapshot: Encodable, Equatable {
     let selectionOnly: Bool
     let filter: String
     let query: String
+    let options: LibraryOptions
+    let counts: [String: Int]?
     let selection: String?
     let multi: [String]
     let trashSelection: String?
@@ -70,7 +72,7 @@ enum WebLibrarySnapshotBuilder {
                      focus: String? = nil, selectionOnly: Bool = false) -> WebLibrarySnapshot {
         let filter = controller.mainFilter ?? .all
         let records = selectionOnly
-            ? selectedRecords(controller.mainSelection, store: controller.store, filter: filter, query: controller.mainQuery)
+            ? selectedRecords(controller.mainSelection, store: controller.store, filter: filter, query: controller.mainQuery, options: controller.mainOptions)
             : controller.mainRecords
         let visibleIDs = Set(records.map(\.id))
         let selection: UUID?
@@ -94,7 +96,7 @@ enum WebLibrarySnapshotBuilder {
             clipboard: controller.clipboard.state,
             notice: controller.store.notice,
             copiedID: controller.copiedRecordID,
-            store: controller.store,
+            store: controller.store, options: controller.mainOptions,
             focus: focus, selectionOnly: selectionOnly
         )
     }
@@ -104,7 +106,7 @@ enum WebLibrarySnapshotBuilder {
                      selection: UUID?, multi: Set<UUID>, trashSelection: UUID?,
                      theme: WorkspaceTheme, layout: WorkspaceLayout,
                      clipboard: ClipboardMonitor.State, notice: LibraryNotice?,
-                     copiedID: UUID?, store: LibraryStore,
+                     copiedID: UUID?, store: LibraryStore, options: LibraryOptions = .init(),
                      focus: String? = nil, selectionOnly: Bool = false) -> WebLibrarySnapshot {
         let entries = records.map { recordPayload(for: $0, selectedID: selection, store: store) }
         return WebLibrarySnapshot(
@@ -112,6 +114,8 @@ enum WebLibrarySnapshotBuilder {
             selectionOnly: selectionOnly,
             filter: filter.webID,
             query: query,
+            options: options,
+            counts: selectionOnly ? nil : counts(store: store, query: query, options: options),
             selection: selection?.uuidString,
             multi: entries.filter { multi.contains(UUID(uuidString: $0.id)!) }.map(\.id),
             trashSelection: filter == .trash ? trashSelection?.uuidString : nil,
@@ -126,9 +130,24 @@ enum WebLibrarySnapshotBuilder {
         )
     }
 
+    private static func counts(store: LibraryStore, query: String, options: LibraryOptions) -> [String: Int] {
+        var result: [String: Int] = [:]
+        for record in store.records {
+            if record.deletedAt != nil {
+                if record.matches(query, filter: .trash) { result["trash", default: 0] += 1 }
+                continue
+            }
+            guard record.matches(query, filter: .all, options: options) else { continue }
+            result["all", default: 0] += 1
+            result[record.kind.webType, default: 0] += 1
+            if record.isFavorite { result["star", default: 0] += 1 }
+        }
+        return result
+    }
+
     static func selectedRecords(_ id: UUID?, store: LibraryStore, filter: LibraryFilter,
-                                query: String) -> [LibraryRecord] {
-        guard let id, let record = store.records.first(where: { $0.id == id && $0.matches(query, filter: filter) })
+                                query: String, options: LibraryOptions = .init()) -> [LibraryRecord] {
+        guard let id, let record = store.records.first(where: { $0.id == id && $0.matches(query, filter: filter, options: options) })
         else { return [] }
         return [record]
     }
@@ -256,6 +275,7 @@ final class WebListSnapshotDelivery {
         let revision: Int
         let filter: LibraryFilter
         let query: String
+        let options: LibraryOptions
         let day: Date
     }
 
@@ -263,9 +283,9 @@ final class WebListSnapshotDelivery {
     private var generation = 0
 
     func send(store: LibraryStore, filter: LibraryFilter, query: String, selection: UUID?,
-              showsDetail: Bool = false, canSendSelectionOnly: Bool,
+              options: LibraryOptions = .init(), showsDetail: Bool = false, canSendSelectionOnly: Bool,
               update: (Bool) async throws -> Void) async throws {
-        let scope = Scope(revision: store.revision, filter: filter, query: query,
+        let scope = Scope(revision: store.revision, filter: filter, query: query, options: options,
                           day: Calendar.current.startOfDay(for: .now))
         let previous = acknowledged
         let selectionOnly = canSendSelectionOnly && previous?.scope == scope
@@ -306,7 +326,8 @@ extension LibraryFilter {
     var webID: String {
         switch self {
         case .all: "all"
-        case .clipboard: "clipboard"
+        case .text: "text"
+        case .images: "image"
         case .files: "file"
         case .notes: "note"
         case .favorites: "star"

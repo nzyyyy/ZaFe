@@ -64,6 +64,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             mainSelectedIDs = newValue.map { [$0] } ?? []
         }
     }
+    var mainOptions = LibraryOptions()
     var mainQuery = ""
     var quickFilter: LibraryFilter = .all
     var quickQuery = ""
@@ -143,19 +144,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     var quickRecords: [LibraryRecord] { store.visibleRecords(query: quickQuery, filter: quickFilter) }
-    /// 快捷面板筛选 chip 的计数；一次遍历同时算完，并跟随当前搜索词。
-    var quickFilterCounts: [LibraryFilter: Int] {
-        var counts: [LibraryFilter: Int] = [:]
-        for record in store.records where record.matches(quickQuery, filter: .all) {
-            counts[.all, default: 0] += 1
-            if record.isClipboard { counts[.clipboard, default: 0] += 1 }
-            if record.kind == .files { counts[.files, default: 0] += 1 }
-            if record.kind == .note { counts[.notes, default: 0] += 1 }
-            if record.isFavorite { counts[.favorites, default: 0] += 1 }
-        }
-        return counts
-    }
-    var mainRecords: [LibraryRecord] { store.visibleRecords(query: mainQuery, filter: mainFilter ?? .all) }
+    var mainRecords: [LibraryRecord] { store.visibleRecords(query: mainQuery, filter: mainFilter ?? .all, options: mainOptions) }
     var quickDetail: LibraryRecord? {
         guard let quickDetailID else { return nil }
         return store.records.first { $0.id == quickDetailID && $0.deletedAt == nil }
@@ -247,6 +236,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func toggleQuickPanel() {
         if panel?.isVisible == true { closeQuickPanel(); return }
+        quickFilter = .all
+        quickQuery = ""
+        quickDetailID = nil
         showQuickPanel()
     }
 
@@ -578,6 +570,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             _ = store.flush()
             showManager()
             mainFilter = .notes
+            mainOptions = .init()
             mainQuery = ""
             mainSelection = record.id
         }
@@ -627,7 +620,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func selectRecord(_ id: UUID, extending: Bool = false, toggling: Bool = false) {
         if !extending && !toggling {
             let filter = mainFilter ?? .all
-            guard store.records.contains(where: { $0.id == id && $0.matches(mainQuery, filter: filter) }) else { return }
+            guard store.records.contains(where: { $0.id == id && $0.matches(mainQuery, filter: filter, options: mainOptions) }) else { return }
             mainSelection = id
             return
         }
@@ -715,10 +708,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         case .manager:
             showManager()
             mainFilter = .files
+            mainOptions = .init()
             mainQuery = ""
             mainSelection = record.id
         case .background:
             mainFilter = .files
+            mainOptions = .init()
             mainQuery = ""
             mainSelection = record.id
         }

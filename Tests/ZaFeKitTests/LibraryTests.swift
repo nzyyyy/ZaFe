@@ -966,7 +966,7 @@ struct LibraryTests {
         controller.toggleQuickPanel()
         let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller })
         try await waitForQuickPanelPresentation(panel)
-        for (record, filter) in [(image, LibraryFilter.clipboard), (files, .files), (manualFile, .files)] {
+        for (record, filter) in [(image, LibraryFilter.images), (files, .files), (manualFile, .files)] {
             controller.quickFilter = filter
             controller.showQuickDetail(record)
             #expect(controller.quickDetail?.id == record.id)
@@ -977,7 +977,7 @@ struct LibraryTests {
             #expect(controller.quickSelection == record.id)
         }
 
-        controller.quickFilter = .clipboard
+        controller.quickFilter = .text
         controller.quickQuery = "完整正文"
         controller.showQuickDetail(text)
         #expect(controller.quickDetail?.id == text.id)
@@ -993,7 +993,7 @@ struct LibraryTests {
         #expect(controller.handleKey(escape) == nil)
         #expect(controller.quickDetail == nil)
         #expect(controller.quickSelection == text.id)
-        #expect(controller.quickFilter == .clipboard)
+        #expect(controller.quickFilter == .text)
         #expect(controller.quickQuery == "完整正文")
         #expect(panel.isVisible)
         #expect(controller.handleKey(enter) === enter)
@@ -1100,14 +1100,15 @@ struct LibraryTests {
             #expect(!controller.isAdjustingPanelAppearance)
             #expect(panel.frame == target)
             #expect(controller.quickSelection == nil)
-            controller.quickFilter = .clipboard
+            controller.quickFilter = .text
             controller.quickQuery = "first"
             controller.isPinned = false
             controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
             #expect(!panel.isVisible)
             controller.toggleQuickPanel()
-            #expect(controller.quickQuery == "first")
-            #expect(controller.quickRecords.map(\.body) == ["first"])
+            #expect(controller.quickQuery.isEmpty)
+            #expect(controller.quickFilter == .all)
+            #expect(controller.quickRecords.count == store.visibleRecords(query: "", filter: .all).count)
             controller.closeQuickPanel(returnFocus: false)
         }
         let settings = AppSettings(defaults: library.settings.defaults)
@@ -1181,7 +1182,7 @@ struct LibraryTests {
             #expect(!(panel.firstResponder is NSButton))
         }
 
-        controller.quickFilter = .clipboard
+        controller.quickFilter = .text
         controller.toggleQuickPanelAppearance()
         try await Task.sleep(for: .milliseconds(50))
         #expect(controller.isAdjustingPanelAppearance)
@@ -1191,7 +1192,7 @@ struct LibraryTests {
         #expect(panel.firstResponder === panel || panel.firstResponder is WKWebView)
         try await Task.sleep(for: .milliseconds(50))
         #expect(panel.firstResponder === panel || panel.firstResponder is WKWebView)
-        #expect(controller.quickFilter == .clipboard)
+        #expect(controller.quickFilter == .text)
 
         controller.showQuickDetail(files)
         try await Task.sleep(for: .milliseconds(50))

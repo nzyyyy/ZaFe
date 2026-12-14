@@ -278,6 +278,10 @@ const actions = {
     const [word, id] = value.split('|');
     post('lookUp', { word, id });
   },
+  scope: action => {
+    flushNote();
+    post('setFilter', { filter: action === 'global' ? 'all' : view.state.filter, ...view.readOptions(action) });
+  },
   filter: value => { flushNote(); post('setFilter', { filter: value }); },
   copy: value => post('copy', { id: value }),
   star: value => post('toggleFavorite', { id: value }),
@@ -556,7 +560,13 @@ window.ZaFeApp = {
   applySnapshot(snapshot) { view.applySnapshot(snapshot); },
   applyQuickSnapshot(snapshot) { view.applyQuickSnapshot(snapshot); observePanelTitlebar(); },
   async prepareQuickPresentation(waitForPaint) {
+    clearTimeout(queryTimer);
+    queryTimer = null;
     focusQuickPanel();
+    const search = document.querySelector('[data-field="quickQuery"]');
+    if (search) search.value = view.state.quickQuery;
+    const rows = document.querySelector('.quick-window .rows');
+    if (rows) rows.scrollTop = 0;
     if (waitForPaint) {
       await Promise.race([
         new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),

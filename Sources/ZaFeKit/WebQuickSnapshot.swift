@@ -9,7 +9,6 @@ struct WebQuickSnapshot: Encodable, Equatable {
     let query: String
     let selection: String?
     let detail: Bool
-    let counts: [String: Int]?
     let theme: String
     let clipboard: String
     let notice: WebLibrarySnapshot.Notice?
@@ -34,9 +33,6 @@ enum WebQuickSnapshotBuilder {
             selectedID: selection,
             store: controller.store
         )
-        let counts = selectionOnly ? nil : Dictionary(uniqueKeysWithValues: controller.quickFilterCounts.map {
-            ($0.key.webID, $0.value)
-        })
         return WebQuickSnapshot(
             records: payloads,
             selectionOnly: selectionOnly,
@@ -44,7 +40,6 @@ enum WebQuickSnapshotBuilder {
             query: controller.quickQuery,
             selection: selection?.uuidString,
             detail: controller.quickDetail != nil,
-            counts: counts,
             theme: controller.settings.workspaceTheme.rawValue,
             clipboard: WebLibrarySnapshotBuilder.clipboardState(controller.clipboard.state),
             notice: controller.store.notice.map {

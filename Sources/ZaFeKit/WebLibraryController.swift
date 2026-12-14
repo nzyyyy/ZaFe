@@ -131,6 +131,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             _ = controller.store.records
             _ = controller.store.revision
             _ = controller.mainFilter
+            _ = controller.mainOptions
             _ = controller.mainQuery
             _ = controller.mainSelection
             _ = controller.mainSelectedIDs
@@ -165,7 +166,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
         do {
             try await snapshotDelivery.send(
                 store: controller.store, filter: filter, query: controller.mainQuery,
-                selection: controller.mainSelection,
+                selection: controller.mainSelection, options: controller.mainOptions,
                 canSendSelectionOnly: filter != .trash && controller.mainSelectedIDs.count <= 1 && focus == nil
             ) { selectionOnly in
                 let snapshot = WebLibrarySnapshotBuilder.make(
@@ -273,7 +274,14 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
               let filter = LibraryFilter(webID: value) else {
             throw WebLibraryActionError.invalidRequest
         }
-        _ = controller.store.flush()
+        var options = controller.mainOptions
+        if payload["source"] != nil || payload["favoritesOnly"] != nil {
+            guard let raw = payload["source"] as? String, let source = LibraryOptions.Source(rawValue: raw),
+                  let favorites = payload["favoritesOnly"] as? Bool else { throw WebLibraryActionError.invalidRequest }
+            options = LibraryOptions(source: source, favoritesOnly: favorites)
+        }
+        guard controller.store.flush() else { return }
+        controller.mainOptions = filter == .trash ? .init() : options
         controller.mainFilter = filter
         if filter == .trash {
             trashSelection = controller.mainRecords.first?.id
@@ -301,6 +309,11 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
 
     private func toggleFavorite(_ payload: [String: Any]) throws {
         let ids = try recordIDs(payload)
+        defer {
+            if controller.mainFilter == .favorites || controller.mainOptions.favoritesOnly {
+                controller.reconcileMainSelection()
+            }
+        }
         if ids.count == 1, let record = record(id: ids[0]), record.deletedAt == nil {
             controller.store.setFavorite(record, !record.isFavorite)
             return

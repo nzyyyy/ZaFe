@@ -90,7 +90,7 @@ const themes = [
  ['comic','漫画分镜'],['pixel','像素终端'],['geometry','几何色块'],
  ['collage','剪贴拼贴'],['blueprint','工程蓝图'],['deco','装饰艺术']
 ];
-const filters = [['all','全部','stack'],['clipboard','剪贴板','clipboard'],['file','文件','files'],['note','便签','note'],['star','收藏','star'],['trash','最近删除','trash']];
+const filters = [['all','全部','stack'],['text','文本','text'],['image','图片','image'],['file','文件','files'],['note','便签','note'],['star','收藏','star'],['trash','最近删除','trash']];
 const typeInfo = {text:['文本','text'],image:['图片','image'],file:['文件','file'],note:['便签','note']};
 const records = [
  {id:1,type:'note',title:'周五发布检查',summary:'桌面工具 · 发布准备',when:'09:41',star:true,attachment:true,body:'发布前先走一遍日常操作。\n\n☑ 检查菜单栏快捷面板与系统权限\n☑ 验证截图、OCR 与录屏导出\n☐ 核对浅色、深色下的焦点和提示\n☐ 更新发布记录，整理最终构建'},
@@ -110,7 +110,7 @@ const readPreference=(key,choices,fallback)=>{
 };
 const state = {
  page:'library', layout:'columns', theme:'native',
- filter:'all', query:'', selection:1, multi:[], quickFilter:'all', quickQuery:'', quickSelection:1, quickDetail:false, pinned:false, quickAppearance:false, reduceTransparency:false, clipboard:'ready',
+ source:'all', favoritesOnly:false, filter:'all', query:'', selection:1, multi:[], quickFilter:'all', quickQuery:'', quickSelection:1, quickDetail:false, pinned:false, quickAppearance:false, reduceTransparency:false, clipboard:'ready',
  previewType:'image', previewName:'发布清单.png', previewReturn:'library', previewZoom:100, previewURL:'', previewDetail:'', context:null,
  dropActive:false, ballExpanded:false, ballCountdown:0, pinType:'image', pinScale:100, pinOpacity:100, pinPass:false, pinMenu:false, pinClosed:false,
  mode:'window', tool:'', options:false, markBounds:null, area:null, markColor:'#ed706c', markThickness:3, annotationTab:'tools', hiddenTools:[],
@@ -150,20 +150,74 @@ function updateRecords(snapshot){
   live.selectedRecord=null;
  }
 }
-function listRecords(filter,query) {
+function listRecords(filter,query,quick=false) {
  const needle=query.trim().toLocaleLowerCase();
  return records.filter(record=>{
   if (filter==='trash') return record.trash && `${record.title} ${record.body}`.toLocaleLowerCase().includes(needle);
   if (record.trash) return false;
-  const fits=filter==='all' || (filter==='clipboard' && ['text','image'].includes(record.type)) || (filter==='star' && record.star) || filter===record.type;
+  if(!quick && state.favoritesOnly && !record.star)return false;
+  if(!quick && state.source!=='all' && (state.source==='clipboard')!==['text','image'].includes(record.type))return false;
+  const fits=filter==='all' || (filter==='star' && record.star) || filter===record.type;
   return fits && `${record.title} ${record.body} ${record.summary}`.toLocaleLowerCase().includes(needle);
  });
 }
 const libraryItems=()=>dataSource === 'fixture' ? listRecords(state.filter,state.query) : live.records;
-const quickItems=()=>dataSource === 'fixture' ? listRecords(state.quickFilter,state.quickQuery) : live.records;
+const quickItems=()=>dataSource === 'fixture' ? listRecords(state.quickFilter,state.quickQuery,true) : live.records;
 const activeRecord=()=>item(state.page==='quick'?state.quickSelection:state.selection);
 const menuRow=(label,icon,action,value='',key='')=>`<button type="button" data-act="${action}" data-value="${esc(value)}">${i(icon)}<span>${esc(label)}</span>${key?`<kbd>${esc(key)}</kbd>`:''}</button>`;
-const filterDropdown = () => select('分类','filter',filters.map(([id,title])=>[id,title]),state.filter);
+const filterGroups = [['快捷访问',['all','star']],['内容类型',['text','image','file','note']],['其他',['trash']]];
+const mainLabel = id => ({all:'全部记录',star:'我的收藏'})[id] || filters.find(f=>f[0]===id)[1];
+const searchHint = id => ({all:'搜索全部记录',file:'搜索文件名或路径',image:'搜索图片名称或大小',star:'搜索收藏'})[id] || '搜索'+mainLabel(id);
+const filterDropdown = () => `<select class="form-select" aria-label="分类" data-field="filter">${filterGroups.map(([group,ids])=>`<optgroup label="${group}">${ids.map(id=>`<option value="${id}" ${state.filter===id?'selected':''}>${mainLabel(id)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+function libraryRail(){
+ return filterGroups.map(([group,ids])=>`<div class="nav-group">${group==='其他'?'':`<div class="section-label">${group}</div>`}${ids.map(id=>{
+  const count=dataSource==='swift'?(live.counts[id]||0):listRecords(id,state.query).length;
+  return `<button aria-pressed="${state.filter===id}" data-act="filter" data-value="${id}">${i(filters.find(f=>f[0]===id)[2])}${mainLabel(id)}<span class="nav-count">${count}</span></button>`;
+ }).join('')}</div>`).join('');
+}
+const sources=[['all','全部来源'],['clipboard','剪贴板'],['manual','手动添加或创建']];
+function filterTools(){
+ if(state.filter==='trash')return '';
+ return `<button type="button" class="icon-btn" aria-label="筛选" title="筛选" popovertarget="scope-menu">${i('sliders')}</button>
+ <div id="scope-menu" popover>
+ <label>来源 ${select('来源','source',sources,state.source)}</label>
+ <label><input type="checkbox" data-field="favoritesOnly" ${state.favoritesOnly?'checked':''}> 仅显示收藏</label>
+ <div class="actions">${button('重置','','scope','reset','mini-btn')}${button('完成','','scope','apply','mini-btn primary')}</div></div>`;
+}
+function scopeTags(){
+ const source=state.source!=='all', starred=state.favoritesOnly;
+ if(!source&&!starred)return '';
+ return `<div class="scope-tags">${source?button(sources.find(s=>s[0]===state.source)[1],'close','scope','source','mini-btn'):''}
+ ${starred?button('仅收藏','close','scope','star','mini-btn'):''}${source&&starred?button('清除筛选','','scope','reset','mini-btn ghost'):''}</div>`;
+}
+function readOptions(action){
+ const reset=action==='reset'||action==='global';
+ const source=action==='apply'?document.querySelector('[data-field="source"]').value:state.source;
+ const favoritesOnly=action==='apply'?document.querySelector('[data-field="favoritesOnly"]').checked:state.favoritesOnly;
+ document.getElementById('scope-menu')?.hidePopover();
+ return {source:reset||action==='source'?'all':source,favoritesOnly:!reset&&action!=='star'&&favoritesOnly};
+}
+document.addEventListener('beforetoggle',event=>{
+ if(event.target.id!=='scope-menu'||event.newState!=='open')return;
+ event.target.querySelector('select').value=state.source;
+ event.target.querySelector('input').checked=state.favoritesOnly;
+ const anchor=event.target.previousElementSibling.getBoundingClientRect();
+ event.target.style.top=anchor.bottom+5+'px';
+ event.target.style.left=Math.max(6,anchor.right-212)+'px';
+},true);
+function quickCount(){
+ return state.quickDetail?'':`<span class="quick-count">${state.quickQuery.trim()?'找到 ':''}${quickItems().length} 项</span>`;
+}
+function searchBar(quick){
+ const query=quick?state.quickQuery:state.query;
+ const hint=searchHint(quick?state.quickFilter:state.filter);
+ return `<label class="search">${i('search')}<input spellcheck="false" aria-label="${hint}" placeholder="${hint}" type="search" data-field="${quick?'quickQuery':'query'}" value="${esc(query)}"></label>
+ ${quick?'':filterDropdown()+filterTools()}`;
+}
+function quickTabs(){
+ return `<div class="quick-filter">${filters.filter(([id])=>id!=='trash').map(([id,label])=>`<button data-act="quick-filter" data-value="${id}" aria-pressed="${state.quickFilter===id}">${id==='star'?i('star'):''}${label}</button>`).join('')}</div>`;
+}
+
 const formRow=(label,control,hint='')=>`<div class="form-row"><div><strong>${label}</strong>${hint?`<small>${hint}</small>`:''}</div>${control}</div>`;
 const toggleInput=(key,checked,label,disabled=false)=>`<input type="checkbox" data-field="${key}" aria-label="${esc(label)}" ${checked?'checked':''} ${disabled?'disabled':''}>`;
 const numberField=(key,value,label,min=1,max=100000)=>`<input class="field" type="number" data-field="${key}" aria-label="${esc(label)}" value="${value}" min="${min}" max="${max}">`;
@@ -176,21 +230,28 @@ const libraryTools = () => `
  ${button('添加文件','add','add-file','','icon-btn')}${button('新建便签','note','new-note','','icon-btn')}
  ${button('外观与布局','sliders','appearance','','icon-btn')}
  ${goButton('设置','settings','settings','icon-btn')}`;
+document.addEventListener('load',event=>{
+ if(event.target.classList?.contains('row-thumb'))event.target.classList.add('loaded');
+},true);
 function renderRow(record,active,quick=false,multi=!quick&&state.multi.includes(record.id)) {
  const selected=record.id===active||multi;
  const icon=typeInfo[record.type][1], isTrash=!quick && state.filter==='trash';
  return `<div class="actions" style="gap:1px;flex-wrap:nowrap">${isTrash?`<input type="checkbox" aria-label="勾选 ${esc(record.title)}" data-field="trash-check" value="${record.id}" ${multi?'checked':''}>`:''}
  <button type="button" class="record-row" data-kind="${record.type}" aria-pressed="${selected}" data-multi="${multi}" data-act="${quick?'quick-record':'record'}" data-value="${record.id}" ${quick?'':`data-record="${record.id}"`} ${dataSource === 'swift' ? 'draggable="true"' : ''}>
- <span class="type-mark">${i(icon)}</span><span class="row-copy"><strong class="ellipsis">${esc(record.title)}</strong><span class="row-summary ellipsis">${esc(record.summary)}</span></span>
+ <span class="type-mark">${i(icon)}${record.imageURL?`<img class="row-thumb" loading="lazy" draggable="false" alt="" src="zafe-resource://thumbnail/${esc(record.id)}">`:''}</span><span class="row-copy"><strong class="ellipsis">${esc(record.title)}</strong><span class="row-summary ellipsis">${esc(record.summary)}</span></span>
  ${record.star?'<span class="fav" aria-label="已收藏">★</span>':''}<time>${esc(record.when)}</time></button>
  ${quick&&selected&&record.type!=='note'?button('复制','copy','quick-copy',record.id,'icon-btn ghost'):''}</div>`;
 }
 function listTitle(quick,filter,items){
- const label=(filters.find(([id])=>id===filter)||[])[1]||'全部';
+ if(quick)return '';
+ const label=mainLabel(filter);
  return `<div class="list-title"><strong>${label}</strong><span>${items.length} 项</span><span class="space"></span>
  ${!quick&&filter==='trash'&&items.length?`<label><input type="checkbox" data-field="trash-all" ${items.every(record=>state.multi.includes(record.id))?'checked':''}>全选</label>`:''}</div>`;
 }
 function emptyRows(quick,query,filter){
+ const scoped=!quick&&(state.source!=='all'||state.favoritesOnly);
+ if(query&&(filter!=='all'||scoped))return empty('search','无匹配记录','',button('在全部记录中搜索','search',quick?'quick-filter':'scope',quick?'all':'global')+button('清除搜索','close','clear-search'));
+ if(scoped)return empty('stack','没有符合筛选条件的记录','',button('清除筛选','close','scope','reset'));
  const next=filter==='note'?button('新建便签','note','new-note'):filter==='file'?button('添加文件','add','add-file'):button('查看全部','stack',quick?'quick-filter':'filter','all');
  const emptyBody=!query && filter==='all'?'添加文件、复制内容或新建便签。':'';
  return empty(query?'search':'stack',query?'无匹配记录':filter==='trash'?'最近删除为空':'暂无记录',emptyBody,query?button('清除搜索','close','clear-search'):filter==='trash'||filter==='all'?'':next);
@@ -203,10 +264,8 @@ function listBody(quick=false,includeRows=true){
  <div class="rows">${includeRows?(items.length?items.map(record=>renderRow(record,selection,quick)).join(''):emptyRows(quick,query,filter)):''}</div>`;
 }
 function libraryList(quick=false,includeRows=true) {
- const query=quick?state.quickQuery:state.query;
- return `<section class="rec-list"><div class="searchbar"><label class="search">${i('search')}<input spellcheck="false" aria-label="搜索记录" placeholder="搜索记录" type="search" data-field="${quick?'quickQuery':'query'}" value="${esc(query)}"></label>
- ${!quick?filterDropdown():''}</div>
- ${quick?`<div class="quick-filter">${filters.filter(([id])=>id!=='trash').map(([id,label])=>`<button data-act="quick-filter" data-value="${id}" aria-pressed="${state.quickFilter===id}">${label} ${dataSource==='swift'?(live.counts[id]||0):listRecords(id,'').length}</button>`).join('')}</div>`:''}
+ return `<section class="rec-list"><div class="searchbar">${searchBar(quick)}</div>
+ ${quick?quickTabs():'<div id="scope-tags">'+scopeTags()+'</div>'}
  <div id="records-content" style="display:contents">${listBody(quick,includeRows)}</div>${quick&&state.clipboard!=='ready'?clipboardNotice():''}</section>`;
 }
 function detail(record,quick=false) {
@@ -278,7 +337,7 @@ function productStatus(){
 function library(){
  const items=libraryItems();
  const record=items.find(candidate=>String(candidate.id)===String(state.selection))||item(state.selection);
- const rail=`<aside class="rail"><div class="section-label">内容库</div>${filters.map(([id,label,icon])=>`<button aria-pressed="${state.filter===id}" data-act="filter" data-value="${id}">${i(icon)}${label}</button>`).join('')}</aside>`;
+ const rail=`<aside class="rail">${libraryRail()}</aside>`;
  return `<div class="window library-window">${windowBar('ZaFe · 内容库','stack',libraryTools())}
  <div class="work layout-${state.layout}">${rail}${libraryList()}<div id="record-detail" style="display:contents">${detail(record)}</div></div>
  <div id="library-status" style="display:contents">${productStatus()}</div></div>`;
@@ -309,6 +368,7 @@ function patchNode(before,after,keep){
   return;
  }
  if(keep&&before.matches(keep))return;
+ if(before.matches('.row-thumb')&&before.src===after.src)return;
  const draft=keepDraft(before);
  const note=before.matches('.note-sheet[data-note-text]')&&keepDraft(before.querySelector('textarea'));
  const skipAttribute=name=>name==='data-dirty'||(draft&&name==='value')||(note&&name==='data-note-text');
@@ -425,6 +485,9 @@ function applySnapshot(snapshot){
  live.clipboard=snapshot.clipboard||'ready';
  live.copiedID=snapshot.copiedID||null;
  live.trashSelection=snapshot.trashSelection||null;
+ if(!snapshot.selectionOnly)live.counts=snapshot.counts||{};
+ state.source=snapshot.options?.source||'all';
+ state.favoritesOnly=Boolean(snapshot.options?.favoritesOnly);
  state.filter=snapshot.filter||'all';
  state.query=snapshot.query||'';
  state.layout=snapshot.layout||'columns';
@@ -440,14 +503,9 @@ function applySnapshot(snapshot){
   const work=document.querySelector('.work');
   const layout='work layout-'+state.layout;
   if(work.className!==layout)work.className=layout;
-  document.querySelectorAll('.rail [data-act="filter"]').forEach(node=>{
-   const pressed=String(node.dataset.value===state.filter);
-   if(node.getAttribute('aria-pressed')!==pressed)node.setAttribute('aria-pressed',pressed);
-  });
-  const filterSelect=document.querySelector('[data-field="filter"]');
-  if(filterSelect.value!==state.filter)filterSelect.value=state.filter;
-  const queryInput=document.querySelector('[data-field="query"]');
-  if(!keepDraft(queryInput)&&queryInput.value!==state.query)queryInput.value=state.query;
+  patchMarkup(work.querySelector('.rail'),libraryRail());
+  patchMarkup(work.querySelector('.searchbar'),searchBar(false),'#scope-menu');
+  patchMarkup($('scope-tags'),scopeTags());
   patchMarkup($('record-detail'),detail(item(state.selection)));
   patchMarkup($('clipboard-indicator'),clipboardIndicator());
   patchMarkup($('library-status'),productStatus());
@@ -466,7 +524,7 @@ function quickAppearanceControls(){
  return `<div class="controls-box"><strong>主题</strong><button type="button" class="btn mini-btn" data-act="quick-theme-menu" aria-label="主题：${title}" aria-haspopup="menu">${title}${i('down')}</button></div>`;
 }
 function quickStatus(){
- return status('',
+ return status(quickCount(),
   button('添加文件','add','add-file','','icon-btn ghost')+
   button('新建便签','note','new-note','','icon-btn ghost')+
   goButton('设置','settings','settings','icon-btn ghost'),'quick-status');
@@ -499,7 +557,6 @@ function applyQuickSnapshot(snapshot){
  }
  dataSource='swift';
  updateRecords(snapshot);
- if(!snapshot.selectionOnly)live.counts=snapshot.counts||{};
  live.notice=snapshot.notice||null;
  live.clipboard=snapshot.clipboard||'ready';
  live.copiedID=snapshot.copiedID||null;
@@ -713,6 +770,7 @@ function applyTranslationSnapshot(snapshot){
  if(previousMode!==state.translationMode&&source&&source.value!==state.translationText)source.value=state.translationText;
 }
 window.ZaFeViews = {
+  readOptions,
   controls: { i, esc, button, status, windowBar, toggleInput, sliderInput, formRow, select },
   state,
   records,

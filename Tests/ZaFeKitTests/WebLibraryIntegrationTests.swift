@@ -5,6 +5,45 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct WebLibraryIntegrationTests {
+    @Test func filtersBySourceAndFavoriteAndSearchesAcrossTypes() async throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let controller = environment.controller
+        let text = try environment.store.capture(.text("搜索目标"), favorite: true)
+        _ = try environment.store.capture(.image(samplePNG()))
+        _ = try #require(environment.store.newNote())
+        controller.settings.workspaceLayout = .columns
+        let web = WebLibraryController(controller: controller)
+        defer { web.close() }
+        web.window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        web.show()
+        let view = try #require(web.window.contentView as? WKWebView)
+        try #require(try await waitForBool(view, script: """
+          document.querySelector('.row-thumb.loaded')?.naturalWidth > 0 &&
+          document.querySelector('.rail [data-value="all"] .nav-count')?.textContent === '3'
+        """))
+        _ = try await view.evaluateJavaScript("""
+          document.querySelector('[popovertarget="scope-menu"]').click();
+          document.querySelector('#scope-menu select').value = 'clipboard';
+          document.querySelector('#scope-menu input').checked = true;
+          document.querySelector('#scope-menu [data-value="apply"]').click();
+        """)
+        try #require(try await waitForBool(view, script: """
+          document.querySelectorAll('.record-row').length === 1 &&
+          document.querySelector('.record-row').dataset.kind === 'text' &&
+          document.querySelectorAll('.scope-tags button').length === 3
+        """))
+        #expect(controller.mainSelection == text.id)
+        controller.mainQuery = "搜索目标"
+        _ = try await view.evaluateJavaScript("document.querySelector('.rail [data-value=image]').click()")
+        try #require(try await waitForBool(view, script: "!!document.querySelector('[data-value=global]')"))
+        _ = try await view.evaluateJavaScript("document.querySelector('[data-value=global]').click()")
+        #expect(try await waitForBool(view, script: "!!document.querySelector('.record-row[data-kind=text]')"))
+        #expect(controller.mainOptions == .init())
+        #expect(controller.mainFilter == .all)
+        #expect(controller.mainQuery == "搜索目标")
+    }
+
     @Test func rendersRealRecordsAndSavesSimpleNoteEdits() async throws {
         let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }

@@ -23,7 +23,6 @@ struct WebQuickPanelTests {
         let snapshot = WebQuickSnapshotBuilder.make(controller: controller)
         #expect(snapshot.filter == "note")
         #expect(snapshot.selection == note.id.uuidString)
-        #expect(snapshot.counts?["note"] == 1)
         #expect(snapshot.pinned)
         #expect(snapshot.appearance)
         #expect(snapshot.theme == "paper")
@@ -64,6 +63,10 @@ struct WebQuickPanelTests {
         #expect(hasText)
         let hasNote = try await waitForBool(webView, attempts: 240, script: "document.body.textContent.includes('快捷便签')")
         #expect(hasNote)
+        #expect(try await waitForBool(webView, script: """
+          [...document.querySelectorAll('.quick-filter button')].map(b=>b.dataset.value).join(',') === 'all,text,image,file,note,star' &&
+          !document.querySelector('.list-title') && document.querySelector('.quick-count')?.textContent === '2 项'
+        """))
         await writeDebugSnapshot(webView, name: "zafe-web-quick-list")
 
         _ = try await webView.evaluateJavaScript("""
@@ -182,7 +185,10 @@ struct WebQuickPanelTests {
         controller.toggleQuickPanel()
         controller.toggleQuickPanel()
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        #expect(try await waitForBool(webView, attempts: 240, script: "document.activeElement === document.getElementById('app')"))
+        #expect(try await waitForBool(webView, attempts: 240, script: """
+          document.activeElement === document.getElementById('app') &&
+          document.querySelector('.quick-filter [data-value="all"]')?.getAttribute('aria-pressed') === 'true'
+        """))
     }
 
     @Test func clearsQuickSearchAndUpdatesFocusedAppearanceWithoutListNavigation() async throws {
@@ -190,12 +196,12 @@ struct WebQuickPanelTests {
         defer { environment.cleanUp() }
         _ = try environment.store.capture(.text("快捷列表"))
         let controller = environment.controller
-        controller.quickFilter = .clipboard
-        controller.quickQuery = "找不到"
         controller.isPinned = true
         controller.isAdjustingPanelAppearance = true
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         controller.toggleQuickPanel()
+        controller.quickFilter = .text
+        controller.quickQuery = "找不到"
         let panel = try #require(NSApp.windows.first {
             $0 is QuickPanel && !existing.contains(ObjectIdentifier($0))
         })
@@ -218,7 +224,7 @@ struct WebQuickPanelTests {
         """)
         #expect(restored)
         #expect(controller.quickQuery.isEmpty)
-        #expect(controller.quickFilter == .clipboard)
+        #expect(controller.quickFilter == .text)
 
         let permitsDefaultKeys = try await webView.evaluateJavaScript("""
         ['ArrowDown', 'Enter'].every(key => document.body.dispatchEvent(

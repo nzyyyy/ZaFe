@@ -420,8 +420,7 @@ final class WebSnapshotHarness {
         };
         if (quick) return {
           ...libraryFields, detail: input.detail, pinned: false, appearance: false,
-          reduceTransparency: false,
-          counts: Object.fromEntries(filters.map(([id]) => [id, listRecords(id, input.query).length]))
+          reduceTransparency: false
         };
         if (input.page === 'settings') return {
           ...libraryFields, tab: input.settingsTab, loginEnabled: false, loginNeedsApproval: false,
@@ -441,7 +440,9 @@ final class WebSnapshotHarness {
             canMoveUp: index > 0, canMoveDown: index < state.engines.length - 1
           }))
         };
-        return libraryFields;
+        return { ...libraryFields,
+          counts: Object.fromEntries(filters.map(([id]) => [id, listRecords(id, input.query).length]))
+        };
         """, arguments: ["input": input], contentWorld: .page)
         let snapshot = try #require(payload as? [String: Any])
         _ = try await product.callAsyncJavaScript("""

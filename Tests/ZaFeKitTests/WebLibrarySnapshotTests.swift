@@ -40,6 +40,12 @@ struct WebLibrarySnapshotTests {
             clipboard: .running, notice: nil, copiedID: text.id, store: store
         )
         #expect(allSnapshot.filter == "all")
+        #expect(allSnapshot.counts == ["all": 5, "text": 1, "image": 1, "file": 1, "note": 2, "star": 1])
+        #expect(store.visibleRecords(query: "", filter: .text).map(\.id) == [text.id])
+        #expect(store.visibleRecords(query: image.subtitle, filter: .images).map(\.id) == [image.id])
+        #expect(store.visibleRecords(query: "", filter: .all, options: .init(source: .clipboard, favoritesOnly: true)).map(\.id) == [text.id])
+        #expect(store.visibleRecords(query: "", filter: .files, options: .init(source: .clipboard)).isEmpty)
+        #expect(store.visibleRecords(query: "", filter: .files, options: .init(source: .manual)).map(\.id) == [file.id])
         #expect(allSnapshot.selection == simple.id.uuidString)
         #expect(allSnapshot.multi == all.filter { [text.id, simple.id].contains($0.id) }.map(\.id.uuidString))
         #expect(allSnapshot.copiedID == text.id.uuidString)

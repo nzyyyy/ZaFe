@@ -77,12 +77,11 @@ final class WebQuickPanelController: NSObject {
                 if firstPresentation {
                     try await host.loadProduct()
                     try Task.checkCancellation()
-                    refreshAfterLoad = false
-                    try await pushSnapshot()
-                    try Task.checkCancellation()
-                    isLoaded = true
                 }
+                refreshAfterLoad = false
+                try await pushSnapshot()
                 try Task.checkCancellation()
+                isLoaded = true
                 if !controller.captureTools.isSelecting {
                     panel.makeKeyAndOrderFront(nil)
                     panel.makeFirstResponder(host.webView)
@@ -92,7 +91,7 @@ final class WebQuickPanelController: NSObject {
                 try Task.checkCancellation()
                 guard panel.isVisible else { return }
                 reveal()
-                if !firstPresentation || refreshAfterLoad {
+                if refreshAfterLoad {
                     refreshAfterLoad = false
                     scheduleSnapshot()
                 }
@@ -287,7 +286,7 @@ final class WebQuickPanelController: NSObject {
 
     private func quickFilter(_ payload: [String: Any]) throws {
         guard let value = payload["filter"] as? String,
-              let filter = LibraryFilter(webID: value) else {
+              let filter = LibraryFilter(webID: value), LibraryFilter.quickFilters.contains(filter) else {
             throw WebLibraryActionError.invalidRequest
         }
         if controller.quickDetail != nil { controller.closeQuickDetail() }

@@ -98,8 +98,8 @@ final class LibraryStore {
         }
     }
 
-    func visibleRecords(query: String, filter: LibraryFilter) -> [LibraryRecord] {
-        records.filter { $0.matches(query, filter: filter) }.sorted {
+    func visibleRecords(query: String, filter: LibraryFilter, options: LibraryOptions = .init()) -> [LibraryRecord] {
+        records.filter { $0.matches(query, filter: filter, options: options) }.sorted {
             let lhs = filter == .trash ? $0.deletedAt ?? $0.touchedAt : $0.touchedAt
             let rhs = filter == .trash ? $1.deletedAt ?? $1.touchedAt : $1.touchedAt
             return lhs == rhs ? $0.id.uuidString < $1.id.uuidString : lhs > rhs

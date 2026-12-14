@@ -25,13 +25,20 @@ enum RecordKind: String, Codable, CaseIterable {
     }
 }
 
+struct LibraryOptions: Equatable, Encodable {
+    enum Source: String, Encodable { case all, clipboard, manual }
+    var source: Source = .all
+    var favoritesOnly = false
+}
+
 enum LibraryFilter: String, CaseIterable, Identifiable {
-    case all, clipboard, files, notes, favorites, trash
+    case all, text, images, files, notes, favorites, trash
     var id: String { rawValue }
     var label: String {
         switch self {
         case .all: "全部"
-        case .clipboard: "剪贴板"
+        case .text: "文本"
+        case .images: "图片"
         case .files: "文件"
         case .notes: "便签"
         case .favorites: "收藏"
@@ -41,14 +48,15 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .all: "square.stack.3d.up"
-        case .clipboard: "clipboard"
+        case .text: "doc.text"
+        case .images: "photo"
         case .files: "folder"
         case .notes: "note.text"
         case .favorites: "star"
         case .trash: "trash"
         }
     }
-    static var quickFilters: [Self] { [.all, .clipboard, .files, .notes, .favorites] }
+    static var quickFilters: [Self] { [.all, .text, .images, .files, .notes, .favorites] }
 }
 
 struct FileReference: Codable, Identifiable, Equatable {
@@ -159,13 +167,16 @@ final class LibraryRecord {
         }
     }
     var deletionTitle: String { isProtected ? "移到最近删除" : "彻底删除" }
-    func matches(_ query: String, filter: LibraryFilter) -> Bool {
+    func matches(_ query: String, filter: LibraryFilter, options: LibraryOptions = .init()) -> Bool {
         if filter == .trash {
             guard deletedAt != nil else { return false }
         } else {
             guard deletedAt == nil else { return false }
+            if options.favoritesOnly && !isFavorite { return false }
+            if options.source != .all && isClipboard != (options.source == .clipboard) { return false }
             switch filter {
-            case .clipboard: if !isClipboard { return false }
+            case .text: if kind != .text { return false }
+            case .images: if kind != .image { return false }
             case .files: if kind != .files { return false }
             case .notes: if kind != .note { return false }
             case .favorites: if !isFavorite { return false }
@@ -173,6 +184,7 @@ final class LibraryRecord {
             }
         }
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty, kind == .image, subtitle.localizedStandardContains(query) { return true }
         return query.isEmpty || ([title, body] + references.flatMap { [$0.name, $0.path] })
             .contains { $0.localizedStandardContains(query) }
     }
