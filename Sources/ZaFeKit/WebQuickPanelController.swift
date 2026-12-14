@@ -5,6 +5,7 @@ import WebKit
 @MainActor
 final class WebQuickPanelController: NSObject {
     private let controller: AppController
+    private let recordMenu = WebRecordMenu()
     private let bridge = WebQuickMessageBridge()
     private let schemeHandler: ZaFeResourceSchemeHandler
     private let host: WebWorkspaceHost
@@ -221,6 +222,8 @@ final class WebQuickPanelController: NSObject {
             case "quickQuery": try quickQuery(payload)
             case "quickCopy": try quickCopy(payload)
             case "copy": try copy(payload)
+            case "recordMenu":
+                return recordMenu.show(for: try record(payload))
             case "toggleFavorite": try toggleFavorite(payload)
             case "delete": try delete(payload)
             case "newNote": newNote()

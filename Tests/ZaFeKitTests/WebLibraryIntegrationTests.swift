@@ -5,6 +5,20 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct WebLibraryIntegrationTests {
+    @Test func recordMenuTracksKindFavoriteAndDeletion() throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let text = try environment.store.capture(.text("菜单测试"), favorite: true)
+        let menu = WebRecordMenu()
+        let items = menu.makeMenu(for: text).items
+        #expect(items.compactMap { $0.representedObject as? String } == ["copy", "open-preview", "convert", "star", "delete"])
+        #expect(items.contains { $0.title == "取消收藏" })
+        try #require(environment.store.delete(text))
+        #expect(menu.makeMenu(for: text).items.map(\.title) == ["恢复", "彻底删除…"])
+        let note = try #require(environment.store.newNote())
+        #expect(menu.makeMenu(for: note).items.compactMap { $0.representedObject as? String } == ["open-native-note", "star", "delete"])
+    }
+
     @Test func filtersBySourceAndFavoriteAndSearchesAcrossTypes() async throws {
         let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
@@ -63,6 +77,7 @@ struct WebLibraryIntegrationTests {
         #expect(containsText)
         let title = try await waitForString(webView, script: "document.querySelector('.note-title')?.value")
         #expect(title == "网页便签")
+        try await checkWorkspaceContextMenu(webView)
         await writeDebugSnapshot(webView, name: "zafe-web-library-live")
 
         _ = try await webView.evaluateJavaScript("""

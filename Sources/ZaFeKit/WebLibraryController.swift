@@ -5,6 +5,7 @@ import WebKit
 @MainActor
 final class WebLibraryController: NSObject, NSWindowDelegate {
     private let controller: AppController
+    private let recordMenu = WebRecordMenu()
     private let bridge = WebLibraryMessageBridge()
     private let schemeHandler: ZaFeResourceSchemeHandler
     private let host: WebWorkspaceHost
@@ -218,6 +219,8 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "selectRecord": try selectRecord(payload)
             case "setFilter": try setFilter(payload)
             case "setQuery": try setQuery(payload)
+            case "recordMenu":
+                return recordMenu.show(for: try record(payload))
             case "toggleFavorite": try toggleFavorite(payload)
             case "copy": try copy(payload)
             case "delete": try await delete(payload)

@@ -67,6 +67,7 @@ struct WebQuickPanelTests {
           [...document.querySelectorAll('.quick-filter button')].map(b=>b.dataset.value).join(',') === 'all,text,image,file,note,star' &&
           !document.querySelector('.list-title') && document.querySelector('.quick-count')?.textContent === '2 项'
         """))
+        try await checkWorkspaceContextMenu(webView)
         await writeDebugSnapshot(webView, name: "zafe-web-quick-list")
 
         _ = try await webView.evaluateJavaScript("""

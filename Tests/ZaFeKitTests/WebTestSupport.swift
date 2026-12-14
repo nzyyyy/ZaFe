@@ -36,6 +36,19 @@ struct WebTestEnvironment {
 }
 
 @MainActor
+func checkWorkspaceContextMenu(_ webView: WKWebView) async throws {
+    let handled = try await webView.evaluateJavaScript("""
+      (() => {
+        const allowsDefault = selector => document.querySelector(selector).dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+        );
+        return !allowsDefault('.searchbar') && allowsDefault('.searchbar input[type="search"]');
+      })()
+    """)
+    #expect(handled as? Bool == true)
+}
+
+@MainActor
 func findWebView(in view: NSView?) -> WKWebView? {
     guard let view else { return nil }
     if let webView = view as? WKWebView { return webView }

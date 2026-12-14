@@ -325,6 +325,24 @@ if (quickMode) {
   });
 }
 
+if (liveMode || quickMode) {
+  document.addEventListener('contextmenu', async event => {
+    const target = event.target;
+    if (target.closest('input:not([type="checkbox"]), textarea, [contenteditable="true"]')) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.containsNode(target, true)) return;
+    event.preventDefault();
+
+    const row = target.closest('.record-row, [data-act="quick-copy"]');
+    const id = row?.dataset.value || (target.closest('.detail') &&
+      (quickMode ? view.state.quickSelection : view.state.selection));
+    if (!id) return;
+    flushNote();
+    const result = await post('recordMenu', { id });
+    if (result?.command) actions[result.command](id);
+  });
+}
+
 document.addEventListener('click', event => {
   const control = event.target.closest('[data-act]');
   if (!control) return;
