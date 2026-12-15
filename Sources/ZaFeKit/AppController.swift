@@ -658,7 +658,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         guard record.deletedAt == nil, record.kind == .note || record.kind == .files || record.isClipboard else { return }
         panel?.makeFirstResponder(nil)
         guard store.flush() else { return }
-        if record.kind == .note { isPinned = true }
+        if record.kind == .note, settings.autoPinNotes { isPinned = true }
         quickSelection = record.id
         quickDetailID = record.id
         showQuickPanel()

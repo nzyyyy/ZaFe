@@ -86,7 +86,7 @@ kbd{white-space:nowrap}.window .ico{stroke-width:1.6}
 .detail{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--canvas)}.detail-top{padding:10px 14px;min-height:52px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:7px;flex-wrap:wrap}.detail-top .chip{margin-right:auto}.detail-content{min-height:0;flex:1;overflow:auto;padding:20px 23px}.detail-content h3{font-size:24px;line-height:1.25;letter-spacing:-.042em;overflow-wrap:anywhere;margin-bottom:6px}.detail-content>small{font-size:11px}.detail-content p{margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}.detail-foot{border-top:1px solid var(--line);padding:7px 13px;font-size:11px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 /* The hidden text matches the editor's wrapping so the detail pane owns scrolling. */
 .note-sheet{
-  --note-line:1.9;
+  --note-line:19px;
   --note-padding-bottom:6px;
   display:grid;
   grid-template-columns:minmax(0,1fr);
@@ -104,6 +104,7 @@ kbd{white-space:nowrap}.window .ico{stroke-width:1.6}
   white-space:pre-wrap;
   overflow-wrap:break-word;
 }
+.note-edit:focus{outline:none}
 .note-edit{
   display:block;
   width:100%;
@@ -112,7 +113,6 @@ kbd{white-space:nowrap}.window .ico{stroke-width:1.6}
   color:var(--ink);
   background:transparent;
   border:0;
-  outline-offset:3px;
   resize:none;
   overflow:hidden;
 }
@@ -241,11 +241,10 @@ html[data-theme=paper] .detail-content{
   background:linear-gradient(90deg,var(--paper-rule),var(--paper-rule)) 11px 0 / 1px 100% no-repeat;
 }
 html[data-theme=paper] .note-sheet{
-  --note-line:28px;
   --note-padding-bottom:0px;
 }
 html[data-theme=paper] .note-edit{
-  min-height:calc(5 * var(--note-line));
+  min-height:calc(8 * var(--note-line));
   background:repeating-linear-gradient(to bottom,transparent 0 calc(var(--note-line) - 1px),var(--paper-rule) calc(var(--note-line) - 1px) var(--note-line));
 }
 html[data-theme=paper] :is(.btn,.icon-btn,.mini-btn,.chip,.form-select,.field,.translate-source,.attach){
@@ -399,9 +398,7 @@ html[data-theme=graphite] :is(.list-title,.status,.detail-foot,.file-path,.engin
   font-variant-numeric:tabular-nums;
   letter-spacing:.025em;
 }
-html[data-theme=graphite] .note-sheet{
-  --note-line:1.65;
-}
+
 :where(.desktop,dialog) :is(.titlebar,.capture-tools,.detail-top)>.icon-btn{
   inline-size:34px;
   block-size:34px;
@@ -1071,7 +1068,7 @@ const state = {
  translationMode:'input', translationText:'Release checklist', language:'简体中文', sourceLanguage:'自动检测', translationPinned:false, translationPermission:true, englishProviders:false,
  openedEngines:['youdao'], runs:{youdao:'done'}, chosenEngine:'youdao', engineResultLayout:'stack', settingsTab:'general',
  engines:[{id:'apple',name:'Apple 翻译',tag:'A',enabled:true},{id:'youdao',name:'有道词典',tag:'有',enabled:true},{id:'deepl',name:'DeepL',tag:'D',enabled:true},{id:'model',name:'本地演示模型',tag:'AI',enabled:true,protocol:'OpenAI Chat Completions',address:'https://example.invalid/v1',model:'sample-model'}],
- preferences:{login:false,float:false,smart:true,historyDays:30,historyCount:1000,historyMegabytes:1000,hotkey:'⌃⌥Space'}, sequence:10
+ preferences:{login:false,autoPinNotes:true,float:false,smart:true,historyDays:30,historyCount:1000,historyMegabytes:1000,hotkey:'⌃⌥Space'}, sequence:10
 };
 const pageStyleLinks = [
  ["固定侧边栏", "https://www.stylekit.top/en/styles/sidebar-fixed"],
@@ -1389,7 +1386,9 @@ function settings(){
  const tab=state.settingsTab, pref=state.preferences;
  let rows;
  if(tab==='general') rows=formRow('登录时启动',toggle('setting-login',pref.login,'登录时启动'))+
- shortcutRow('快捷面板',pref.hotkey,'hotkey')+formRow('资料库存储',button('在 Finder 中显示','files','notice','模拟显示资料库目录','mini-btn'),'~/Library/Application Support/ZaFe/');
+ shortcutRow('快捷面板',pref.hotkey,'hotkey')+
+ formRow('自动固定快捷面板',toggle('setting-autoPinNotes',pref.autoPinNotes,'自动固定快捷面板'),'在快捷面板中新建或打开便签时自动固定。')+
+ formRow('资料库存储',button('在 Finder 中显示','files','notice','模拟显示资料库目录','mini-btn'),'~/Library/Application Support/ZaFe/');
  if(tab==='history') rows=formRow('剪贴板访问',select('剪贴板访问','clipboard',[['ready','记录中'],['waiting','等待授权'],['denied','拒绝访问']],state.clipboard))+
  formRow('保留天数',numberField('setting-historyDays',pref.historyDays,'保留天数',1,3650))+
  formRow('最多条目',numberField('setting-historyCount',pref.historyCount,'最多条目'))+
@@ -1509,11 +1508,15 @@ function openPreview(record,type){
  state.previewZoom=100;
  changePage('preview');
 }
+function openQuickRecord(id){
+ state.quickSelection=id;state.quickDetail=true;
+ if(state.preferences.autoPinNotes&&item(id)?.type==='note')state.pinned=true;
+}
 function addRecord(type,title,summary,body,extra={}){
  const record={id:state.sequence++,type,title,summary,body,when:'刚刚',...extra};
  records.unshift(record);
  if(state.page==='quick'){
-  state.quickFilter='all';state.quickQuery='';state.quickSelection=record.id;state.quickDetail=true;
+  state.quickFilter='all';state.quickQuery='';openQuickRecord(record.id);
  } else {
   state.source='all';state.favoritesOnly=false;
   state.filter=type==='file'?'file':type==='note'?'note':'all';state.query='';state.selection=record.id;state.multi=[];
@@ -1640,7 +1643,7 @@ function handle(action,value,event={}){
  case 'quick-filter':state.quickFilter=value;state.quickDetail=false;reconcileRecords(true);render();break;
  case 'clear-search':if(state.page==='quick')state.quickQuery='';else state.query='';reconcileRecords(state.page==='quick');render();break;
  case 'record':selectRecord(Number(value),event);break;
- case 'quick-record':state.quickSelection=Number(value);state.quickDetail=true;render();break;
+ case 'quick-record':openQuickRecord(Number(value));render();break;
  case 'quick-back':state.quickDetail=false;render();break;
  case 'quick-pin':state.pinned=!state.pinned;render();break;
  case 'quick-appearance':state.quickAppearance=!state.quickAppearance;render();break;
@@ -1675,7 +1678,7 @@ function handle(action,value,event={}){
  case 'restore':applyRestore([Number(value)]);break;
  case 'bulk-restore':applyRestore(state.multi);break;
  case 'open-preview':openPreview(item(value));break;
- case 'context-edit':closeDialog();if(state.page==='quick'){state.quickSelection=Number(value);state.quickDetail=true;}else state.selection=Number(value);render();break;
+ case 'context-edit':closeDialog();if(state.page==='quick'){openQuickRecord(Number(value));}else state.selection=Number(value);render();break;
  case 'attachment':openPreview(item(value),'attachment');break;
  case 'zoom':state.previewZoom=Math.max(50,Math.min(150,state.previewZoom+Number(value)));render();break;
  case 'save-image':

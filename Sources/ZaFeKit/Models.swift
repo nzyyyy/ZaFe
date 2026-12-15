@@ -294,6 +294,7 @@ final class AppSettings {
     var workspaceLayout: WorkspaceLayout { didSet { defaults.set(workspaceLayout.rawValue, forKey: "workspaceLayout") } }
     var workspaceTheme: WorkspaceTheme { didSet { defaults.set(workspaceTheme.rawValue, forKey: "workspaceTheme") } }
     var showInDock: Bool { didSet { defaults.set(showInDock, forKey: "showInDock") } }
+    var autoPinNotes: Bool { didSet { defaults.set(autoPinNotes, forKey: "autoPinNotes") } }
     var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
     var hasCompletedScreenshotSelection: Bool {
         get { defaults.bool(forKey: "hasCompletedScreenshotSelection") }
@@ -318,6 +319,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         showInDock = defaults.bool(forKey: "showInDock")
+        autoPinNotes = defaults.object(forKey: "autoPinNotes") as? Bool ?? true
         desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")
         smartSelectionEnabled = defaults.object(forKey: "smartSelectionEnabled") as? Bool ?? true
         translationTarget = defaults.string(forKey: "translationTarget") ?? "auto"

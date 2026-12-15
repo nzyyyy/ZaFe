@@ -5,6 +5,25 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct WebQuickPanelTests {
+    @Test func noteAutoPinRespectsPreferenceAndManualPin() throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let controller = environment.controller
+        controller.settings.autoPinNotes = false
+        controller.newNote()
+        let note = try #require(controller.quickDetail)
+        #expect(!controller.isPinned)
+        controller.closeQuickDetail()
+        controller.isPinned = true
+        controller.showQuickDetail(note)
+        #expect(controller.isPinned)
+        controller.closeQuickDetail()
+        controller.isPinned = false
+        controller.settings.autoPinNotes = true
+        controller.showQuickDetail(note)
+        #expect(controller.isPinned)
+    }
+
     @Test func quickSnapshotMapsFilterCountsAndAppearance() throws {
         let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }

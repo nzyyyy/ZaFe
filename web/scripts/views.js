@@ -643,6 +643,7 @@ function settings(){
    +(state.loginNeedsApproval?formRow('系统授权',button('在系统设置中允许启动…','shield','login-approval','','mini-btn')):'')
    +(state.loginError?formRow('登录启动',`<span class="hint" style="color:var(--danger)">${esc(state.loginError)}</span>`):'')
    +shortcutRow(1,'快捷面板',hotkey(1),recording===1)
+   +formRow('自动固定快捷面板',toggleInput('autoPinNotes',state.autoPinNotes,'自动固定快捷面板'),'在快捷面板中新建或打开便签时自动固定。')
    +formRow('资料库存储',button('在 Finder 中显示','files','reveal-library','','mini-btn'),'~/Library/Application Support/ZaFe/');
  } else if(tab==='history'){
   const label=state.clipboard==='ready'?'记录中':state.clipboard==='waiting'?'等待授权':'拒绝访问';
@@ -690,6 +691,7 @@ function applySettingsSnapshot(snapshot){
  state.historyCount=snapshot.historyCount??1000;
  state.historyMegabytes=snapshot.historyMegabytes??1000;
  state.clipboard=snapshot.clipboard||'ready';
+ state.autoPinNotes=snapshot.autoPinNotes??true;
  state.floatingBall=Boolean(snapshot.floatingBall);
  state.smartSelection=Boolean(snapshot.smartSelection);
  state.translationSummary=snapshot.translationSummary||'未启用';

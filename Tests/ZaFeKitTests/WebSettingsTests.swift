@@ -40,6 +40,13 @@ struct WebSettingsTests {
 
         let general = try await waitForBool(webView, script: "document.body.textContent.includes('通用')")
         #expect(general)
+        #expect(try await waitForBool(webView, script: "document.querySelector('[data-field=autoPinNotes]')?.checked === true"))
+        _ = try await webView.evaluateJavaScript("document.querySelector('[data-field=autoPinNotes]').click()")
+        for _ in 0..<100 where environment.controller.settings.autoPinNotes {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!AppSettings(defaults: environment.defaults).autoPinNotes)
+        #expect(!WebSettingsSnapshotBuilder.make(controller: environment.controller, tab: "general").autoPinNotes)
         await writeDebugSnapshot(webView, name: "zafe-web-settings-general")
 
         _ = try await webView.evaluateJavaScript("""

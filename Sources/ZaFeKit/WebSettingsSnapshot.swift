@@ -13,6 +13,7 @@ struct WebSettingsSnapshot: Encodable, Equatable {
     let historyCount: Int
     let historyMegabytes: Int
     let clipboard: String
+    let autoPinNotes: Bool
     let floatingBall: Bool
     let smartSelection: Bool
     let translationSummary: String
@@ -51,6 +52,7 @@ enum WebSettingsSnapshotBuilder {
             historyCount: settings.historyCount,
             historyMegabytes: settings.historyMegabytes,
             clipboard: WebLibrarySnapshotBuilder.clipboardState(controller.clipboard.state),
+            autoPinNotes: settings.autoPinNotes,
             floatingBall: settings.desktopFloatingBallEnabled,
             smartSelection: settings.smartSelectionEnabled,
             translationSummary: engines.isEmpty ? "未启用" : engines.map(\.shortTitle).joined(separator: "、"),

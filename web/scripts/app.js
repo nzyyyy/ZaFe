@@ -372,6 +372,7 @@ document.addEventListener('change', event => {
   if (!field) return;  if (field === 'theme') { post('setTheme', { theme: event.target.value }); return; }
   if (field === 'layout') { post('setLayout', { layout: event.target.value }); return; }
   if (field === 'login') { post('setLogin', { enabled: event.target.checked }); return; }
+  if (field === 'autoPinNotes') { post('setAutoPinNotes', { enabled: event.target.checked }); return; }
   if (field === 'floatingBall') { post('setFloatingBall', { enabled: event.target.checked }); return; }
   if (field === 'smartSelection') { post('setSmartSelection', { enabled: event.target.checked }); return; }
   if (field === 'engine-enabled') {

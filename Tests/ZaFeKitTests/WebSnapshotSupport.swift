@@ -429,7 +429,7 @@ final class WebSnapshotHarness {
               {action: n + 2, label: state.preferences['captureKey' + n] || '⌥' + (n + 1)},
               {action: n + 5, label: state.preferences['translateKey' + n] || '⌥' + (n + 4)}
             ])],
-          floatingBall: state.preferences.float, smartSelection: state.preferences.smart,
+          autoPinNotes: state.preferences.autoPinNotes, floatingBall: state.preferences.float, smartSelection: state.preferences.smart,
           historyDays: state.preferences.historyDays, historyCount: state.preferences.historyCount,
           historyMegabytes: state.preferences.historyMegabytes, translationSummary: state.engines.filter(engine => engine.enabled).length + ' 个引擎已启用'
         };
@@ -506,6 +506,10 @@ final class WebSnapshotHarness {
         apply(noteSnapshot);
         const editor = document.querySelector('[data-field=note-body]');
         editor.focus();
+        const style = getComputedStyle(editor);
+        const noteAppearance = style.outlineStyle === 'none' && style.borderTopWidth === '0px' &&
+          style.lineHeight === '19px' &&
+          style.lineHeight === getComputedStyle(editor.parentElement, '::after').lineHeight;
         editor.value = '正在编辑的正文';
         editor.setSelectionRange(2, 4);
         apply({ ...noteSnapshot, notice: {message: '后台通知', level: 'success'} });
@@ -526,7 +530,7 @@ final class WebSnapshotHarness {
         apply({ records: [], filter: 'all' });
         const emptyLibrary = !!document.querySelector('.rows .empty p') &&
           !document.querySelector('.rows [data-value="all"]');
-        return { emptyCategory, emptyLibrary, noteMetadata, feedback, denied, restored, identicalIsIdle, sameRows, selectionUpdated, selectionDetail, sameScroll, sameSearch, sameRowsAfterFilter, sameEditor };
+        return { emptyCategory, emptyLibrary, noteMetadata, noteAppearance, feedback, denied, restored, identicalIsIdle, sameRows, selectionUpdated, selectionDetail, sameScroll, sameSearch, sameRowsAfterFilter, sameEditor };
         """, arguments: ["method": page.snapshotMethod], contentWorld: .page)
         let checks = try #require(result as? [String: Bool])
         for (check, passed) in checks.sorted(by: { $0.key < $1.key }) {

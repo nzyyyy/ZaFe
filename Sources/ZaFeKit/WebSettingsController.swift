@@ -115,6 +115,7 @@ final class WebSettingsController: NSObject {
             _ = controller.settings.historyCount
             _ = controller.settings.historyMegabytes
             _ = controller.settings.smartSelectionEnabled
+            _ = controller.settings.autoPinNotes
             _ = controller.settings.desktopFloatingBallEnabled
             _ = controller.settings.translationEnginePreferences
             _ = controller.settings.hotKeyLabel
@@ -169,6 +170,9 @@ final class WebSettingsController: NSObject {
             case "setHotKey": try setHotKey(payload)
             case "applyHistory": try applyHistory(payload)
             case "setLogin": controller.loginItems.setEnabled(payload["enabled"] as? Bool == true)
+            case "setAutoPinNotes":
+                guard let enabled = payload["enabled"] as? Bool else { throw WebLibraryActionError.invalidRequest }
+                controller.settings.autoPinNotes = enabled
             case "setFloatingBall": controller.setDesktopFloatingBallEnabled(payload["enabled"] as? Bool == true)
             case "setSmartSelection": controller.settings.smartSelectionEnabled = payload["enabled"] as? Bool == true
             case "setLayout": try setLayout(payload)

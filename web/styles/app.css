@@ -80,7 +80,7 @@ kbd{white-space:nowrap}.window .ico{stroke-width:1.6}
 .detail{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--canvas)}.detail-top{padding:10px 14px;min-height:52px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:7px;flex-wrap:wrap}.detail-top .chip{margin-right:auto}.detail-content{min-height:0;flex:1;overflow:auto;padding:20px 23px}.detail-content h3{font-size:24px;line-height:1.25;letter-spacing:-.042em;overflow-wrap:anywhere;margin-bottom:6px}.detail-content>small{font-size:11px}.detail-content p{margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}.detail-foot{border-top:1px solid var(--line);padding:7px 13px;font-size:11px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 /* The hidden text matches the editor's wrapping so the detail pane owns scrolling. */
 .note-sheet{
-  --note-line:1.9;
+  --note-line:19px;
   --note-padding-bottom:6px;
   display:grid;
   grid-template-columns:minmax(0,1fr);
@@ -98,6 +98,7 @@ kbd{white-space:nowrap}.window .ico{stroke-width:1.6}
   white-space:pre-wrap;
   overflow-wrap:break-word;
 }
+.note-edit:focus{outline:none}
 .note-edit{
   display:block;
   width:100%;
@@ -106,7 +107,6 @@ kbd{white-space:nowrap}.window .ico{stroke-width:1.6}
   color:var(--ink);
   background:transparent;
   border:0;
-  outline-offset:3px;
   resize:none;
   overflow:hidden;
 }
@@ -235,13 +235,12 @@ html[data-theme=paper] .detail-content{
   background:linear-gradient(90deg,var(--paper-rule),var(--paper-rule)) 11px 0 / 1px 100% no-repeat;
 }
 html[data-theme=paper] .note-sheet{
-  --note-line:28px;
   --note-padding-bottom:0px;
 }
 html[data-theme=paper] :is(.note-edit,.note-readonly .note-text-block){
   background:repeating-linear-gradient(to bottom,transparent 0 calc(var(--note-line) - 1px),var(--paper-rule) calc(var(--note-line) - 1px) var(--note-line));
 }
-html[data-theme=paper] .note-edit{min-height:calc(5 * var(--note-line))}
+html[data-theme=paper] .note-edit{min-height:calc(8 * var(--note-line))}
 html[data-theme=paper] :is(.btn,.icon-btn,.mini-btn,.chip,.form-select,.field,.translate-source,.attach){
   border-radius:2px;
 }
@@ -393,9 +392,9 @@ html[data-theme=graphite] :is(.list-title,.status,.detail-foot,.file-path,.engin
   font-variant-numeric:tabular-nums;
   letter-spacing:.025em;
 }
-html[data-theme=graphite] .note-sheet{
-  --note-line:1.65;
-}
+.note-readonly{--note-line:1.9}
+html[data-theme=graphite] .note-readonly{--note-line:1.65}
+html[data-theme=paper] .note-readonly{--note-line:28px}
 :where(.desktop,dialog) :is(.titlebar,.capture-tools,.detail-top)>.icon-btn{
   inline-size:34px;
   block-size:34px;
