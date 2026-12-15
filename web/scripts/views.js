@@ -142,6 +142,7 @@ function item(id){
  return (dataSource==='fixture'?records:live.records).find(record=>String(record.id)===String(id));
 }
 function updateRecords(snapshot){
+ live.ocrPending=snapshot.ocrPending||0;
  if(snapshot.selectionOnly){
   if(!live.initialized)throw new Error('No initial list snapshot');
   live.selectedRecord=snapshot.records?.[0]||null;
@@ -167,7 +168,7 @@ const activeRecord=()=>item(state.page==='quick'?state.quickSelection:state.sele
 const menuRow=(label,icon,action,value='',key='')=>`<button type="button" data-act="${action}" data-value="${esc(value)}">${i(icon)}<span>${esc(label)}</span>${key?`<kbd>${esc(key)}</kbd>`:''}</button>`;
 const filterGroups = [['快捷访问',['all','star']],['内容类型',['text','image','file','note']],['其他',['trash']]];
 const mainLabel = id => ({all:'全部记录',star:'我的收藏'})[id] || filters.find(f=>f[0]===id)[1];
-const searchHint = id => ({all:'搜索全部记录',file:'搜索文件名或路径',image:'搜索图片名称或大小',star:'搜索收藏'})[id] || '搜索'+mainLabel(id);
+const searchHint = id => ({all:'搜索全部记录',file:'搜索文件名或路径',image:'搜索图片名称、大小或图中文字',star:'搜索收藏'})[id] || '搜索'+mainLabel(id);
 const filterDropdown = () => `<select class="form-select" aria-label="分类" data-field="filter">${filterGroups.map(([group,ids])=>`<optgroup label="${group}">${ids.map(id=>`<option value="${id}" ${state.filter===id?'selected':''}>${mainLabel(id)}</option>`).join('')}</optgroup>`).join('')}</select>`;
 function libraryRail(){
  return filterGroups.map(([group,ids])=>`<div class="nav-group">${group==='其他'?'':`<div class="section-label">${group}</div>`}${ids.map(id=>{
@@ -206,7 +207,7 @@ document.addEventListener('beforetoggle',event=>{
  event.target.style.left=Math.max(6,anchor.right-212)+'px';
 },true);
 function quickCount(){
- return state.quickDetail?'':`<span class="quick-count">${state.quickQuery.trim()?'找到 ':''}${quickItems().length} 项</span>`;
+ return state.quickDetail?'':`<span class="quick-count">${state.quickQuery.trim()?'找到 ':''}${quickItems().length} 项${ocrProgress(state.quickQuery)}</span>`;
 }
 function searchBar(quick){
  const query=quick?state.quickQuery:state.query;
@@ -233,24 +234,32 @@ const libraryTools = () => `
 document.addEventListener('load',event=>{
  if(event.target.classList?.contains('row-thumb'))event.target.classList.add('loaded');
 },true);
+function ocrProgress(query){
+ return query.trim()&&live.ocrPending?' · 待识别 '+live.ocrPending+' 张':'';
+}
+function imageSummary(record){
+ const hit=record.ocrHit;
+ return hit?`图中文字 · ${esc(hit.before)}<mark>${esc(hit.match)}</mark>${esc(hit.after)}`:esc(record.summary);
+}
 function renderRow(record,active,quick=false,multi=!quick&&state.multi.includes(record.id)) {
  const selected=record.id===active||multi;
  const icon=typeInfo[record.type][1], isTrash=!quick && state.filter==='trash';
  return `<div class="actions" style="gap:1px;flex-wrap:nowrap">${isTrash?`<input type="checkbox" aria-label="勾选 ${esc(record.title)}" data-field="trash-check" value="${record.id}" ${multi?'checked':''}>`:''}
  <button type="button" class="record-row" data-kind="${record.type}" aria-pressed="${selected}" data-multi="${multi}" data-act="${quick?'quick-record':'record'}" data-value="${record.id}" ${quick?'':`data-record="${record.id}"`} ${dataSource === 'swift' ? 'draggable="true"' : ''}>
- <span class="type-mark">${i(icon)}${record.imageURL?`<img class="row-thumb" loading="lazy" draggable="false" alt="" src="zafe-resource://thumbnail/${esc(record.id)}">`:''}</span><span class="row-copy"><strong class="ellipsis">${esc(record.title)}</strong><span class="row-summary ellipsis">${esc(record.summary)}</span></span>
+ <span class="type-mark">${i(icon)}${record.imageURL?`<img class="row-thumb" loading="lazy" draggable="false" alt="" src="zafe-resource://thumbnail/${esc(record.id)}">`:''}</span><span class="row-copy"><strong class="ellipsis">${esc(record.title)}</strong><span class="row-summary ellipsis">${imageSummary(record)}</span></span>
  ${record.star?'<span class="fav" aria-label="已收藏">★</span>':''}<time>${esc(record.when)}</time></button></div>`;
 }
 function listTitle(quick,filter,items){
  if(quick)return '';
  const label=mainLabel(filter);
- return `<div class="list-title"><strong>${label}</strong><span>${items.length} 项</span><span class="space"></span>
+ return `<div class="list-title"><strong>${label}</strong><span>${items.length} 项${ocrProgress(state.query)}</span><span class="space"></span>
  ${!quick&&filter==='trash'&&items.length?`<label><input type="checkbox" data-field="trash-all" ${items.every(record=>state.multi.includes(record.id))?'checked':''}>全选</label>`:''}</div>`;
 }
 function emptyRows(quick,query,filter){
  const scoped=!quick&&(state.source!=='all'||state.favoritesOnly);
  if(query&&(filter!=='all'||scoped))return empty('search','无匹配记录','',button('在全部记录中搜索','search',quick?'quick-filter':'scope',quick?'all':'global')+button('清除搜索','close','clear-search'));
  if(scoped)return empty('stack','没有符合筛选条件的记录','',button('清除筛选','close','scope','reset'));
+ if(!query&&filter==='image'&&dataSource==='swift')return empty('image','暂无图片','复制图片后可在本机识别图中文字。',button('图片文字搜索设置','ocr','ocr-settings'));
  const next=filter==='note'?button('新建便签','note','new-note'):filter==='file'?button('添加文件','add','add-file'):button('查看全部','stack',quick?'quick-filter':'filter','all');
  const emptyBody=!query && filter==='all'?'添加文件、复制内容或新建便签。':'';
  return empty(query?'search':'stack',query?'无匹配记录':filter==='trash'?'最近删除为空':'暂无记录',emptyBody,query?button('清除搜索','close','clear-search'):filter==='trash'||filter==='all'?'':next);
@@ -266,6 +275,36 @@ function libraryList(quick=false,includeRows=true) {
  return `<section class="rec-list"><div class="searchbar">${searchBar(quick)}</div>
  ${quick?quickTabs():'<div id="scope-tags">'+scopeTags()+'</div>'}
  <div id="records-content" style="display:contents">${listBody(quick,includeRows)}</div>${quick&&state.clipboard!=='ready'?clipboardNotice():''}</section>`;
+}
+function fitImageHits(){
+ const layer=document.querySelector('.ocr-layer');
+ const img=layer?.previousElementSibling;
+ if(!img?.naturalWidth)return;
+ const scale=Math.min(img.clientWidth/img.naturalWidth,img.clientHeight/img.naturalHeight);
+ layer.style.width=img.naturalWidth*scale+'px';
+ layer.style.height=img.naturalHeight*scale+'px';
+}
+window.addEventListener('resize',fitImageHits);
+document.addEventListener('load',event=>{
+ if(event.target.matches?.('.record-image img'))fitImageHits();
+},true);
+function indexedImage(record){
+ const hit=record.ocrHit;
+ const boxes=(hit?.boxes||[]).map(([[x,y],[w,h]])=>
+  `<span style="left:${x*100}%;top:${y*100}%;width:${w*100}%;height:${h*100}%"></span>`).join('');
+ const image=`<div class="record-image"><img src="${esc(record.imageURL)}" alt="${esc(record.title)}">${boxes?'<div class="ocr-layer" aria-hidden="true">'+boxes+'</div>':''}</div>`;
+ let controls='';
+ if(hit?.count>1)controls=button('上一处','back','ocr-prev',record.id,'icon-btn')+
+  `<span aria-live="polite">${hit.index+1} / ${hit.count}</span>`+button('下一处','back','ocr-next',record.id,'icon-btn');
+ if(!record.trash){
+  if(hit)controls+=button('复制匹配行','copy','ocr-copy',record.id,'mini-btn');
+  if(record.ocrState==='ready')controls+=button('查看识别文字','ocr','ocr-view',record.id,'mini-btn');
+  else{
+   if(record.ocrState)controls+=({empty:'未识别到文字',missing:'找不到原图'})[record.ocrState]||'识别失败';
+   controls+=button(record.ocrState?'重新识别':'识别文字并加入搜索','ocr','index-image',record.id,'mini-btn');
+  }
+ }
+ return image+(controls?`<div class="actions ocr-controls">${controls}</div>`:'');
 }
 function detail(record,quick=false) {
  if (!record) return `<div class="detail">${empty('dual','选择一条记录','')}</div>`;
@@ -305,7 +344,7 @@ function detail(record,quick=false) {
  }
  else if(record.type==='image') {
   content=liveMode && record.imageURL
-   ? `<div class="record-image"><img src="${esc(record.imageURL)}" alt="${esc(record.title)}"></div>`
+   ? indexedImage(record)
    : `<div style="margin-top:13px">${sample()}</div>`;
  }
  else if(record.type==='file') {
@@ -458,7 +497,7 @@ function updateList(quick){
   const record=live.selectedRecord?.id===entry.id?live.selectedRecord:entry;
   let row=previous.get(record.id);
   const multi=selectedIDs.has(record.id);
-  const appearance=[record.type,record.title,record.summary,record.when,record.star,selection===record.id,multi,filter==='trash'];
+  const appearance=[record.type,record.title,record.summary,record.ocrHit?.before,record.ocrHit?.match,record.ocrHit?.after,record.when,record.star,selection===record.id,multi,filter==='trash'];
   const rendered=row&&renderedRows.get(row);
   if(!rendered||appearance.some((value,index)=>value!==rendered[index])){
    const template=document.createElement('template');
@@ -510,6 +549,7 @@ function applySnapshot(snapshot){
   patchMarkup($('library-status'),productStatus());
  }
  updateList(false);
+ fitImageHits();
  focusSnapshotField(snapshot.focus);
 }
 function quickWindowStyle(){
@@ -580,6 +620,7 @@ function applyQuickSnapshot(snapshot){
  live.initialized=true;
  patchMarkup($('app'),quick(false),'#records-content');
  if(!state.quickDetail)updateList(true);
+ fitImageHits();
  if(returningToList)document.querySelector('.quick-window .rows').scrollTop=quickListScrollTop;
  focusSnapshotField(snapshot.focus);
 }
@@ -654,6 +695,14 @@ function settings(){
    +formRow('最多条目',numberField('historyCount',state.historyCount??1000,'最多条目',1,100000))
    +formRow('容量上限（MB）',numberField('historyMegabytes',state.historyMegabytes??1000,'容量上限',1,100000))
    +formRow('保留规则',button('应用','check','apply-history','','mini-btn'),'收藏与主动保存的条目长期保留。');
+  const stats=state.imageOCR;
+  if(stats)rows+=formRow('自动识别图片文字',toggleInput('automaticImageOCR',state.automaticImageOCR,'自动识别图片文字'),
+   '仅在本机识别新增图片。文字随图片保存，额外占用磁盘空间。关闭后保留已有索引。')
+   +formRow('图片文字搜索',button(stats.paused?'继续':'暂停','', 'pause-images','','mini-btn',undefined,!stats.pending&&!stats.paused),
+    `已识别 ${stats.ready} · 无文字 ${stats.empty} · 未识别 ${stats.missing} · 失败 ${stats.failed} · 队列 ${stats.pending}`)
+   +'<div class="actions ocr-controls">'+button('补识别历史图片','','backfill-images','','mini-btn',undefined,!stats.missing)
+   +button('重试失败项','','retry-images','','mini-btn',undefined,!stats.failed)
+   +button('关闭并清除索引…','','clear-index','','mini-btn danger')+'</div>';
  } else if(tab==='capture'){
   rows=formRow('桌面悬浮球',toggleInput('floatingBall',Boolean(state.floatingBall),'桌面悬浮球'))
    +formRow('智能选区',toggleInput('smartSelection',Boolean(state.smartSelection),'智能选区'),'识别界面元素需要辅助功能权限')
@@ -691,6 +740,8 @@ function applySettingsSnapshot(snapshot){
  state.historyCount=snapshot.historyCount??1000;
  state.historyMegabytes=snapshot.historyMegabytes??1000;
  state.clipboard=snapshot.clipboard||'ready';
+ state.imageOCR=snapshot.imageOCR;
+ state.automaticImageOCR=snapshot.automaticImageOCR;
  state.autoPinNotes=snapshot.autoPinNotes??true;
  state.floatingBall=Boolean(snapshot.floatingBall);
  state.smartSelection=Boolean(snapshot.smartSelection);

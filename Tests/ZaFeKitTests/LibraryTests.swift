@@ -788,7 +788,7 @@ struct LibraryTests {
         #expect(pasteboard.setString("Original text", forType: .string))
         #expect(try monitor.readTranslationText() == "Original text")
         #expect(store.records.isEmpty)
-        try monitor.copyTranslation("译文")
+        try monitor.copyTextWithoutHistory("译文")
         #expect(pasteboard.string(forType: .string) == "译文")
         monitor.poll()
         #expect(store.records.isEmpty)

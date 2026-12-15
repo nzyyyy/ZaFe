@@ -13,6 +13,8 @@ struct WebSettingsSnapshot: Encodable, Equatable {
     let historyCount: Int
     let historyMegabytes: Int
     let clipboard: String
+    let automaticImageOCR: Bool
+    let imageOCR: ImageOCRIndex.Stats
     let autoPinNotes: Bool
     let floatingBall: Bool
     let smartSelection: Bool
@@ -52,6 +54,8 @@ enum WebSettingsSnapshotBuilder {
             historyCount: settings.historyCount,
             historyMegabytes: settings.historyMegabytes,
             clipboard: WebLibrarySnapshotBuilder.clipboardState(controller.clipboard.state),
+            automaticImageOCR: settings.automaticImageOCR,
+            imageOCR: tab == "history" ? controller.store.imageOCR.stats : .init(),
             autoPinNotes: settings.autoPinNotes,
             floatingBall: settings.desktopFloatingBallEnabled,
             smartSelection: settings.smartSelectionEnabled,

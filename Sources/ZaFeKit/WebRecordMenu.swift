@@ -29,7 +29,9 @@ final class WebRecordMenu: NSObject {
         }
         switch record.kind {
         case .text: add("转为便签", "convert")
-        case .image: add("图片另存为…", "save-image")
+        case .image:
+            add("图片另存为…", "save-image")
+            add(record.ocrStateRaw == nil ? "识别文字并加入搜索" : "重新识别文字", "index-image")
         case .files:
             add("打开", "open-file")
             add("Finder 中显示", "reveal-file")

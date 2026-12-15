@@ -169,6 +169,12 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         makeFirstResponder(nil)
     }
 
+    func loadIndexed(_ image: CGImage, result: CaptureOCRResult, selection: NSRange?) {
+        imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        update(result: result, status: "")
+        if let selection { select(selection, reveal: selection.location) }
+    }
+
     @discardableResult
     func load(_ image: CGImage) -> Task<Void, Never> {
         snapshot = image

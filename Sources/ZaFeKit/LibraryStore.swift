@@ -29,7 +29,8 @@ final class LibraryStore {
     private(set) var records: [LibraryRecord] = []
     private(set) var notice: LibraryNotice?
     /// 任意记录内容变化都会递增，供网页宿主等非 SwiftUI 观察者刷新。
-    private(set) var revision = 0
+    private(set) var revision = 0 { didSet { lastSearch = nil } }
+    @ObservationIgnored lazy var imageOCR = ImageOCRIndex(store: self)
     let settings: AppSettings
     @ObservationIgnored let container: ModelContainer
     @ObservationIgnored private let context: ModelContext
@@ -98,8 +99,20 @@ final class LibraryStore {
         }
     }
 
+    // The list, selection reconciliation and sidebar all ask for the same matches.
+    @ObservationIgnored private var lastSearch: (revision: Int, query: String, matches: [LibraryRecord])?
+
+    func searchCandidates(_ query: String) -> [LibraryRecord] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return records }
+        if let lastSearch, lastSearch.revision == revision, lastSearch.query == needle { return lastSearch.matches }
+        let matches = records.filter { $0.containsText(needle) }
+        lastSearch = (revision, needle, matches)
+        return matches
+    }
+
     func visibleRecords(query: String, filter: LibraryFilter, options: LibraryOptions = .init()) -> [LibraryRecord] {
-        records.filter { $0.matches(query, filter: filter, options: options) }.sorted {
+        searchCandidates(query).filter { $0.matches("", filter: filter, options: options) }.sorted {
             let lhs = filter == .trash ? $0.deletedAt ?? $0.touchedAt : $0.touchedAt
             let rhs = filter == .trash ? $1.deletedAt ?? $1.touchedAt : $1.touchedAt
             return lhs == rhs ? $0.id.uuidString < $1.id.uuidString : lhs > rhs
@@ -204,6 +217,9 @@ final class LibraryStore {
                 notify("已保存，但列表刷新失败：\(error.localizedDescription)", level: .warning, action: .retrySave)
             }
             cleanup(now: now)
+            if case .image = payload, settings.automaticImageOCR, records.contains(where: { $0 === record }) {
+                imageOCR.enqueue(record.id, source: .automatic)
+            }
             return record
         } catch {
             context.rollback()
@@ -213,7 +229,7 @@ final class LibraryStore {
         }
     }
 
-    static func validateImage(_ data: Data) throws {
+    nonisolated static func validateImage(_ data: Data) throws {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -394,6 +410,7 @@ final class LibraryStore {
             for record in protected { record.deletedAt = now }
             for record in ordinary { context.delete(record) }
         }) else { return false }
+        imageOCR.invalidate(ids)
         removeImageAttachments(named: imageNames)
         return true
     }
@@ -425,9 +442,11 @@ final class LibraryStore {
     }
 
     func permanentlyDelete(_ records: [LibraryRecord]) {
+        let ids = Set(records.map(\.id))
         let names = records.compactMap(\.imageName)
         let noteIDs = records.filter { $0.kind == .note }.map(\.id)
         guard change({ for record in records { context.delete(record) } }) else { return }
+        imageOCR.invalidate(ids)
         removeImageAttachments(named: names)
         removeNoteAttachmentDirectories(for: noteIDs)
     }
@@ -482,6 +501,53 @@ final class LibraryStore {
     func cleanup(now: Date = .now) {
         let ids = RetentionPolicy.removals(in: records, limits: settings.limits, now: now)
         if !ids.isEmpty { permanentlyDelete(records.filter { ids.contains($0.id) }) }
+    }
+
+    var canSaveOCR: Bool { !context.hasChanges }
+
+    func saveOCR(_ record: LibraryRecord, result: CaptureOCRResult?, layout: Data?, missing: Bool = false) {
+        guard canSaveOCR else { return }
+        if result == nil, record.ocrText != nil {
+            notify(missing ? "找不到原图，已保留原有文字" : "重新识别失败，已保留原有文字")
+            return
+        }
+        let empty = result?.text.isEmpty == true
+        record.ocrStateRaw = result == nil ? (missing ? "missing" : "failed") : (empty ? "empty" : "ready")
+        record.ocrText = empty ? nil : result?.text
+        record.ocrLayout = empty ? nil : layout
+        record.ocrVersion = ImageOCRIndex.version
+        do {
+            try context.save()
+            revision &+= 1
+        } catch {
+            // No pending note edits were present at entry.
+            context.rollback()
+            notify("图片文字保存失败，请重试")
+        }
+    }
+
+    func clearOCR() {
+        settings.automaticImageOCR = false
+        imageOCR.cancelAll()
+        guard flush() else { return }
+        let indexed = records.filter { $0.kind == .image && $0.ocrStateRaw != nil }
+        for start in stride(from: 0, to: indexed.count, by: 100) {
+            for record in indexed[start..<min(start + 100, indexed.count)] {
+                record.ocrText = nil
+                record.ocrLayout = nil
+                record.ocrVersion = nil
+                record.ocrStateRaw = nil
+            }
+            do { try context.save() }
+            catch {
+                context.rollback()
+                revision &+= 1
+                notify("索引未完全清除，请重试")
+                return
+            }
+        }
+        revision &+= 1
+        notify("图片文字索引已清除", level: .success)
     }
 
     func imageURL(for record: LibraryRecord) -> URL? {

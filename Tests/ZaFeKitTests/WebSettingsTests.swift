@@ -80,6 +80,13 @@ struct WebSettingsTests {
         """)
         let hasDays = try await waitForBool(webView, script: "document.querySelector('[data-field=\"historyDays\"]') !== null")
         #expect(hasDays)
+        #expect(!environment.controller.settings.automaticImageOCR)
+        _ = try await webView.evaluateJavaScript("document.querySelector('[data-field=automaticImageOCR]').click()")
+        for _ in 0..<100 where !environment.controller.settings.automaticImageOCR {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(AppSettings(defaults: environment.defaults).automaticImageOCR)
+        #expect(try await waitForBool(webView, script: "document.querySelector('[data-act=backfill-images]')?.disabled === true"))
         _ = try await webView.evaluateJavaScript("""
         document.querySelector('[data-field="historyDays"]').value = '45';
         document.querySelector('[data-field="historyCount"]').value = '2000';

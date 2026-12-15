@@ -4,6 +4,7 @@ import Foundation
 /// 快捷面板的 Swift → 网页快照。列表用摘要，选中记录才带完整内容。
 struct WebQuickSnapshot: Encodable, Equatable {
     let records: [WebLibrarySnapshot.Record]
+    let ocrPending: Int
     let selectionOnly: Bool
     let filter: String
     let query: String
@@ -22,7 +23,7 @@ struct WebQuickSnapshot: Encodable, Equatable {
 @MainActor
 enum WebQuickSnapshotBuilder {
     static func make(controller: AppController, focus: String? = nil,
-                     selectionOnly: Bool = false) -> WebQuickSnapshot {
+                     selectionOnly: Bool = false, hitIndex: Int = 0) -> WebQuickSnapshot {
         let selection = controller.quickSelection
         let records = selectionOnly
             ? WebLibrarySnapshotBuilder.selectedRecords(selection, store: controller.store,
@@ -31,10 +32,11 @@ enum WebQuickSnapshotBuilder {
         let payloads = WebLibrarySnapshotBuilder.recordPayloads(
             records: records,
             selectedID: selection,
-            store: controller.store
+            store: controller.store, query: controller.quickQuery, hitIndex: hitIndex
         )
         return WebQuickSnapshot(
             records: payloads,
+            ocrPending: controller.store.imageOCR.pending,
             selectionOnly: selectionOnly,
             filter: controller.quickFilter.webID,
             query: controller.quickQuery,

@@ -5,6 +5,7 @@ import WebKit
 @MainActor
 final class WebQuickPanelController: NSObject {
     private let controller: AppController
+    private var imageCursor: (id: UUID, query: String, index: Int)?
     private let recordMenu = WebRecordMenu()
     private let bridge = WebQuickMessageBridge()
     private let schemeHandler: ZaFeResourceSchemeHandler
@@ -152,6 +153,7 @@ final class WebQuickPanelController: NSObject {
         withObservationTracking {
             _ = controller.store.records
             _ = controller.store.revision
+            _ = controller.store.imageOCR.pending
             _ = controller.quickFilter
             _ = controller.quickQuery
             _ = controller.quickSelection
@@ -185,6 +187,9 @@ final class WebQuickPanelController: NSObject {
     }
 
     private func pushSnapshot() async throws {
+        if imageCursor?.id != controller.quickSelection || imageCursor?.query != controller.quickQuery {
+            imageCursor = nil
+        }
         let focus = pendingFocus
         pendingFocus = nil
         do {
@@ -194,7 +199,7 @@ final class WebQuickPanelController: NSObject {
                 canSendSelectionOnly: isLoaded && focus == nil
             ) { selectionOnly in
                 let snapshot = WebQuickSnapshotBuilder.make(controller: controller, focus: focus,
-                                                            selectionOnly: selectionOnly)
+                                                            selectionOnly: selectionOnly, hitIndex: imageCursor?.index ?? 0)
                 try await host.applySnapshot(snapshot, method: "applyQuickSnapshot", force: focus != nil)
             }
         } catch {
@@ -228,12 +233,19 @@ final class WebQuickPanelController: NSObject {
             case "newNote": newNote()
             case "chooseFiles": controller.chooseFiles(origin: .quickPanel)
             case "preview": try preview(payload)
+            case "indexImage", "viewImageText", "copyImageLine", "moveImageHit":
+                let image = try record(payload)
+                if let index = try await controller.imageOCRAction(action, record: image, payload: payload,
+                                                                  quick: true, selection: controller.quickSelection) {
+                    imageCursor = (image.id, controller.quickQuery, index)
+                }
             case "saveImage": try saveImage(payload)
             case "convertToNote": try convertToNote(payload)
             case "openNativeNoteEditor", "attach": try openNativeNoteEditor(payload)
             case "openFile": try openFile(payload)
             case "revealFile": try revealFile(payload)
             case "openManager": controller.showManager()
+            case "openOCRSettings": controller.showSettings(imageOCR: true)
             case "openSettings": controller.showSettings()
             case "closeQuickPanel": controller.closeQuickPanel()
             case "togglePin": controller.isPinned.toggle()

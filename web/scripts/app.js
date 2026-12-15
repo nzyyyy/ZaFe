@@ -185,7 +185,7 @@ function scheduleNoteSave() {
 
 function scheduleQuery(value, action = 'setQuery') {
   if (queryTimer) clearTimeout(queryTimer);
-  queryTimer = setTimeout(() => { queryTimer = null; post(action, { query: value }); }, 120);
+  queryTimer = setTimeout(() => { queryTimer = null; post(action, { query: value }); }, 15);
 }
 
 function scheduleTranslationText(value) {
@@ -209,7 +209,24 @@ function moveSelection(delta, extend) {
   selectRecord(records[next].id, { shift: extend });
 }
 
+function imageTextAction(id, action, delta=0) {
+  const record=recordByID(id);
+  if(!record)return;
+  const hit=record.ocrHit;
+  const index=hit?(hit.index+delta+hit.count)%hit.count:0;
+  return post(action,{id,index,revision:record.ocrRevision,query:quickMode?view.state.quickQuery:view.state.query});
+}
 const actions = {
+  'ocr-settings': () => post('openOCRSettings'),
+  'ocr-prev': id => imageTextAction(id,'moveImageHit',-1),
+  'ocr-next': id => imageTextAction(id,'moveImageHit',1),
+  'ocr-view': id => imageTextAction(id,'viewImageText'),
+  'ocr-copy': id => imageTextAction(id,'copyImageLine'),
+  'index-image': id => post('indexImage',{id}),
+  'backfill-images': () => post('backfillImages'),
+  'retry-images': () => post('retryImages'),
+  'pause-images': () => post('pauseImages'),
+  'clear-index': () => post('clearImageIndex'),
   record: (value, event) => selectRecord(value, { shift: event.shiftKey, command: event.metaKey || event.ctrlKey }),
   'quick-record': value => { flushNote(); post('quickOpen', { id: value }); },
   'quick-filter': value => { flushNote(); post('quickFilter', { filter: value }); },
@@ -372,6 +389,7 @@ document.addEventListener('change', event => {
   if (!field) return;  if (field === 'theme') { post('setTheme', { theme: event.target.value }); return; }
   if (field === 'layout') { post('setLayout', { layout: event.target.value }); return; }
   if (field === 'login') { post('setLogin', { enabled: event.target.checked }); return; }
+  if (field === 'automaticImageOCR') { post('setAutomaticImageOCR', { enabled: event.target.checked }); return; }
   if (field === 'autoPinNotes') { post('setAutoPinNotes', { enabled: event.target.checked }); return; }
   if (field === 'floatingBall') { post('setFloatingBall', { enabled: event.target.checked }); return; }
   if (field === 'smartSelection') { post('setSmartSelection', { enabled: event.target.checked }); return; }

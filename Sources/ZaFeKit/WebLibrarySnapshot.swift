@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 /// Swift → 网页的内容库快照。字段形状与 `web/scripts/views.js` 的产品态约定一致。
 struct WebLibrarySnapshot: Encodable, Equatable {
     let records: [Record]
+    let ocrPending: Int
     let selectionOnly: Bool
     let filter: String
     let query: String
@@ -31,6 +32,9 @@ struct WebLibrarySnapshot: Encodable, Equatable {
         let trash: Bool
         let protected: Bool
         let body: String
+        let ocrHit: ImageOCRHit?
+        let ocrState: String?
+        let ocrRevision: Int?
         let imageURL: String?
         let references: [Reference]?
         let note: Note?
@@ -69,7 +73,7 @@ struct WebLibrarySnapshot: Encodable, Equatable {
 @MainActor
 enum WebLibrarySnapshotBuilder {
     static func make(controller: AppController, trashSelection: UUID?, checkedTrashIDs: Set<UUID>,
-                     focus: String? = nil, selectionOnly: Bool = false) -> WebLibrarySnapshot {
+                     focus: String? = nil, selectionOnly: Bool = false, hitIndex: Int = 0) -> WebLibrarySnapshot {
         let filter = controller.mainFilter ?? .all
         let records = selectionOnly
             ? selectedRecords(controller.mainSelection, store: controller.store, filter: filter, query: controller.mainQuery, options: controller.mainOptions)
@@ -97,7 +101,7 @@ enum WebLibrarySnapshotBuilder {
             notice: controller.store.notice,
             copiedID: controller.copiedRecordID,
             store: controller.store, options: controller.mainOptions,
-            focus: focus, selectionOnly: selectionOnly
+            focus: focus, selectionOnly: selectionOnly, hitIndex: hitIndex
         )
     }
 
@@ -107,10 +111,11 @@ enum WebLibrarySnapshotBuilder {
                      theme: WorkspaceTheme, layout: WorkspaceLayout,
                      clipboard: ClipboardMonitor.State, notice: LibraryNotice?,
                      copiedID: UUID?, store: LibraryStore, options: LibraryOptions = .init(),
-                     focus: String? = nil, selectionOnly: Bool = false) -> WebLibrarySnapshot {
-        let entries = records.map { recordPayload(for: $0, selectedID: selection, store: store) }
+                     focus: String? = nil, selectionOnly: Bool = false, hitIndex: Int = 0) -> WebLibrarySnapshot {
+        let entries = recordPayloads(records: records, selectedID: selection, store: store, query: query, hitIndex: hitIndex)
         return WebLibrarySnapshot(
             records: entries,
+            ocrPending: store.imageOCR.pending,
             selectionOnly: selectionOnly,
             filter: filter.webID,
             query: query,
@@ -132,12 +137,12 @@ enum WebLibrarySnapshotBuilder {
 
     private static func counts(store: LibraryStore, query: String, options: LibraryOptions) -> [String: Int] {
         var result: [String: Int] = [:]
-        for record in store.records {
+        for record in store.searchCandidates(query) {
             if record.deletedAt != nil {
-                if record.matches(query, filter: .trash) { result["trash", default: 0] += 1 }
+                result["trash", default: 0] += 1
                 continue
             }
-            guard record.matches(query, filter: .all, options: options) else { continue }
+            guard record.matches("", filter: .all, options: options) else { continue }
             result["all", default: 0] += 1
             result[record.kind.webType, default: 0] += 1
             if record.isFavorite { result["star", default: 0] += 1 }
@@ -153,12 +158,12 @@ enum WebLibrarySnapshotBuilder {
     }
 
     static func recordPayloads(records: [LibraryRecord], selectedID: UUID?,
-                               store: LibraryStore) -> [WebLibrarySnapshot.Record] {
-        records.map { recordPayload(for: $0, selectedID: selectedID, store: store) }
+                               store: LibraryStore, query: String = "", hitIndex: Int = 0) -> [WebLibrarySnapshot.Record] {
+        records.map { recordPayload(for: $0, selectedID: selectedID, store: store, query: query, hitIndex: hitIndex) }
     }
 
     private static func recordPayload(for record: LibraryRecord, selectedID: UUID?,
-                                      store: LibraryStore) -> WebLibrarySnapshot.Record {
+                                      store: LibraryStore, query: String, hitIndex: Int) -> WebLibrarySnapshot.Record {
         let isSelected = record.id == selectedID
         let references = record.kind == .files ? record.references.map { reference in
             WebLibrarySnapshot.Reference(
@@ -189,6 +194,9 @@ enum WebLibrarySnapshotBuilder {
             protected: record.isProtected,
             // 列表只用摘要；正文只给选中的记录，以及需要支持拖出的文本记录。
             body: record.kind == .text || isSelected ? record.body : "",
+            ocrHit: record.kind == .image ? ImageOCRHit.make(record, query: query, selected: isSelected, index: hitIndex) : nil,
+            ocrState: isSelected ? record.ocrStateRaw : nil,
+            ocrRevision: isSelected && record.kind == .image ? store.revision : nil,
             imageURL: record.kind == .image ? "zafe-resource://image/\(record.id.uuidString)" : nil,
             references: references,
             note: record.kind == .note && isSelected ? notePayload(for: record) : nil,

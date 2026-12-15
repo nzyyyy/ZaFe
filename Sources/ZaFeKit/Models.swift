@@ -109,6 +109,10 @@ final class LibraryRecord {
     var noteDocumentData: Data?
     var referencesData: Data
     var imageName: String?
+    var ocrText: String?
+    var ocrLayout: Data?
+    var ocrStateRaw: String?
+    var ocrVersion: Int?
     var fingerprint: String?
     var byteCount: Int
     var createdAt: Date
@@ -183,10 +187,16 @@ final class LibraryRecord {
             default: break
             }
         }
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty, kind == .image, subtitle.localizedStandardContains(query) { return true }
-        return query.isEmpty || ([title, body] + references.flatMap { [$0.name, $0.path] })
-            .contains { $0.localizedStandardContains(query) }
+        return query.isEmpty || containsText(query.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func containsText(_ query: String) -> Bool {
+        if query.isEmpty || title.localizedStandardContains(query) || body.localizedStandardContains(query) { return true }
+        switch kind {
+        case .image: return ocrText?.localizedStandardContains(query) == true || subtitle.localizedStandardContains(query)
+        case .files: return references.contains { $0.name.localizedStandardContains(query) || $0.path.localizedStandardContains(query) }
+        default: return false
+        }
     }
 }
 
@@ -294,6 +304,7 @@ final class AppSettings {
     var workspaceLayout: WorkspaceLayout { didSet { defaults.set(workspaceLayout.rawValue, forKey: "workspaceLayout") } }
     var workspaceTheme: WorkspaceTheme { didSet { defaults.set(workspaceTheme.rawValue, forKey: "workspaceTheme") } }
     var showInDock: Bool { didSet { defaults.set(showInDock, forKey: "showInDock") } }
+    var automaticImageOCR: Bool { didSet { defaults.set(automaticImageOCR, forKey: "automaticImageOCR") } }
     var autoPinNotes: Bool { didSet { defaults.set(autoPinNotes, forKey: "autoPinNotes") } }
     var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
     var hasCompletedScreenshotSelection: Bool {
@@ -319,6 +330,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         showInDock = defaults.bool(forKey: "showInDock")
+        automaticImageOCR = defaults.object(forKey: "automaticImageOCR") as? Bool ?? false
         autoPinNotes = defaults.object(forKey: "autoPinNotes") as? Bool ?? true
         desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")
         smartSelectionEnabled = defaults.object(forKey: "smartSelectionEnabled") as? Bool ?? true

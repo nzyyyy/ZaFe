@@ -307,6 +307,26 @@ struct WebQuickPanelTests {
         #expect(WebQuickPanelController.themeMenuOrigin(anchor: right, menuSize: size, visibleFrame: screen).x == -140)
     }
 
+    @Test func quickPanelShowsImageSearchAndClearsStaleResults() async throws {
+        let env = try WebTestEnvironment()
+        defer { env.cleanUp() }
+        let image = try env.store.capture(.image(samplePNG()))
+        let result = ImageOCRTests.sample
+        env.controller.toggleQuickPanel()
+        let panel = try await waitForPanel(for: env.controller)
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let view = try #require(findWebView(in: panel.contentView))
+        try #require(try await waitForBool(view, script: "!!document.querySelector('.record-row')"))
+        env.controller.quickQuery = "连接"
+        try #require(try await waitForBool(view, script: "!document.querySelector('.record-row')"))
+        env.store.saveOCR(image, result: result, layout: try result.encodedLayout())
+        try #require(try await waitForBool(view, script: "document.querySelector('mark')?.textContent === '连接'"))
+        _ = try await view.evaluateJavaScript("document.querySelector('.record-row').click()")
+        try #require(try await waitForBool(view, script: "document.querySelector('.ocr-layer span')?.getBoundingClientRect().width > 0"))
+        env.store.clearOCR()
+        #expect(try await waitForBool(view, script: "!document.querySelector('.ocr-layer, .row-summary mark, [data-act=ocr-view]')"))
+    }
+
     private func waitForPanel(for controller: AppController) async throws -> QuickPanel {
         for _ in 0..<120 {
             if let panel = NSApp.windows.first(where: { $0 is QuickPanel && $0.delegate === controller }) as? QuickPanel {

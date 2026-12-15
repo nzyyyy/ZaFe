@@ -5,6 +5,7 @@ import WebKit
 @MainActor
 final class WebLibraryController: NSObject, NSWindowDelegate {
     private let controller: AppController
+    private var imageCursor: (id: UUID, query: String, index: Int)?
     private let recordMenu = WebRecordMenu()
     private let bridge = WebLibraryMessageBridge()
     private let schemeHandler: ZaFeResourceSchemeHandler
@@ -17,6 +18,9 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     private var isLoaded = false
     private var isClosingAfterFlush = false
     private var trashSelection: UUID?
+    private var selectedID: UUID? {
+        controller.mainFilter == .trash ? trashSelection ?? controller.mainRecords.first?.id : controller.mainSelection
+    }
     private var checkedTrashIDs = Set<UUID>()
     private var pendingFocus: String?
     private(set) var isEditingText = false
@@ -131,6 +135,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
         withObservationTracking {
             _ = controller.store.records
             _ = controller.store.revision
+            _ = controller.store.imageOCR.pending
             _ = controller.mainFilter
             _ = controller.mainOptions
             _ = controller.mainQuery
@@ -161,6 +166,9 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
 
     private func pushSnapshot() async {
         guard isLoaded else { return }
+        if imageCursor?.id != selectedID || imageCursor?.query != controller.mainQuery {
+            imageCursor = nil
+        }
         let focus = pendingFocus
         pendingFocus = nil
         let filter = controller.mainFilter ?? .all
@@ -172,7 +180,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             ) { selectionOnly in
                 let snapshot = WebLibrarySnapshotBuilder.make(
                     controller: controller, trashSelection: trashSelection,
-                    checkedTrashIDs: checkedTrashIDs, focus: focus, selectionOnly: selectionOnly
+                    checkedTrashIDs: checkedTrashIDs, focus: focus, selectionOnly: selectionOnly, hitIndex: imageCursor?.index ?? 0
                 )
                 try await host.applySnapshot(snapshot, method: "applySnapshot", force: focus != nil)
             }
@@ -230,11 +238,18 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "newNote": newNote()
             case "chooseFiles": controller.chooseFiles(origin: .manager)
             case "preview": try preview(payload)
+            case "indexImage", "viewImageText", "copyImageLine", "moveImageHit":
+                let image = try record(payload)
+                if let index = try await controller.imageOCRAction(action, record: image, payload: payload,
+                                                                  quick: false, selection: selectedID) {
+                    imageCursor = (image.id, controller.mainQuery, index)
+                }
             case "saveImage": try saveImage(payload)
             case "convertToNote": try convertToNote(payload)
             case "openNativeNoteEditor": try openNativeNoteEditor(payload)
             case "openFile": try openFile(payload)
             case "revealFile": try revealFile(payload)
+            case "openOCRSettings": controller.showSettings(imageOCR: true)
             case "openSettings": controller.showSettings()
             case "openQuickPanel": controller.toggleQuickPanel()
             case "showAppearance": showAppearanceMenu()
@@ -306,7 +321,6 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             }
         } else {
             controller.reconcileMainSelection()
-            controller.mainSelectedIDs.formIntersection(Set(controller.mainRecords.map(\.id)))
         }
     }
 

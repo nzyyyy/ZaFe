@@ -79,8 +79,12 @@ enum CaptureOCR {
     }
 
     static func recognize(_ image: CGImage) async throws -> CaptureOCRResult {
+        try await recognize(image, priority: .userInitiated)
+    }
+
+    static func recognize(_ image: CGImage, priority: TaskPriority) async throws -> CaptureOCRResult {
         let request = Request()
-        let work = Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: priority) {
             try Task.checkCancellation()
             return try request.perform(on: image)
         }

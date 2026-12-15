@@ -126,7 +126,7 @@ final class ClipboardMonitor {
         return pasteboard.string(forType: .string)
     }
 
-    func copyTranslation(_ text: String) throws {
+    func copyTextWithoutHistory(_ text: String) throws {
         try write([text as NSString])
         tracker.didWrite(changeCount: pasteboard.changeCount)
     }

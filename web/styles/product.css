@@ -279,7 +279,25 @@ html.preview-mode .titlebar h2 {
 }
 
 /* Real record content that the prototype used sample placeholders for. */
+.ocr-controls { flex-wrap: wrap; gap: 6px; margin: 10px 0; font-size: 12px; }
+.ocr-controls [data-act="ocr-next"] svg { transform: rotate(180deg); }
+.row-summary mark { background: #ffda76; color: #241a00; border-radius: 2px; }
+.ocr-layer {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.ocr-layer span {
+  position: absolute;
+  background: rgba(255, 200, 0, .35);
+  outline: 1px solid #cd8200;
+}
 .record-image {
+  position: relative;
   margin-top: 13px;
 }
 

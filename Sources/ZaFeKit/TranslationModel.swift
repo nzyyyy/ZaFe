@@ -284,7 +284,7 @@ final class TranslationModel {
     func copy(_ engine: TranslationEngineID, using clipboard: ClipboardMonitor) {
         guard let output = run(for: engine)?.output else { return }
         do {
-            try clipboard.copyTranslation(output.text)
+            try clipboard.copyTextWithoutHistory(output.text)
             copiedEngines.insert(engine)
             copyErrors[engine] = nil
         } catch {

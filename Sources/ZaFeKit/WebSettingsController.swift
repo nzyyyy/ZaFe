@@ -47,7 +47,8 @@ final class WebSettingsController: NSObject {
         startObserving()
     }
 
-    func show() {
+    func show(imageOCR: Bool = false) {
+        if imageOCR { selectedTab = "history" }
         controller.loginItems.refresh()
         NSApp.activate()
         guard !isLoading else { return }
@@ -115,6 +116,10 @@ final class WebSettingsController: NSObject {
             _ = controller.settings.historyCount
             _ = controller.settings.historyMegabytes
             _ = controller.settings.smartSelectionEnabled
+            _ = controller.settings.automaticImageOCR
+            _ = controller.store.imageOCR.pending
+            _ = controller.store.imageOCR.paused
+            _ = controller.store.revision
             _ = controller.settings.autoPinNotes
             _ = controller.settings.desktopFloatingBallEnabled
             _ = controller.settings.translationEnginePreferences
@@ -170,6 +175,30 @@ final class WebSettingsController: NSObject {
             case "setHotKey": try setHotKey(payload)
             case "applyHistory": try applyHistory(payload)
             case "setLogin": controller.loginItems.setEnabled(payload["enabled"] as? Bool == true)
+            case "setAutomaticImageOCR":
+                guard let enabled = payload["enabled"] as? Bool else { throw WebLibraryActionError.invalidRequest }
+                controller.settings.automaticImageOCR = enabled
+                if !enabled { controller.store.imageOCR.disableAutomatic() }
+            case "backfillImages", "retryImages":
+                let failed = action == "retryImages"
+                let stats = controller.store.imageOCR.stats
+                let count = failed ? stats.failed : stats.missing
+                guard count > 0 else { break }
+                let alert = NSAlert()
+                alert.messageText = "在本机识别这批图片？"
+                alert.informativeText = "候选图片共 \(count) 张，已在队列中的图片会跳过。文字将随图片保存在本机。"
+                alert.addButton(withTitle: "开始识别")
+                alert.addButton(withTitle: "取消")
+                if alert.runModal() == .alertFirstButtonReturn { controller.store.imageOCR.backfill(failed: failed) }
+            case "pauseImages":
+                controller.store.imageOCR.setPaused(!controller.store.imageOCR.paused)
+            case "clearImageIndex":
+                let alert = NSAlert()
+                alert.messageText = "关闭并清除图片文字索引？"
+                alert.informativeText = "停止所有识别任务，清除包括最近删除在内的识别文字和位置。原图和其他记录将保留。"
+                alert.addButton(withTitle: "取消")
+                alert.addButton(withTitle: "关闭并清除")
+                if alert.runModal() == .alertSecondButtonReturn { controller.store.clearOCR() }
             case "setAutoPinNotes":
                 guard let enabled = payload["enabled"] as? Bool else { throw WebLibraryActionError.invalidRequest }
                 controller.settings.autoPinNotes = enabled

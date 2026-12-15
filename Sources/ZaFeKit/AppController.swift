@@ -153,6 +153,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     required init?(coder: NSCoder) { return nil }
 
     func stop() {
+        store.imageOCR.cancelAll()
         savePanelFrame()
         translation.stop()
         hotKey.stop()
@@ -470,7 +471,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         webManager?.show()
     }
 
-    func showSettings() {
+    func showSettings(imageOCR: Bool = false) {
         closeQuickPanel(returnFocus: false)
         loginItems.refresh()
         if settingsWeb == nil {
@@ -479,7 +480,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             settingsWindow = web.window
         }
         NSApp.activate()
-        settingsWeb?.show()
+        settingsWeb?.show(imageOCR: imageOCR)
     }
 
     /// 翻译引擎管理使用网页列表；模型和凭据编辑仍打开原生安全表单。

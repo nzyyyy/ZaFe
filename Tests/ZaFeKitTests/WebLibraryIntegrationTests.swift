@@ -171,4 +171,30 @@ struct WebLibraryIntegrationTests {
         }
         return 0
     }
+
+    @Test func libraryHighlightsAndCopiesNextLine() async throws {
+        let env = try WebTestEnvironment()
+        defer { env.cleanUp() }
+        let image = try env.store.capture(.image(samplePNG()))
+        env.store.saveOCR(image, result: ImageOCRTests.sample, layout: try ImageOCRTests.sample.encodedLayout())
+        env.controller.mainSelection = image.id
+        env.controller.mainQuery = "refused"
+        let web = WebLibraryController(controller: env.controller)
+        defer { web.close() }
+        web.window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        web.show()
+        let view = try #require(web.window.contentView as? WKWebView)
+        try #require(try await waitForBool(view, script: """
+          document.querySelector('.row-summary mark')?.textContent === 'Refused' &&
+          !document.querySelector('.row-summary i') &&
+          document.querySelector('.ocr-layer span')?.getBoundingClientRect().width > 0
+        """))
+        _ = try await view.evaluateJavaScript("document.querySelector('[data-act=ocr-next]').click()")
+        try #require(try await waitForBool(view, script: "document.querySelector('.ocr-controls')?.textContent.includes('2 / 2')"))
+        _ = try await view.evaluateJavaScript("document.querySelector('[data-act=ocr-copy]').click()")
+        for _ in 0..<100 where env.pasteboard.string(forType: .string) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(env.pasteboard.string(forType: .string) == "Connection refused!")
+    }
 }
