@@ -379,13 +379,13 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
 
     func defaultStyle(for tool: MarkupTool) -> CaptureStyle {
         if let style = styleOverrides[tool] { return style }
+        if tool == .highlight { return CaptureAnnotationPreferences.current.highlightStyle }
         if let style = CaptureAnnotationPreferences.current.styles[tool] { return style }
         var style = CaptureStyle()
         switch tool {
         case .arrow: style.arrow = .classic
         case .pencil: style.smooth = true
         case .eraser: style.area = .brush
-        case .highlight: style.multiply = true
         case .text:
             style.textStyle.bold = false
             style.textStyle.wrap = .word
@@ -598,6 +598,9 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         if mark.tool == .eraser, !CaptureAnnotationPreferences.current.eraseReediting { return false }
         if mark.tool == .autoMosaic { return tool == .autoMosaic }
         let mode = CaptureAnnotationPreferences.current.reediting
+        if mode == .justCreated, mark.tool == .highlight, mark == document.marks.last {
+            return tool == .highlight && mark.highlightShape == highlightShape
+        }
         guard mode == .enabled || (mode == .textOnly && mark.tool == .text) else { return mark == selectedAnnotation }
         return tool.map { mark.canEdit(with: $0, highlightShape: highlightShape) } ?? !directEditing
     }
@@ -822,6 +825,8 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     private func appendMark(_ mark: CaptureMark) {
         let marks = document.marks + [mark]
         commit(marks)
+        // Keep the brush active until the user explicitly selects a highlight.
+        if mark.tool == .highlight { return }
         if (directEditing || tool != nil), !mark.freehand,
            (mark.tool != .eraser || CaptureAnnotationPreferences.current.eraseReediting),
            CaptureAnnotationPreferences.current.reediting != .disabled {
@@ -1148,7 +1153,10 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         let delta: CGFloat = event.scrollingDeltaY > 0 ? 1 : -1
         if event.modifierFlags.contains(.command) {
             guard ![.eraser, .mosaic, .autoMosaic, .magnifier].contains(tool) else { return false }
-            updateAppearance { $0.alpha = min(1, max(0, ($0.alpha ?? (tool == .spotlight ? 0.7 : tool == .highlight ? 0.35 : 1)) + 0.05 * delta)) }
+            updateAppearance { style in
+                let alpha = tool == .highlight ? style.highlightAlpha : style.alpha ?? (tool == .spotlight ? 0.7 : 1)
+                style.alpha = min(1, max(0, alpha + 0.05 * delta))
+            }
         } else if tool == .magnifier {
             updateAppearance { $0.magnification = min(8, max(1, ($0.magnification ?? 2) + 0.25 * delta)) }
         } else if tool == .mosaic || tool == .autoMosaic, (styledAnnotation?.appearance ?? toolStyle).area != .brush {

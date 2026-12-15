@@ -7,21 +7,25 @@ struct CaptureStyleChoice {
 }
 
 @MainActor
-enum CaptureStylePreview {
+struct CaptureStylePreview {
     static let accent = NSColor(srgbRed: 0.47, green: 0.74, blue: 1, alpha: 1)
-    static let ink = NSColor(srgbRed: 0.91, green: 0.94, blue: 0.98, alpha: 1)
+    let palette: WorkspaceTheme.Palette?
+    var ink: NSColor { palette?.ink ?? .labelColor }
+    var accent: NSColor { palette?.accent ?? Self.accent }
 
-    static func choice(_ option: any CaptureStyleOption) -> CaptureStyleChoice {
+    init(_ theme: WorkspaceTheme) { palette = theme.palette }
+
+    func choice(_ option: any CaptureStyleOption) -> CaptureStyleChoice {
         CaptureStyleChoice(title: option.title, preview: image(for: option))
     }
 
-    static func symbol(_ name: String) -> NSImage? {
+    func symbol(_ name: String) -> NSImage? {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
         return image?.withSymbolConfiguration(.init(pointSize: 15, weight: .medium).applying(.init(paletteColors: [ink])))
     }
 
-    private static func image(for option: any CaptureStyleOption) -> NSImage? {
+    private func image(for option: any CaptureStyleOption) -> NSImage? {
         switch option {
         case let line as CaptureLineStyle:
             return pathImage { _ in
@@ -68,7 +72,7 @@ enum CaptureStylePreview {
         }
     }
 
-    private static func label(_ title: String, badge: CaptureBadge = .text) -> NSImage {
+    private func label(_ title: String, badge: CaptureBadge = .text) -> NSImage {
         NSImage(size: CGSize(width: 52, height: 20), flipped: false) { _ in
             let box = CGRect(x: 16, y: 1, width: 20, height: 18)
             let shape = badge == .roundedSquare
@@ -82,7 +86,7 @@ enum CaptureStylePreview {
                 shape.lineWidth = 1.4
                 shape.stroke()
             }
-            let color = [.solid, .roundedSquare].contains(badge) ? NSColor.black : ink
+            let color = [.solid, .roundedSquare].contains(badge) ? (palette?.onAccent ?? .black) : ink
             let text = NSAttributedString(string: title, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
                                                                       .foregroundColor: color])
             let size = text.size()
@@ -91,7 +95,7 @@ enum CaptureStylePreview {
         }
     }
 
-    private static func pathImage(_ draw: @escaping (CGRect) -> [(path: NSBezierPath, fill: Bool)]) -> NSImage {
+    private func pathImage(_ draw: @escaping (CGRect) -> [(path: NSBezierPath, fill: Bool)]) -> NSImage {
         NSImage(size: CGSize(width: 52, height: 20), flipped: false) { rect in
             ink.setStroke()
             ink.setFill()
@@ -105,7 +109,7 @@ enum CaptureStylePreview {
         }
     }
 
-    private static func segment(from start: CGPoint, to end: CGPoint) -> NSBezierPath {
+    private func segment(from start: CGPoint, to end: CGPoint) -> NSBezierPath {
         let path = NSBezierPath()
         path.move(to: start)
         path.line(to: end)
@@ -115,6 +119,7 @@ enum CaptureStylePreview {
 
 @MainActor
 final class CaptureStyleMenuRow: NSButton {
+    var workspaceTheme: WorkspaceTheme = .native
     private let choice: CaptureStyleChoice
     private let chosen: Bool
     private let disclosure: Bool
@@ -148,7 +153,7 @@ final class CaptureStyleMenuRow: NSButton {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         tracking = area
@@ -160,16 +165,19 @@ final class CaptureStyleMenuRow: NSButton {
     override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 2, dy: 2) }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 8, yRadius: 8).fill()
+        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: workspaceTheme.buttonRadius, yRadius: workspaceTheme.buttonRadius).fill()
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 1, dy: 1)
-        let accent = CaptureStylePreview.accent
+        let previewStyle = CaptureStylePreview(workspaceTheme)
+        let palette = previewStyle.palette
+        let accent = previewStyle.accent
         if hovering || isHighlighted || chosen {
-            let fill = chosen ? accent.withAlphaComponent(hovering ? 0.28 : 0.19) : NSColor.white.withAlphaComponent(0.09)
+            let fill = chosen ? palette?.selection ?? accent.withAlphaComponent(hovering ? 0.28 : 0.19)
+                : palette?.control ?? NSColor.white.withAlphaComponent(0.09)
             fill.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+            NSBezierPath(roundedRect: rect, xRadius: workspaceTheme.buttonRadius, yRadius: workspaceTheme.buttonRadius).fill()
         }
         if chosen {
             accent.setFill()
@@ -187,14 +195,14 @@ final class CaptureStyleMenuRow: NSButton {
         let titleX = 12 + previewWidth
         let textHeight: CGFloat = 16
         title.draw(in: CGRect(x: titleX, y: bounds.midY - textHeight / 2, width: max(0, bounds.width - titleX - 32), height: textHeight),
-                   withAttributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: CaptureStylePreview.ink])
+                   withAttributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: previewStyle.ink])
         if let shortcut = choice.shortcut {
             let key = NSAttributedString(string: shortcut, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium),
-                                                                        .foregroundColor: NSColor.secondaryLabelColor])
+                                                                        .foregroundColor: palette?.muted ?? NSColor.secondaryLabelColor])
             let size = key.size()
             key.draw(at: CGPoint(x: bounds.maxX - 11 - size.width, y: bounds.midY - size.height / 2))
         } else if chosen || disclosure {
-            CaptureStylePreview.symbol(chosen ? "checkmark" : "chevron.right")?.draw(
+            previewStyle.symbol(chosen ? "checkmark" : "chevron.right")?.draw(
                 in: CGRect(x: bounds.maxX - 24, y: bounds.midY - 6, width: 12, height: 12),
                 from: .zero, operation: .sourceOver, fraction: 0.85, respectFlipped: true, hints: nil)
         }

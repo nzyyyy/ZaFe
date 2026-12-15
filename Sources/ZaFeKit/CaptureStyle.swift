@@ -186,6 +186,8 @@ struct CaptureStyle: Codable, Equatable {
     var timestamp: Date?
     var targetID: String?
 
+    // Archived highlights without an explicit alpha were drawn at 35%.
+    var highlightAlpha: CGFloat { alpha == nil ? 0.35 : inkAlpha }
     var inkAlpha: CGFloat { min(1, max(0, alpha ?? 1)) }
     var corner: CGFloat { max(0, radius ?? 0) }
     var textStyle: CaptureTextStyle {
@@ -216,6 +218,7 @@ struct CaptureAnnotationPreferences: Codable {
     var colors: [MarkupTool: Int] = [:]
     var palette: [CaptureColor]?
     var highlighterPalette: [CaptureColor]?
+    var highlightBlendVersion: Int? = 1
     var groups: [[MarkupTool]]?
     var shortcuts: [MarkupTool: UInt16]?
     var lastTool: MarkupTool?
@@ -246,9 +249,23 @@ struct CaptureAnnotationPreferences: Codable {
     var watermark = ""
     var imageEffect: CaptureImageEffect?
 
+    var highlightStyle: CaptureStyle {
+        var style = styles[.highlight] ?? CaptureStyle()
+        if style.alpha == nil { style.alpha = 0.55 }
+        return style
+    }
+
+    mutating func migrateHighlightBlend() {
+        guard highlightBlendVersion == nil else { return }
+        // The old brush stored multiply=true even when only its color was changed.
+        styles[.highlight]?.multiply = false
+        highlightBlendVersion = 1
+    }
+
     @MainActor static var current: Self = {
         guard let data = UserDefaults.standard.data(forKey: "CaptureAnnotationPreferences"),
-              let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+              var value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        value.migrateHighlightBlend()
         return value
     }() {
         didSet {

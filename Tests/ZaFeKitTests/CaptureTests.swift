@@ -477,12 +477,12 @@ struct CaptureTests {
         #expect(preview("箭头外形，实心双向箭头") === line)
 
         let thumbnails = try CaptureLineStyle.allCases.map {
-            try #require(CaptureStylePreview.choice($0).preview?.tiffRepresentation)
+            try #require(CaptureStylePreview(.native).choice($0).preview?.tiffRepresentation)
         }
         #expect(Set(thumbnails).count == CaptureLineStyle.allCases.count)
         var chosen: Int?
         let options = CaptureOptions(inspector: true) {
-            $0.gallery("线型", choices: CaptureLineStyle.allCases.map(CaptureStylePreview.choice), selected: 2) { chosen = $0 }
+            $0.gallery("线型", choices: CaptureLineStyle.allCases.map(CaptureStylePreview(.native).choice), selected: 2) { chosen = $0 }
         }
         let rows = descendants(options.view).compactMap { $0 as? CaptureStyleMenuRow }
         #expect(rows.count == CaptureLineStyle.allCases.count)
@@ -503,7 +503,58 @@ struct CaptureTests {
         #expect(window.firstResponder === window)
     }
 
-    @Test @MainActor func screenshotEffectPickerResizesThePopoverAndShowsAllOptions() throws {
+    @Test @MainActor func annotationPanelClosesWithEscapeAndOnToolSelection() throws {
+        _ = NSApplication.shared
+        let frame = CGRect(x: -20000, y: -20000, width: 900, height: 600)
+        let host = CapturePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        let toolbar = CaptureToolbar(frame: CGRect(origin: .zero, size: frame.size))
+        defer { toolbar.closeOptions(); host.orderOut(nil) }
+        host.contentView?.addSubview(toolbar)
+        let canvas = CaptureCanvas(document: MarkupDocument(image: try Self.image(width: 100, height: 60)), directEditing: true)
+        toolbar.canvas = canvas
+        toolbar.workspaceTheme = .paper
+        toolbar.position(over: toolbar.bounds.insetBy(dx: 70, dy: 100), pixels: frame.size)
+        func buttons(_ view: NSView) -> [NSButton] {
+            view.subviews.compactMap { $0 as? NSButton } + view.subviews.flatMap(buttons)
+        }
+        let dropdown = try #require(buttons(toolbar).first { $0.accessibilityLabel() == "画笔选项" })
+        dropdown.performClick(nil)
+        let panel = try #require(host.childWindows?.first as? CapturePanel)
+        #expect(panel.frame.width > 200 && panel.frame.height > 60)
+        let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53))
+        panel.sendEvent(escape)
+        #expect(panel.parent == nil && !panel.isVisible)
+        dropdown.performClick(nil)
+        let menu = try #require(host.childWindows?.first?.contentView)
+        try #require(buttons(menu).first { $0.accessibilityLabel() == "荧光笔" }).performClick(nil)
+        #expect(canvas.tool == .highlight)
+        #expect(host.childWindows?.isEmpty != false)
+    }
+
+    @Test @MainActor func annotationMenusUseOpaqueThemeColors() throws {
+        for theme in WorkspaceTheme.allCases {
+            let options = CaptureOptions(inspector: true) { options in
+                options.gallery("标注工具", choices: [CaptureStyleChoice(title: "橡皮擦")], selected: 0) { _ in }
+            }
+            options.workspaceTheme = theme
+            let scroll = try #require(options.view as? NSScrollView)
+            let stack = try #require(scroll.documentView as? NSStackView)
+            let row = try #require(stack.arrangedSubviews.last as? CaptureStyleMenuRow)
+            #expect(row.workspaceTheme == theme)
+            #expect(scroll.drawsBackground && scroll.backgroundColor.alphaComponent == 1)
+            if let palette = theme.palette {
+                #expect(scroll.backgroundColor == palette.canvas)
+                #expect(CaptureStylePreview(theme).ink == palette.ink)
+                #expect(CaptureStylePreview(theme).accent == palette.accent)
+            }
+        }
+    }
+
+    @Test @MainActor func screenshotEffectPickerResizesThePanelAndShowsAllOptions() throws {
         let visible = CGRect(x: 0, y: 28, width: 800, height: 540)
         let top = CaptureToolbar.optionPlacement(anchor: CGRect(x: 80, y: 36, width: 25, height: 26), within: visible)
         let bottom = CaptureToolbar.optionPlacement(anchor: CGRect(x: 80, y: 536, width: 25, height: 26), within: visible)
@@ -516,11 +567,17 @@ struct CaptureTests {
             if effect != .none { $0.slider("强度", 12, 1...100) { _ in } }
             $0.toggle("每次截图都使用", false) { _ in }
         }
-        let popover = NSPopover()
-        popover.animates = false
-        options.attach(to: popover)
+        let anchor = CGRect(x: 780, y: 36, width: 18, height: 26)
+        var frame = CGRect.zero
+        options.workspaceTheme = .paper
+        options.onSizeChange = { [weak options] in
+            guard let options else { return }
+            frame = CaptureToolbar.optionsFrame(size: options.preferredContentSize, anchor: anchor, within: visible)
+        }
         let scroll = try #require(options.view as? NSScrollView)
-        let initialSize = popover.contentSize
+        #expect(scroll.drawsBackground && scroll.backgroundColor.alphaComponent == 1)
+        #expect(visible.contains(frame) && frame.minY > anchor.maxY)
+        let initialSize = frame.size
         #expect(initialSize == options.preferredContentSize)
         let rows = try #require(scroll.documentView as? NSStackView)
         let row = try #require(rows.arrangedSubviews.first as? NSStackView)
@@ -530,13 +587,13 @@ struct CaptureTests {
         let list = try #require(rows.arrangedSubviews.last as? NSStackView)
         let effectRows = list.arrangedSubviews.compactMap { $0 as? CaptureStyleMenuRow }
         #expect(effectRows.compactMap { $0.accessibilityLabel() } == ["无", "阴影", "边框"])
-        #expect(popover.contentSize.height > initialSize.height)
-        #expect(popover.contentSize == options.preferredContentSize)
+        #expect(frame.size.height > initialSize.height)
+        #expect(frame.size == options.preferredContentSize)
         #expect(effectRows.allSatisfy { scroll.documentVisibleRect.contains(rows.convert($0.frame, from: list)) })
         let lastOption = try #require(effectRows.last)
         lastOption.performClick(nil)
         #expect(effect == .border)
-        #expect(popover.contentSize == options.preferredContentSize)
+        #expect(frame.size == options.preferredContentSize)
     }
 
     @Test @MainActor func matchingToolsSelectAndTransformAnnotationsInPlace() throws {
@@ -607,15 +664,30 @@ struct CaptureTests {
 
         canvas.tool = .highlight
         try drag(CGPoint(x: 205, y: 155), CGPoint(x: 350, y: 155))
-        #expect(canvas.selectedAnnotation?.highlightShape == .line)
+        #expect(canvas.selectedAnnotation == nil)
+        let firstHighlight = try #require(document.marks.last)
+        #expect(firstHighlight.highlightShape == .line)
+        canvas.updateInk(3, custom: nil)
+        canvas.updateAppearance { $0.alpha = 1 }
+        #expect(document.marks.last == firstHighlight)
         canvas.highlightShape = .rectangle
         try drag(CGPoint(x: 210, y: 195), CGPoint(x: 350, y: 240))
-        #expect(canvas.selectedAnnotation?.highlightShape == .rectangle)
+        #expect(canvas.selectedAnnotation == nil)
+        #expect(document.marks.last?.highlightShape == .rectangle)
+        #expect(document.marks.last?.color == 3 && document.marks.last?.appearance.alpha == 1)
         try click(CGPoint(x: 275, y: 155))
         #expect(canvas.selectedAnnotation == nil)
         canvas.highlightShape = .line
         try click(CGPoint(x: 275, y: 155))
         #expect(canvas.selectedAnnotation?.highlightShape == .line)
+        canvas.updateInk(2, custom: nil)
+        canvas.updateAppearance { $0.alpha = 0.2 }
+        #expect(canvas.selectedAnnotation?.color == 2 && canvas.selectedAnnotation?.appearance.alpha == 0.2)
+        canvas.tool = .pencil
+        canvas.tool = .highlight
+        try drag(CGPoint(x: 205, y: 270), CGPoint(x: 350, y: 270))
+        #expect(document.marks.last?.color == 3 && document.marks.last?.appearance.alpha == 1)
+        #expect(canvas.selectedAnnotation == nil)
 
         canvas.tool = .pencil
         try drag(CGPoint(x: 35, y: 170), CGPoint(x: 120, y: 190))
@@ -646,6 +718,45 @@ struct CaptureTests {
         upright.rotation = nil
         document.replaceMarks([upright])
         #expect(try document.png() != rotated)
+    }
+
+    @Test @MainActor func highlightBlendsOnBlackAndPreservesExplicitSettings() throws {
+        var preferences = CaptureAnnotationPreferences()
+        var style = preferences.highlightStyle
+        #expect(style.highlightAlpha == 0.55 && style.multiply != true)
+        style.color = CaptureColor(.yellow)
+        let bitmap = try #require(MarkupDocument.bitmap(width: 64, height: 64))
+        bitmap.setFillColor(NSColor.black.cgColor)
+        bitmap.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let document = MarkupDocument(image: try #require(bitmap.makeImage()))
+        func sample(_ shape: HighlightShape) throws -> [UInt8] {
+            let y: CGFloat = shape == .line ? 0.5 : 0.1
+            let mark = CaptureMark(tool: .highlight, points: [CGPoint(x: 0.1, y: y), CGPoint(x: 0.9, y: 1 - y)],
+                                   relativeSize: 0.3, highlightShape: shape, style: style)
+            document.replaceMarks([mark])
+            let output = try MarkupDocument.decode(document.png())
+            return try Self.averageRGB(#require(output.cropping(to: CGRect(x: 30, y: 30, width: 4, height: 4))))
+        }
+        let translucent = try sample(.line)
+        #expect((100...200).contains(translucent[0]) && translucent[2] < 10)
+        style.alpha = 1
+        for shape in [HighlightShape.line, .rectangle] {
+            let rgb = try sample(shape)
+            #expect(rgb[0] > 240 && rgb[1] > 240 && rgb[2] < 10)
+        }
+        style.multiply = true
+        #expect(try sample(.rectangle)[0] < 10)
+        preferences.styles[.highlight] = style
+        preferences.highlightBlendVersion = nil
+        var restored = try JSONDecoder().decode(CaptureAnnotationPreferences.self, from: JSONEncoder().encode(preferences))
+        restored.migrateHighlightBlend()
+        #expect(restored.highlightStyle.multiply == false && restored.highlightStyle.alpha == 1)
+        #expect(restored.highlightStyle.color == style.color)
+        restored.styles[.highlight]?.multiply = true
+        restored = try JSONDecoder().decode(CaptureAnnotationPreferences.self, from: JSONEncoder().encode(restored))
+        restored.migrateHighlightBlend()
+        #expect(restored.highlightStyle.multiply == true)
+        #expect(CaptureStyle().highlightAlpha == 0.35)
     }
 
     @Test @MainActor func annotationRendersInTheSelectedImageAndCanUndoRedo() throws {

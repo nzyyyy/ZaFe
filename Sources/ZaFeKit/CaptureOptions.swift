@@ -8,7 +8,7 @@ final class CaptureOptions: NSViewController {
     private let inspector: Bool
     private let maximumHeight: CGFloat
     private var picker: ((CaptureOptions) -> Void)?
-    private weak var popover: NSPopover?
+    var onSizeChange: (() -> Void)?
     var document: MarkupDocument?
     var workspaceTheme: WorkspaceTheme = .native {
         didSet { if isViewLoaded { applyTheme() } }
@@ -24,16 +24,10 @@ final class CaptureOptions: NSViewController {
 
     required init?(coder: NSCoder) { nil }
 
-    func attach(to popover: NSPopover) {
-        popover.contentViewController = self
-        popover.contentSize = view.frame.size
-        self.popover = popover
-    }
-
     override func loadView() {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
+        scroll.drawsBackground = inspector
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = inspector ? 4 : 8
@@ -61,7 +55,7 @@ final class CaptureOptions: NSViewController {
         rows.frame = CGRect(origin: .zero, size: CGSize(width: max(minimum, size.width), height: size.height))
         preferredContentSize = CGSize(width: rows.frame.width + (needsScroller ? 14 : 0), height: min(maximumHeight, size.height))
         view.frame.size = preferredContentSize
-        popover?.contentSize = preferredContentSize
+        onSizeChange?()
         if let scroll = view as? NSScrollView {
             scroll.hasVerticalScroller = needsScroller
             PanelScrollStyling.apply(to: scroll, theme: workspaceTheme)
@@ -86,7 +80,15 @@ final class CaptureOptions: NSViewController {
         let theme = workspaceTheme
         view.appearance = (theme.appearanceName ?? (inspector ? .darkAqua : nil)).flatMap(NSAppearance.init(named:))
         view.wantsLayer = true
-        view.layer?.backgroundColor = theme.palette?.canvas.cgColor
+        if inspector, let scroll = view as? NSScrollView {
+            scroll.backgroundColor = theme.palette?.canvas ?? WorkspaceTheme.Palette.color(0x25272d)
+            scroll.layer?.masksToBounds = true
+            scroll.layer?.cornerRadius = theme.panelRadius
+            scroll.layer?.borderWidth = 1
+            scroll.layer?.borderColor = (theme.palette?.line ?? .darkGray).cgColor
+        } else {
+            view.layer?.backgroundColor = theme.palette?.canvas.cgColor
+        }
         if let scroll = view as? NSScrollView { PanelScrollStyling.apply(to: scroll, theme: theme) }
         for label in rows.arrangedSubviews.compactMap({ $0 as? NSTextField }) where label.identifier == Self.headingID {
             label.textColor = theme.palette?.accent ?? CaptureStylePreview.accent
@@ -117,7 +119,7 @@ final class CaptureOptions: NSViewController {
 
     private func pickerPage(_ title: String, choices: [CaptureStyleChoice], selected: Int, action: @escaping (Int) -> Void) {
         let back = CaptureStyleMenuRow(CaptureStyleChoice(title: "返回" + (title == "字体" ? "文字样式" : "样式设置"),
-                                                           preview: CaptureStylePreview.symbol("chevron.left")))
+                                                           preview: CaptureStylePreview(workspaceTheme).symbol("chevron.left")))
         connect(back) { [weak self] _ in
             self?.picker = nil
             self?.pickerAction = nil
@@ -134,6 +136,7 @@ final class CaptureOptions: NSViewController {
             for row in list.arrangedSubviews { row.removeFromSuperview() }
             for (index, choice) in choices.enumerated() where filter.isEmpty || choice.title.localizedCaseInsensitiveContains(filter) {
                 let button = CaptureStyleMenuRow(choice, chosen: index == selected)
+                button.workspaceTheme = workspaceTheme
                 button.target = self
                 button.action = #selector(choosePickerRow(_:))
                 button.tag = index
@@ -168,7 +171,7 @@ final class CaptureOptions: NSViewController {
 
     func toggle(_ title: String, _ value: Bool, rebuild: Bool = false, action: @escaping (Bool) -> Void) {
         if inspector {
-            let button = CaptureStyleMenuRow(CaptureStyleChoice(title: title, preview: CaptureStylePreview.symbol(value ? "checkmark.square.fill" : "square")),
+            let button = CaptureStyleMenuRow(CaptureStyleChoice(title: title, preview: CaptureStylePreview(workspaceTheme).symbol(value ? "checkmark.square.fill" : "square")),
                                              chosen: value)
             connect(button) { [weak self] _ in
                 action(!value)
@@ -191,7 +194,7 @@ final class CaptureOptions: NSViewController {
         let items = options ?? Array(T.allCases)
         let selected = items.firstIndex(of: value) ?? 0
         if inspector {
-            pickerControl(title, choices: items.map(CaptureStylePreview.choice), selected: selected) { action(items[$0]) }
+            pickerControl(title, choices: items.map(CaptureStylePreview(workspaceTheme).choice), selected: selected) { action(items[$0]) }
             return
         }
         menu(title, items: items.map(\.title), selected: selected, rebuild: rebuild) {
@@ -222,7 +225,7 @@ final class CaptureOptions: NSViewController {
         let slider = CaptureSettingsSlider(value: Double(value), minValue: Double(range.lowerBound),
                                            maxValue: Double(range.upperBound), target: nil, action: nil)
         slider.isContinuous = true
-        if inspector { slider.trackFillColor = CaptureStylePreview.accent }
+        if inspector { slider.trackFillColor = workspaceTheme.palette?.accent ?? CaptureStylePreview.accent }
         slider.document = document
         slider.widthAnchor.constraint(equalToConstant: 121).isActive = true
         slider.setAccessibilityLabel(title)
@@ -312,6 +315,7 @@ final class CaptureOptions: NSViewController {
     }
 
     private func connect(_ control: NSControl, _ action: @escaping (NSControl) -> Void) {
+        (control as? CaptureStyleMenuRow)?.workspaceTheme = workspaceTheme
         let target = CaptureControlAction(action)
         control.target = target
         control.action = #selector(CaptureControlAction.invoke(_:))

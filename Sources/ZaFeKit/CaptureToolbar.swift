@@ -1,13 +1,14 @@
 import AppKit
 
 @MainActor
-final class CaptureToolbar: NSView, NSPopoverDelegate {
+final class CaptureToolbar: NSView, NSWindowDelegate {
     weak var canvas: CaptureCanvas? { didSet { refreshTool() } }
     var onCommand: ((CaptureCommand) -> Void)?
     var onCancel: (() -> Void)?
     var onHeightChange: (() -> Void)?
     private let embedded: Bool
-    private var popover: NSPopover?
+    private var optionsPanel: CapturePanel?
+    private var outsideClick: Any?
     private weak var optionsAnchor: NSView?
     private var lastOptionsTool: MarkupTool?
     var workspaceTheme: WorkspaceTheme = .native {
@@ -18,8 +19,12 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
             sizeBadge.applyTheme(workspaceTheme)
             pixelLabel.textColor = workspaceTheme.palette?.ink ?? .labelColor
             updateButtonThemes(in: self)
-            (popover?.contentViewController as? CaptureOptions)?.workspaceTheme = workspaceTheme
-            popover?.appearance = appearance
+            if oldValue != workspaceTheme {
+                closeOptions()
+                if let canvas {
+                    updateStyleControls(tool: canvas.tool, style: canvas.styledAnnotation?.appearance ?? canvas.toolStyle, force: true)
+                }
+            }
         }
     }
     private lazy var preferences = CaptureAnnotationSettings { [weak self] layoutChanged in
@@ -430,7 +435,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
             guard let self else { return }
             let tools = [tool] + alternatives
             let selected = tools.firstIndex(of: toolButtons[index].tool)
-            let choices = tools.map { CaptureStyleChoice(title: $0.title, preview: CaptureStylePreview.symbol($0.icon)) }
+            let choices = tools.map { CaptureStyleChoice(title: $0.title, preview: CaptureStylePreview(workspaceTheme).symbol($0.icon)) }
             presentOptions(from: button) { [weak self] options in
                 options.gallery("标注工具", choices: choices, selected: selected) { [weak self] choice in
                     guard let self else { return }
@@ -516,7 +521,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
             ("清除全部标注", "trash", nil, { [weak self] in self?.canvas?.clearAnnotations() }),
         ])
         presentOptions(from: button) { [weak self] options in
-            let choices = actions.map { CaptureStyleChoice(title: $0.0, preview: CaptureStylePreview.symbol($0.1), shortcut: $0.2) }
+            let choices = actions.map { CaptureStyleChoice(title: $0.0, preview: CaptureStylePreview(options.workspaceTheme).symbol($0.1), shortcut: $0.2) }
             options.gallery("更多操作", choices: choices) { [weak self] index in
                 self?.closeOptions()
                 actions[index].3()
@@ -524,7 +529,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         }
     }
 
-    private func updateStyleControls(tool: MarkupTool?, style: CaptureStyle) {
+    private func updateStyleControls(tool: MarkupTool?, style: CaptureStyle, force: Bool = false) {
         let controls: [StyleControl]
         switch tool {
         case .rectangle, .ellipse: controls = style.fill == true ? [] : [.stroke]
@@ -546,7 +551,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
                 styleChoices(for: controls[index], style: style, all: false) { title, choices, selected, _ in
                     let choice = choices[selected]
                     let label = title + "，" + choice.title
-                    if picker.accessibilityLabel() != label { picker.setPreview(choice.preview, title: label) }
+                    if force || picker.accessibilityLabel() != label { picker.setPreview(choice.preview, title: label) }
                 }
             }
         }
@@ -558,9 +563,9 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         func options<T: CaptureStyleOption>(_ title: String, value: T, allowed: [T]? = nil, apply: @escaping (T) -> Void) {
             let values = allowed ?? Array(T.allCases)
             if all {
-                use(title, values.map(CaptureStylePreview.choice), values.firstIndex(of: value) ?? 0, { apply(values[$0]) })
+                use(title, values.map(CaptureStylePreview(workspaceTheme).choice), values.firstIndex(of: value) ?? 0, { apply(values[$0]) })
             } else {
-                use(title, [CaptureStylePreview.choice(value)], 0, { _ in })
+                use(title, [CaptureStylePreview(workspaceTheme).choice(value)], 0, { _ in })
             }
         }
         func bind<T: CaptureStyleOption>(_ title: String, _ key: WritableKeyPath<CaptureStyle, T?>, _ fallback: T, allowed: [T]? = nil) {
@@ -674,49 +679,101 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
 
     private func presentOptions(from button: NSView, build: @escaping (CaptureOptions) -> Void) {
         guard let window else { return }
-        if optionsAnchor === button, popover?.isShown == true {
+        if optionsAnchor === button, optionsPanel?.isVisible == true {
             closeOptions()
             return
         }
-        popover?.close()
+        closeOptions()
         canvas?.keepingTextFocus = canvas?.editingText == true
-        let anchor = convert(button.bounds, from: button)
-        let visible = window.screen.map { convert(window.convertFromScreen($0.visibleFrame), from: nil) } ?? bounds
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let visible = window.screen?.visibleFrame ?? window.frame
         let placement = Self.optionPlacement(anchor: anchor, within: visible)
         let options = CaptureOptions(inspector: true, maximumHeight: placement.height, build: build)
         options.document = canvas?.document
         options.workspaceTheme = workspaceTheme
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.delegate = self
-        options.attach(to: popover)
-        popover.appearance = appearance
-        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let panel = CapturePanel(contentRect: options.view.frame, styleMask: [.borderless, .nonactivatingPanel],
+                                 backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.delegate = self
+        panel.level = window.level
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.captureKey = { [weak self] event in event.keyCode == 53 && self?.closeOptions() == true }
         optionsAnchor = button
-        self.popover = popover
-        popover.show(relativeTo: anchor, of: self, preferredEdge: placement.edge)
+        optionsPanel = panel
+        options.onSizeChange = { [weak self] in self?.positionOptions() }
+        panel.contentViewController = options
+        positionOptions()
+        window.addChildWindow(panel, ordered: .above)
+        if window.isVisible { panel.makeKeyAndOrderFront(nil) }
+
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        outsideClick = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+            guard let self, event.window !== optionsPanel, !(event.window is NSColorPanel) else { return event }
+            let onAnchor = event.window === self.window && optionsAnchor.map {
+                $0.bounds.contains($0.convert(event.locationInWindow, from: nil))
+            } == true
+            closeOptions()
+            return onAnchor ? nil : event
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let panel = notification.object as? CapturePanel, panel === optionsPanel else { return }
+        // Color wells open a separate system panel and still need their target.
+        Task { @MainActor [weak self, weak panel] in
+            guard let self, let panel, panel === optionsPanel, !panel.isKeyWindow,
+                  !(NSApp.keyWindow is NSColorPanel) else { return }
+            closeOptions()
+        }
+    }
+
+    private func positionOptions() {
+        guard let panel = optionsPanel, let button = optionsAnchor, let window,
+              let options = panel.contentViewController else { return }
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        panel.setFrame(Self.optionsFrame(size: options.preferredContentSize, anchor: anchor,
+                                         within: window.screen?.visibleFrame ?? window.frame), display: true)
+    }
+
+    static func optionsFrame(size: CGSize, anchor: CGRect, within screen: CGRect) -> CGRect {
+        let y = optionPlacement(anchor: anchor, within: screen).edge == .maxY
+            ? anchor.maxY + 6 : anchor.minY - size.height - 6
+        let x = anchor.midX - size.width / 2
+        return CGRect(x: max(screen.minX, min(x, screen.maxX - size.width)),
+                      y: max(screen.minY, min(y, screen.maxY - size.height)),
+                      width: size.width, height: size.height)
     }
 
     static func optionPlacement(anchor: CGRect, within visible: CGRect) -> (edge: NSRectEdge, height: CGFloat) {
-        let above = anchor.minY - visible.minY
-        let below = visible.maxY - anchor.maxY
-        // Leave room for the popover arrow and margins as the picker changes height.
-        return (below > above ? .maxY : .minY, max(1, max(above, below) - 32))
+        let below = anchor.minY - visible.minY
+        let above = visible.maxY - anchor.maxY
+        // Reserve space for the gap and shadow as the picker changes height.
+        return (above > below ? .maxY : .minY, max(1, max(above, below) - 32))
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        if notification.object as? NSPopover === popover {
-            popover = nil
-            optionsAnchor = nil
-            canvas?.keepingTextFocus = false
-            canvas?.restoreTextFocus()
-        }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { closeOptions() }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     @discardableResult
     func closeOptions() -> Bool {
-        guard let popover, popover.isShown else { return false }
-        popover.close()
+        guard let panel = optionsPanel else { return false }
+        optionsPanel = nil
+        optionsAnchor = nil
+        if let outsideClick { NSEvent.removeMonitor(outsideClick) }
+        outsideClick = nil
+        panel.delegate = nil
+        let restoreKey = panel.isKeyWindow
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        if restoreKey, window?.isVisible == true { window?.makeKey() }
+        canvas?.keepingTextFocus = false
+        canvas?.restoreTextFocus()
         return true
     }
 
@@ -782,7 +839,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
             opacity()
             if canvas.selectedAnnotation != nil, !canvas.editingNote {
                 options.button(style.note?.isEmpty == false ? "修改箭头说明" : "添加箭头说明") { [weak self] in
-                    self?.popover?.close()
+                    self?.closeOptions()
                     canvas.editNote()
                 }
             }
@@ -809,8 +866,8 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
             toggle("平滑笔迹", \.smooth, true)
         case .highlight:
             if canvas.highlightShape == .rectangle || canvas.selectedAnnotation?.highlightShape == .rectangle { radius() }
-            toggle("正片叠底", \.multiply, true)
-            opacity(default: 0.35)
+            toggle("正片叠底", \.multiply)
+            opacity(default: style.highlightAlpha)
         case .text:
             textOptions(options, canvas: canvas, style: style.textStyle, wrapping: true)
             opacity()
@@ -842,7 +899,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
                     }
                 }
                 options.button(style.pointer == nil ? "添加指向箭头" : "隐藏指向箭头", rebuild: true) { canvas.togglePointer() }
-                options.button("编辑序号说明") { [weak self] in self?.popover?.close(); canvas.editNote() }
+                options.button("编辑序号说明") { [weak self] in self?.closeOptions(); canvas.editNote() }
             }
             toggle("说明导向线", \.noteGuide)
             slider("说明字号 %", \.noteSize, 3, 1...30, decimals: 1)
@@ -863,7 +920,7 @@ final class CaptureToolbar: NSView, NSPopoverDelegate {
         case .eraser:
             choose("擦除方式", \.area, .brush, allowed: [.rectangle, .brush], rebuild: true)
             if style.area == .rectangle { radius() }
-            options.button("清除全部标注") { [weak self] in self?.popover?.close(); canvas.clearAnnotations() }
+            options.button("清除全部标注") { [weak self] in self?.closeOptions(); canvas.clearAnnotations() }
             return
         case .spotlight:
             choose("亮区形状", \.area, .rectangle, allowed: [.rectangle, .ellipse], rebuild: true)
@@ -1135,7 +1192,7 @@ private final class CaptureToolbarButton: NSButton {
             let rect = CGRect(x: 4 + (52 - preview.size.width) / 2, y: bounds.midY - preview.size.height / 2,
                               width: preview.size.width, height: preview.size.height)
             preview.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            CaptureStylePreview.symbol("chevron.down")?.draw(
+            CaptureStylePreview(workspaceTheme).symbol("chevron.down")?.draw(
                 in: CGRect(x: bounds.maxX - 13, y: bounds.midY - 4, width: 8, height: 8),
                 from: .zero, operation: .sourceOver, fraction: 0.64, respectFlipped: true, hints: nil)
         }

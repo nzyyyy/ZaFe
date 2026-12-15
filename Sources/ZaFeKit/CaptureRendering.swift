@@ -202,7 +202,7 @@ final class MarkupDocument {
         context?.clip(to: bounds)
         context?.concatenate(layout.transform)
         let style = mark.appearance
-        let alpha = style.alpha == nil && mark.tool == .highlight ? 0.35 : style.inkAlpha
+        let alpha = mark.tool == .highlight ? style.highlightAlpha : style.inkAlpha
         let color = mark.ink.withAlphaComponent(mark.ink.alphaComponent * alpha)
         color.setStroke()
         color.setFill()
