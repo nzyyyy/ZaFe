@@ -84,12 +84,12 @@ struct WebLibrarySnapshotTests {
         let notesSnapshot = WebLibrarySnapshotBuilder.make(
             records: notes, filter: .notes, query: "",
             selection: rich.id, multi: [rich.id, simple.id], trashSelection: nil,
-            theme: .paper, layout: .stack, clipboard: .needsConsent,
+            theme: .paper, layout: .dual, clipboard: .needsConsent,
             notice: nil, copiedID: nil, store: store
         )
         #expect(notesSnapshot.filter == "note")
         #expect(notesSnapshot.theme == "paper")
-        #expect(notesSnapshot.layout == "stack")
+        #expect(notesSnapshot.layout == "dual")
         #expect(notesSnapshot.clipboard == "waiting")
 
         let favorites = store.visibleRecords(query: "", filter: .favorites)

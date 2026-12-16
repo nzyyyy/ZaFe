@@ -8,7 +8,6 @@ const icons = {
   stack:'<path d="m12 3 8.6 4.7L12 12.5 3.4 7.7 12 3Z"/><path d="m3.4 12 8.6 4.8 8.6-4.8M3.4 16.4l8.6 4.8 8.6-4.8"/>',
   columns:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16m5-16v16"/>',
   dual:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/>',
-  layoutstack:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/>',
   bolt:'<path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/>',
   eye:'<path d="M2 12c2.7-4 6-6 10-6s7.3 2 10 6c-2.7 4-6 6-10 6s-7.3-2-10-6Z"/><circle cx="12" cy="12" r="2.5"/>',
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -84,7 +83,7 @@ const groups = [
   ['annotation','标注设置','sliders','工具栏编辑、工具样式和快捷设置']]]
 ];
 const pages = Object.fromEntries(groups.flatMap(([,items])=>items.map(([id,title,icon,hint])=>[id,{title,icon,hint}])));
-const layouts = [['columns','三栏','columns'],['dual','并排','dual'],['stack','上下','layoutstack']];
+const layouts = [['columns','三栏','columns'],['dual','并排','dual']];
 const themes = [
  ['native','系统玻璃'],['paper','暖纸'],['graphite','石墨'],
  ['comic','漫画分镜'],['pixel','像素终端'],['geometry','几何色块'],

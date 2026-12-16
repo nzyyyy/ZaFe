@@ -13,14 +13,14 @@ struct WebSettingsTests {
         controller.settings.historyCount = 2_000
         controller.settings.historyMegabytes = 500
         controller.settings.workspaceTheme = .paper
-        controller.settings.workspaceLayout = .stack
+        controller.settings.workspaceLayout = .dual
         controller.settings.smartSelectionEnabled = false
         controller.clipboard.stop()
 
         let snapshot = WebSettingsSnapshotBuilder.make(controller: controller, tab: "history")
         #expect(snapshot.tab == "history")
         #expect(snapshot.theme == "paper")
-        #expect(snapshot.layout == "stack")
+        #expect(snapshot.layout == "dual")
         #expect(snapshot.historyDays == 45)
         #expect(snapshot.historyCount == 2_000)
         #expect(snapshot.historyMegabytes == 500)
@@ -62,14 +62,15 @@ struct WebSettingsTests {
         theme.value = 'paper';
         theme.dispatchEvent(new Event('change', { bubbles: true }));
         const layout = document.querySelector('[data-field="layout"]');
-        layout.value = 'stack';
+        if ([...layout.options].map(option => option.value).join(',') !== 'columns,dual') throw new Error('Unexpected layouts');
+        layout.value = 'dual';
         layout.dispatchEvent(new Event('change', { bubbles: true }));
         """)
         for _ in 0..<100 where environment.controller.settings.workspaceTheme != .paper {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(environment.controller.settings.workspaceTheme == .paper)
-        #expect(environment.controller.settings.workspaceLayout == .stack)
+        #expect(environment.controller.settings.workspaceLayout == .dual)
         let themeApplied = try await waitForBool(webView, script: "document.documentElement.dataset.theme === 'paper'")
         #expect(themeApplied)
         await writeDebugSnapshot(webView, name: "zafe-web-settings-appearance")

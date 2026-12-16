@@ -2,14 +2,13 @@ import AppKit
 import SwiftUI
 
 enum WorkspaceLayout: String, CaseIterable, Identifiable {
-    case columns, dual, stack
+    case columns, dual
 
     var id: Self { self }
     var title: String {
         switch self {
         case .columns: "三栏"
         case .dual: "并排"
-        case .stack: "上下"
         }
     }
 
@@ -17,7 +16,6 @@ enum WorkspaceLayout: String, CaseIterable, Identifiable {
         switch self {
         case .columns: "sidebar.left"
         case .dual: "rectangle.split.2x1"
-        case .stack: "rectangle.split.1x2"
         }
     }
 }

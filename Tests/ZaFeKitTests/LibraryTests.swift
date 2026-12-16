@@ -382,6 +382,8 @@ struct LibraryTests {
             }
         }
         defaults.set("unrecognized", forKey: "workspaceTheme")
+        defaults.set("stack", forKey: "workspaceLayout")
+        #expect(AppSettings(defaults: defaults).workspaceLayout == .columns)
         defaults.set("unknown-layout", forKey: "workspaceLayout")
         #expect(AppSettings(defaults: defaults).workspaceTheme == .native)
         #expect(AppSettings(defaults: defaults).workspaceLayout == .columns)
@@ -403,7 +405,7 @@ struct LibraryTests {
         controller.quickSelection = another.id
         store.updateNote(note, title: "样例", body: "保留这段编辑")
 
-        controller.changeWorkspaceLayout(.stack)
+        controller.changeWorkspaceLayout(.dual)
         controller.changeWorkspaceTheme(.blueprint)
 
         #expect(controller.mainFilter == .notes)
@@ -412,7 +414,7 @@ struct LibraryTests {
         #expect(controller.mainSelectedIDs == [note.id, another.id])
         #expect(controller.quickQuery == "最近")
         #expect(controller.quickSelection == another.id)
-        #expect(library.settings.workspaceLayout == .stack)
+        #expect(library.settings.workspaceLayout == .dual)
         #expect(library.settings.workspaceTheme == .blueprint)
         let reloaded = try library.store(inMemory: false)
         #expect(reloaded.records.first { $0.id == note.id }?.body == "保留这段编辑")

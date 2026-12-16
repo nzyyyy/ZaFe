@@ -18,8 +18,7 @@
 }
 
 /* Layout switching keeps the same DOM: hide the rail or filter select instead of re-rendering. */
-.layout-dual .rail,
-.layout-stack .rail {
+.layout-dual .rail {
   display: none;
 }
 
