@@ -3,7 +3,7 @@ import ScreenCaptureKit
 import Testing
 @testable import ZaFeKit
 
-@MainActor
+@Suite(.serialized) @MainActor
 struct WindowPinTests {
     @Test func clickingPreviewCenterFocusesInactivePanel() throws {
         _ = NSApplication.shared

@@ -19,7 +19,7 @@ open dist/ZaFe.app
 # 测试（与 README 保持一致，使用项目内模块缓存）
 CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache" \
 SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache" \
-swift test --disable-sandbox --cache-path .build/cache
+swift test --disable-sandbox --no-parallel --cache-path .build/cache
 ```
 
 打包默认使用钥匙串中的 Apple Development 签名身份；多个身份可用 `ZAFE_SIGNING_IDENTITY` 指定完整证书名或指纹，临时签名使用 `ZAFE_SIGNING_IDENTITY=- bash scripts/build.sh`。

@@ -139,7 +139,7 @@ open dist/ZaFe.app
 ```sh
 CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache" \
 SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache" \
-swift test --disable-sandbox --cache-path .build/cache
+swift test --disable-sandbox --no-parallel --cache-path .build/cache
 ```
 
 测试使用临时资料库和独立命名的剪贴板。系统授权、焦点返回、窗口外观、文件预览及登录启动仍需使用构建出的应用在真实桌面会话中验证。

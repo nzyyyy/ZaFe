@@ -3,18 +3,19 @@ import WebKit
 
 /// 内容库的 Web 宿主：管理窗口、Swift ↔ JS 消息、真实资料库快照和原生动作。
 @MainActor
-final class WebLibraryController: NSObject, NSWindowDelegate {
+final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling {
     private let controller: AppController
     private let recordActions: WebRecordActions
     private var imageCursor: (id: UUID, query: String, index: Int)?
     private let recordMenu = WebRecordMenu()
-    private let bridge = WebLibraryMessageBridge()
+    private let bridge = WebMessageBridge()
     private let schemeHandler: ZaFeResourceSchemeHandler
     private let host: WebWorkspaceHost
     let window: NSWindow
 
     private let snapshotDelivery = WebListSnapshotDelivery()
-    private var snapshotTask: Task<Void, Never>?
+    private var observation: WebObservation?
+    private let snapshots = WebSnapshotScheduler()
     private var isLoading = false
     private var isLoaded = false
     private var isClosingAfterFlush = false
@@ -31,14 +32,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
         recordActions = WebRecordActions(controller: controller)
         schemeHandler = ZaFeResourceSchemeHandler(store: controller.store)
 
-        let configuration = WKWebViewConfiguration()
-        configuration.setURLSchemeHandler(schemeHandler, forURLScheme: ZaFeResourceSchemeHandler.scheme)
-        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "zafe")
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: "window.ZAFE_BOOT={mode:'live',window:'native'};",
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        let configuration = WebPanelSupport.configuration(mode: "live", window: "native", bridge: bridge, schemeHandler: schemeHandler)
         host = WebWorkspaceHost(
             frame: NSRect(x: 0, y: 0, width: 1110, height: 594),
             configuration: configuration
@@ -112,10 +106,8 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     }
 
     func close() {
-        snapshotTask?.cancel()
-        snapshotTask = nil
-        host.webView.configuration.userContentController.removeScriptMessageHandler(forName: "zafe")
-        host.close()
+        snapshots.cancel()
+        host.closeAndRemoveMessageHandler()
         window.orderOut(nil)
         window.contentView = nil
     }
@@ -134,7 +126,8 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     // MARK: - Observation
 
     private func startObserving() {
-        withObservationTracking {
+        observation = WebObservation(read: { [weak self] in
+            guard let self else { return }
             _ = controller.store.records
             _ = controller.store.revision
             _ = controller.store.imageOCR.pending
@@ -148,21 +141,15 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             _ = controller.settings.workspaceTheme
             _ = controller.settings.workspaceLayout
             _ = controller.clipboard.state
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.scheduleSnapshot()
-                self.startObserving()
-            }
-        }
+        }, onChange: { [weak self] in
+            self?.scheduleSnapshot()
+        })
+        observation?.start()
     }
 
     private func scheduleSnapshot() {
-        snapshotTask?.cancel()
-        snapshotTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !Task.isCancelled, let self else { return }
-            await self.pushSnapshot()
+        snapshots.schedule { [weak self] in
+            await self?.pushSnapshot()
         }
     }
 
@@ -485,20 +472,4 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
         scheduleSnapshot()
     }
 
-}
-
-@MainActor
-final class WebLibraryMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
-    weak var owner: WebLibraryController?
-
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame else {
-            return (["ok": false, "error": "subframe"], nil)
-        }
-        guard let owner else {
-            return (["ok": false, "error": "closed"], nil)
-        }
-        return (await owner.handle(message.body), nil)
-    }
 }

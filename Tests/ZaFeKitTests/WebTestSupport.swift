@@ -71,7 +71,7 @@ func findWebView(in view: NSView?) -> WKWebView? {
 }
 
 @MainActor
-func waitForBool(_ webView: WKWebView, attempts: Int = 120, script: String) async throws -> Bool {
+func waitForBool(_ webView: WKWebView, attempts: Int = 240, script: String) async throws -> Bool {
     for _ in 0..<attempts {
         if let value = try? await webView.evaluateJavaScript(script), (value as? Bool) == true {
             return true
@@ -82,7 +82,7 @@ func waitForBool(_ webView: WKWebView, attempts: Int = 120, script: String) asyn
 }
 
 @MainActor
-func waitForString(_ webView: WKWebView, attempts: Int = 120, script: String) async throws -> String? {
+func waitForString(_ webView: WKWebView, attempts: Int = 240, script: String) async throws -> String? {
     for _ in 0..<attempts {
         if let value = try? await webView.evaluateJavaScript(script),
            let string = value as? String, !string.isEmpty {

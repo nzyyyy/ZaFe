@@ -547,6 +547,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     var isManagerKey: Bool { windows.mainWindow?.isKeyWindow == true }
+    var isQuickPanelPresented: Bool {
+        panel?.isVisible == true && panel?.ignoresMouseEvents == false && quickWeb?.isPresented == true
+    }
 
     func newNoteFromMenu() {
         newNote(origin: isManagerKey ? .manager : .quickPanel)

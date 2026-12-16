@@ -3,24 +3,26 @@ import WebKit
 
 /// 快捷面板的 Web 宿主：透明 NSPanel 内承载原型 quick 页面，接真实资料库。
 @MainActor
-final class WebQuickPanelController: NSObject {
+final class WebQuickPanelController: NSObject, WebMessageHandling {
     private let controller: AppController
     private let recordActions: WebRecordActions
     private var imageCursor: (id: UUID, query: String, index: Int)?
     private let recordMenu = WebRecordMenu()
-    private let bridge = WebQuickMessageBridge()
+    private let bridge = WebMessageBridge()
     private let schemeHandler: ZaFeResourceSchemeHandler
     private let host: WebWorkspaceHost
     let panel: QuickPanel
 
     private let snapshotDelivery = WebListSnapshotDelivery()
-    private var snapshotTask: Task<Void, Never>?
+    private var observation: WebObservation?
+    private let snapshots = WebSnapshotScheduler()
     private var accessibilityObserver: NSObjectProtocol?
     private var presentationTask: Task<Void, Never>?
     private var isLoaded = false
     private var refreshAfterLoad = false
     private var pendingFocus: String?
     private(set) var isEditingText = false
+    var isPresented: Bool { isLoaded && panel.isVisible && !panel.ignoresMouseEvents }
 
     init(controller: AppController, panel: QuickPanel) {
         self.controller = controller
@@ -28,14 +30,7 @@ final class WebQuickPanelController: NSObject {
         self.panel = panel
         schemeHandler = ZaFeResourceSchemeHandler(store: controller.store)
 
-        let configuration = WKWebViewConfiguration()
-        configuration.setURLSchemeHandler(schemeHandler, forURLScheme: ZaFeResourceSchemeHandler.scheme)
-        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "zafe")
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: "window.ZAFE_BOOT={mode:'quick',window:'panel'};",
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        let configuration = WebPanelSupport.configuration(mode: "quick", window: "panel", bridge: bridge, schemeHandler: schemeHandler)
         let bounds = panel.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 466, height: 590)
         host = WebWorkspaceHost(frame: NSRect(origin: .zero, size: bounds.size), configuration: configuration)
         super.init()
@@ -129,14 +124,12 @@ final class WebQuickPanelController: NSObject {
 
     func close() {
         hide()
-        snapshotTask?.cancel()
-        snapshotTask = nil
+        snapshots.cancel()
         if let accessibilityObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver)
             self.accessibilityObserver = nil
         }
-        host.webView.configuration.userContentController.removeScriptMessageHandler(forName: "zafe")
-        host.close()
+        host.closeAndRemoveMessageHandler()
         panel.contentView = nil
     }
 
@@ -159,7 +152,8 @@ final class WebQuickPanelController: NSObject {
     // MARK: - Observation
 
     private func startObserving() {
-        withObservationTracking {
+        observation = WebObservation(read: { [weak self] in
+            guard let self else { return }
             _ = controller.store.records
             _ = controller.store.revision
             _ = controller.store.imageOCR.pending
@@ -173,13 +167,10 @@ final class WebQuickPanelController: NSObject {
             _ = controller.clipboard.state
             _ = controller.isPinned
             _ = controller.isAdjustingPanelAppearance
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.scheduleSnapshot()
-                self.startObserving()
-            }
-        }
+        }, onChange: { [weak self] in
+            self?.scheduleSnapshot()
+        })
+        observation?.start()
     }
 
     private func scheduleSnapshot() {
@@ -187,11 +178,9 @@ final class WebQuickPanelController: NSObject {
             refreshAfterLoad = true
             return
         }
-        snapshotTask?.cancel()
-        snapshotTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !Task.isCancelled, let self else { return }
-            try? await self.pushSnapshot()
+        snapshots.schedule { [weak self] in
+            guard let self else { return }
+            _ = try? await self.pushSnapshot()
         }
     }
 
@@ -417,20 +406,4 @@ final class WebQuickPanelController: NSObject {
         controller.changeWorkspaceTheme(theme)
     }
 
-}
-
-@MainActor
-final class WebQuickMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
-    weak var owner: WebQuickPanelController?
-
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame else {
-            return (["ok": false, "error": "subframe"], nil)
-        }
-        guard let owner else {
-            return (["ok": false, "error": "closed"], nil)
-        }
-        return (await owner.handle(message.body), nil)
-    }
 }

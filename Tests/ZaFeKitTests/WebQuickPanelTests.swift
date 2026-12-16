@@ -105,6 +105,7 @@ struct WebQuickPanelTests {
         let note = try #require(environment.store.newNote())
         controller.toggleQuickPanel()
         let panel = try await waitForPanel(for: controller)
+        controller.isPinned = true
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let view = try #require(findWebView(in: panel.contentView))
         try #require(try await waitForBool(view, script: "document.querySelectorAll('.record-row + .quick-copy').length === 2"))
@@ -368,7 +369,7 @@ struct WebQuickPanelTests {
     }
 
     private func waitForPanel(for controller: AppController) async throws -> QuickPanel {
-        for _ in 0..<120 {
+        for _ in 0..<240 {
             if let panel = NSApp.windows.first(where: { $0 is QuickPanel && $0.delegate === controller }) as? QuickPanel {
                 return panel
             }

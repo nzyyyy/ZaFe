@@ -3,14 +3,15 @@ import WebKit
 
 /// 便签附件预览窗的 Web 宿主：系统标题栏 + 原型 preview 页面。
 @MainActor
-final class WebPreviewController: NSObject {
+final class WebPreviewController: NSObject, WebMessageHandling {
     private let store: LibraryStore
     private let settings: AppSettings
-    private let bridge = WebPreviewMessageBridge()
+    private let bridge = WebMessageBridge()
     private let schemeHandler: ZaFeResourceSchemeHandler
     private let host: WebWorkspaceHost
     let window: NoteImagePreviewWindow
 
+    private var observation: WebObservation?
     private var snapshot: WebPreviewSnapshot?
     private var isLoading = false
     private var isLoaded = false
@@ -20,14 +21,7 @@ final class WebPreviewController: NSObject {
         self.settings = settings
         schemeHandler = ZaFeResourceSchemeHandler(store: store)
 
-        let configuration = WKWebViewConfiguration()
-        configuration.setURLSchemeHandler(schemeHandler, forURLScheme: ZaFeResourceSchemeHandler.scheme)
-        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "zafe")
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: "window.ZAFE_BOOT={mode:'preview',window:'native'};",
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        let configuration = WebPanelSupport.configuration(mode: "preview", window: "native", bridge: bridge, schemeHandler: schemeHandler)
         host = WebWorkspaceHost(
             frame: NSRect(x: 0, y: 0, width: 710, height: 506),
             configuration: configuration
@@ -103,36 +97,17 @@ final class WebPreviewController: NSObject {
     }
 
     private func startObserving() {
-        withObservationTracking {
-            _ = settings.workspaceTheme
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.applyTheme()
-                self.startObserving()
-            }
-        }
-    }
-}
-
-@MainActor
-final class WebPreviewMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
-    weak var owner: WebPreviewController?
-
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame else {
-            return (["ok": false, "error": "subframe"], nil)
-        }
-        guard let owner else {
-            return (["ok": false, "error": "closed"], nil)
-        }
-        return (owner.handle(message.body), nil)
+        observation = WebObservation(read: { [weak self] in
+            _ = self?.settings.workspaceTheme
+        }, onChange: { [weak self] in
+            self?.applyTheme()
+        })
+        observation?.start()
     }
 }
 
 extension WebPreviewController {
-    func handle(_ body: Any) -> [String: Any] {
+    func handle(_ body: Any) async -> [String: Any] {
         guard let message = body as? [String: Any],
               let action = message["action"] as? String else {
             return ["ok": false, "error": "无效的请求"]

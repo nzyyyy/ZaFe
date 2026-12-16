@@ -3,26 +3,21 @@ import WebKit
 
 /// 设置页的 Web 宿主：系统标题栏 + 网页设置表单。
 @MainActor
-final class WebSettingsController: NSObject {
+final class WebSettingsController: NSObject, WebMessageHandling {
     private let controller: AppController
-    private let bridge = WebSettingsMessageBridge()
+    private let bridge = WebMessageBridge()
     private let host: WebWorkspaceHost
     let window: NSWindow
 
-    private var snapshotTask: Task<Void, Never>?
+    private var observation: WebObservation?
+    private let snapshots = WebSnapshotScheduler()
     private var isLoading = false
     private var isLoaded = false
     private var selectedTab = "general"
 
     init(controller: AppController) {
         self.controller = controller
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "zafe")
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: "window.ZAFE_BOOT={mode:'settings',window:'native'};",
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        let configuration = WebPanelSupport.configuration(mode: "settings", window: "native", bridge: bridge)
         host = WebWorkspaceHost(
             frame: NSRect(x: 0, y: 0, width: 760, height: 548),
             configuration: configuration
@@ -87,10 +82,8 @@ final class WebSettingsController: NSObject {
     }
 
     func close() {
-        snapshotTask?.cancel()
-        snapshotTask = nil
-        host.webView.configuration.userContentController.removeScriptMessageHandler(forName: "zafe")
-        host.close()
+        snapshots.cancel()
+        host.closeAndRemoveMessageHandler()
         window.orderOut(nil)
         window.contentView = nil
     }
@@ -109,7 +102,8 @@ final class WebSettingsController: NSObject {
     // MARK: - Observation
 
     private func startObserving() {
-        withObservationTracking {
+        observation = WebObservation(read: { [weak self] in
+            guard let self else { return }
             _ = controller.settings.workspaceTheme
             _ = controller.settings.workspaceLayout
             _ = controller.settings.historyDays
@@ -136,21 +130,15 @@ final class WebSettingsController: NSObject {
             _ = controller.loginItems.error
             _ = controller.clipboard.state
             _ = controller.store.notice
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.scheduleSnapshot()
-                self.startObserving()
-            }
-        }
+        }, onChange: { [weak self] in
+            self?.scheduleSnapshot()
+        })
+        observation?.start()
     }
 
     private func scheduleSnapshot() {
-        snapshotTask?.cancel()
-        snapshotTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !Task.isCancelled, let self else { return }
-            await self.pushSnapshot()
+        snapshots.schedule { [weak self] in
+            await self?.pushSnapshot()
         }
     }
 
@@ -274,21 +262,5 @@ final class WebSettingsController: NSObject {
             throw WebActionError.invalidRequest
         }
         controller.changeWorkspaceTheme(theme)
-    }
-}
-
-@MainActor
-final class WebSettingsMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
-    weak var owner: WebSettingsController?
-
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame else {
-            return (["ok": false, "error": "subframe"], nil)
-        }
-        guard let owner else {
-            return (["ok": false, "error": "closed"], nil)
-        }
-        return (await owner.handle(message.body), nil)
     }
 }

@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import ZaFeKit
 
-@MainActor
+@Suite(.serialized) @MainActor
 struct TranslationTests {
     private let target = Locale.Language(identifier: "zh-Hans")
     private var preferences: TranslationLanguagePreferences {

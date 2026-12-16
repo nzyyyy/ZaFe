@@ -3,25 +3,20 @@ import WebKit
 
 /// 翻译引擎管理窗的 Web 宿主；模型和凭据编辑仍由原生安全表单完成。
 @MainActor
-final class WebEnginesController: NSObject {
+final class WebEnginesController: NSObject, WebMessageHandling {
     private let controller: AppController
-    private let bridge = WebEnginesMessageBridge()
+    private let bridge = WebMessageBridge()
     private let host: WebWorkspaceHost
     let window: NSWindow
 
-    private var snapshotTask: Task<Void, Never>?
+    private var observation: WebObservation?
+    private let snapshots = WebSnapshotScheduler()
     private var isLoading = false
     private var isLoaded = false
 
     init(controller: AppController) {
         self.controller = controller
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "zafe")
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: "window.ZAFE_BOOT={mode:'engines',window:'native'};",
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        let configuration = WebPanelSupport.configuration(mode: "engines", window: "native", bridge: bridge)
         host = WebWorkspaceHost(
             frame: NSRect(x: 0, y: 0, width: 760, height: 520),
             configuration: configuration
@@ -59,6 +54,7 @@ final class WebEnginesController: NSObject {
     }
 
     func close() {
+        snapshots.cancel()
         window.close()
     }
 
@@ -85,11 +81,8 @@ final class WebEnginesController: NSObject {
     }
 
     private func scheduleSnapshot() {
-        snapshotTask?.cancel()
-        snapshotTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !Task.isCancelled, let self else { return }
-            await self.pushSnapshot()
+        snapshots.schedule { [weak self] in
+            await self?.pushSnapshot()
         }
     }
 
@@ -102,20 +95,18 @@ final class WebEnginesController: NSObject {
     }
 
     private func startObserving() {
-        withObservationTracking {
+        observation = WebObservation(read: { [weak self] in
+            guard let self else { return }
             _ = controller.settings.translationEnginePreferences
             _ = controller.settings.workspaceTheme
             _ = controller.settings.youdaoUsesOfficialAPI
             _ = controller.settings.youdaoTranslationConfigured
             _ = controller.settings.deepLUsesOfficialAPI
             _ = controller.settings.deepLTranslationConfigured
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.scheduleSnapshot()
-                self.startObserving()
-            }
-        }
+        }, onChange: { [weak self] in
+            self?.scheduleSnapshot()
+        })
+        observation?.start()
     }
 
     // MARK: - Messages
@@ -218,21 +209,5 @@ final class WebEnginesController: NSObject {
 
     private func entry(for id: TranslationEngineID) -> TranslationEnginePreference? {
         controller.settings.translationEnginePreferences.first { $0.id == id }
-    }
-}
-
-@MainActor
-final class WebEnginesMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
-    weak var owner: WebEnginesController?
-
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame else {
-            return (["ok": false, "error": "subframe"], nil)
-        }
-        guard let owner else {
-            return (["ok": false, "error": "closed"], nil)
-        }
-        return (await owner.handle(message.body), nil)
     }
 }

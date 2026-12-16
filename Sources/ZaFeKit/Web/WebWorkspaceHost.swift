@@ -57,6 +57,11 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
         window = nil
     }
 
+    func closeAndRemoveMessageHandler(named name: String = "zafe") {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: name)
+        close()
+    }
+
     func loadProduct() async throws {
         try await load(WebResources.productIndex, allowingReadAccessTo: WebResources.productDirectory)
         try await waitForProductReady()

@@ -5,13 +5,14 @@ import WebKit
 
 /// 翻译浮窗的 Web 宿主；Apple 翻译仍由隐藏的 SwiftUI `translationTask` 驱动。
 @MainActor
-final class WebTranslationPanelController: NSObject {
+final class WebTranslationPanelController: NSObject, WebMessageHandling {
     private weak var translation: TranslationController?
-    private let bridge = WebTranslationMessageBridge()
+    private let bridge = WebMessageBridge()
     private let host: WebWorkspaceHost
     let panel: QuickPanel
 
-    private var snapshotTask: Task<Void, Never>?
+    private var observation: WebObservation?
+    private let snapshots = WebSnapshotScheduler()
     private var isLoading = false
     private var isLoaded = false
     private(set) var isComposing = false
@@ -20,13 +21,7 @@ final class WebTranslationPanelController: NSObject {
     init(translation: TranslationController, panel: QuickPanel) {
         self.translation = translation
         self.panel = panel
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "zafe")
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: "window.ZAFE_BOOT={mode:'translation',window:'panel'};",
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        let configuration = WebPanelSupport.configuration(mode: "translation", window: "panel", bridge: bridge)
         host = WebWorkspaceHost(
             frame: NSRect(x: 0, y: 0, width: 510, height: 560),
             configuration: configuration
@@ -98,10 +93,8 @@ final class WebTranslationPanelController: NSObject {
     }
 
     func close() {
-        snapshotTask?.cancel()
-        snapshotTask = nil
-        host.webView.configuration.userContentController.removeScriptMessageHandler(forName: "zafe")
-        host.close()
+        snapshots.cancel()
+        host.closeAndRemoveMessageHandler()
         panel.orderOut(nil)
         panel.contentView = nil
     }
@@ -109,38 +102,31 @@ final class WebTranslationPanelController: NSObject {
     // MARK: - Observation
 
     private func startObserving() {
-        withObservationTracking {
-            if let translation {
-                _ = translation.model.text
-                _ = translation.model.source
-                _ = translation.model.target
-                _ = translation.model.detectedSource
-                _ = translation.model.runs
-                _ = translation.model.copiedEngines
-                _ = translation.model.copyErrors
-                _ = translation.model.origin
-                _ = translation.model.canTranslate
-                _ = translation.issue
-                _ = translation.isPinned
-                _ = translation.settings.enabledTranslationEntries
-                _ = translation.settings.translationEnginePreferences
-                _ = translation.settings.workspaceTheme
-            }
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.scheduleSnapshot()
-                self.startObserving()
-            }
-        }
+        observation = WebObservation(read: { [weak self] in
+            guard let self, let translation else { return }
+            _ = translation.model.text
+            _ = translation.model.source
+            _ = translation.model.target
+            _ = translation.model.detectedSource
+            _ = translation.model.runs
+            _ = translation.model.copiedEngines
+            _ = translation.model.copyErrors
+            _ = translation.model.origin
+            _ = translation.model.canTranslate
+            _ = translation.issue
+            _ = translation.isPinned
+            _ = translation.settings.enabledTranslationEntries
+            _ = translation.settings.translationEnginePreferences
+            _ = translation.settings.workspaceTheme
+        }, onChange: { [weak self] in
+            self?.scheduleSnapshot()
+        })
+        observation?.start()
     }
 
     private func scheduleSnapshot() {
-        snapshotTask?.cancel()
-        snapshotTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !Task.isCancelled, let self else { return }
-            await self.pushSnapshot()
+        snapshots.schedule { [weak self] in
+            await self?.pushSnapshot()
         }
     }
 
@@ -304,22 +290,6 @@ final class WebTranslationPanelController: NSObject {
 
     private func entry(for id: TranslationEngineID) -> TranslationEnginePreference? {
         translation?.settings.enabledTranslationEntries.first { $0.id == id }
-    }
-}
-
-@MainActor
-final class WebTranslationMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
-    weak var owner: WebTranslationPanelController?
-
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame else {
-            return (["ok": false, "error": "subframe"], nil)
-        }
-        guard let owner else {
-            return (["ok": false, "error": "closed"], nil)
-        }
-        return (await owner.handle(message.body), nil)
     }
 }
 
