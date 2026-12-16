@@ -86,6 +86,24 @@ final class PinShelf: NSObject, NSWindowDelegate {
         } catch { report?(error) }
     }
 
+    func openWindow(_ preview: WindowPinView) {
+        let scale = min(1, 460 / preview.size.width, 340 / preview.size.height)
+        let size = CGSize(width: max(240, preview.size.width * scale), height: preview.size.height * scale + 52)
+        let panel = PinPanel(frame: Self.visibleFrame(Self.defaultFrame(size: size)))
+        panel.delegate = self
+        panel.showPreview(preview)
+        panel.applyWorkspaceTheme(workspaceTheme)
+        preview.freeze = { [weak self, weak panel] image in
+            guard let self, let panel, load() else { return }
+            do {
+                try openImage(image, marks: [], near: panel.frame)
+                panel.close()
+            } catch { report?(error) }
+        }
+        windows[panel.pinID] = panel
+        panel.present(key: false)
+    }
+
     func openImage(_ image: CGImage, marks: [CaptureMark], near frame: CGRect?, effect: CaptureImageEffect? = nil) throws {
         let id = UUID()
         let size = CGSize(width: image.width, height: image.height)
@@ -139,7 +157,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     private func present(_ record: PinRecord, key: Bool) throws {
-        let panel = PinPanel(record: record, frame: Self.visibleFrame(record.frame))
+        let panel = PinPanel(frame: Self.visibleFrame(record.frame), id: record.id, locked: record.locked, passesMouse: record.passesMouse)
         panel.applyWorkspaceTheme(workspaceTheme)
         panel.delegate = self
         panel.onReport = { [weak self] in self?.report?($0) }
@@ -172,14 +190,19 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     func stop() {
-        guard loaded else { return }
         for panel in windows.values {
+            panel.preview?.stop()
             panel.canvas?.finishTextEditing()
             panel.closeMarkupOptions()
             panel.orderOut(nil)
         }
         persistTask?.cancel()
-        persist()
+        if loaded { persist() }
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let panel = notification.object as? PinPanel else { return }
+        panel.preview?.setVisible(panel.occlusionState.contains(.visible))
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -191,12 +214,13 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard let panel = notification.object as? PinPanel,
-              let index = records.firstIndex(where: { $0.id == panel.pinID }) else { return }
+        guard let panel = notification.object as? PinPanel else { return }
+        windows.removeValue(forKey: panel.pinID)
+        panel.preview?.stop()
+        guard let index = records.firstIndex(where: { $0.id == panel.pinID }) else { return }
         panel.canvas?.finishTextEditing()
         panel.closeMarkupOptions()
         records[index].closedAt = .now
-        windows.removeValue(forKey: panel.pinID)
         let removed = PinArchive.prune(&records)
         if persist() {
             for id in removed { try? FileManager.default.removeItem(at: archive.imageURL(id)) }
@@ -268,10 +292,12 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
 
     override var canBecomeKey: Bool { true }
 
-    init(record: PinRecord, frame: CGRect) {
-        pinID = record.id
-        locked = record.locked
-        passesMouse = record.passesMouse
+    private(set) var preview: WindowPinView?
+
+    init(frame: CGRect, id: UUID = UUID(), locked: Bool = false, passesMouse: Bool = false) {
+        pinID = id
+        self.locked = locked
+        self.passesMouse = passesMouse
         super.init(contentRect: frame, styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .fullSizeContentView],
                    backing: .buffered, defer: false)
         animationBehavior = .none
@@ -341,6 +367,23 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         updateChrome()
     }
 
+    func showPreview(_ view: WindowPinView) {
+        preview = view
+        view.sourceChanged = { [weak self] in self?.updateSource() }
+        updateSource()
+        view.menu = bodyView.menu
+        bodyView.addSubview(view)
+        bodyView.body = view
+    }
+
+    private func updateSource() {
+        guard let preview else { return }
+        title = "窗口画中画 · " + preview.appName
+        bodyView.imageSize = preview.size
+        bodyView.needsLayout = true
+        updateChrome()
+    }
+
     func showImage(_ document: MarkupDocument) {
         let canvas = CaptureCanvas(document: document, directEditing: true)
         canvas.changed = { [weak self] in self?.onChange?() }
@@ -387,6 +430,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
         }
+        preview?.addControls(to: menu)
         if canvas != nil || textView != nil { add("复制", #selector(copyPin)) }
         if canvas != nil {
             add(annotationTools == nil ? "显示标注工具" : "隐藏标注工具", #selector(toggleMarkup))
@@ -402,6 +446,10 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        // The drag path consumes mouse-down before AppKit can focus the preview.
+        if event.type == .leftMouseDown, preview != nil, !isKeyWindow, !ignoresMouseEvents, attachedSheet == nil {
+            makeKeyAndOrderFront(nil)
+        }
         if event.type == .leftMouseDown, !locked,
            bodyView.canDragWindow(at: bodyView.convert(event.locationInWindow, from: nil)) {
             performDrag(with: event)
@@ -422,7 +470,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         if event.type == .scrollWheel, annotationTools != nil, let canvas,
            canvas.bounds.contains(canvas.convert(event.locationInWindow, from: nil)), canvas.adjustWithScroll(event) { return }
         if event.type == .scrollWheel, !event.modifierFlags.contains(.command),
-           canvas != nil, !locked, abs(event.scrollingDeltaY) > 0.5 {
+           (canvas != nil || preview != nil), !locked, abs(event.scrollingDeltaY) > 0.5 {
             let factor = event.scrollingDeltaY > 0 ? 1.10 : 1 / 1.10
             let rect = CGRect(x: frame.minX, y: frame.maxY - frame.height * factor,
                               width: frame.width * factor, height: frame.height * factor)
@@ -462,7 +510,14 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     }
 
     private func updateChrome() {
-        chrome?.update(["theme": workspaceTheme.rawValue, "passesMouse": passesMouse])
+        var state: [String: Any] = ["theme": workspaceTheme.rawValue, "passesMouse": passesMouse]
+        if let preview {
+            state["live"] = true
+            state["appName"] = preview.appName
+            state["sourceTitle"] = preview.sourceTitle
+            state["iconPNG"] = preview.iconPNG
+        }
+        chrome?.update(state)
     }
 
     @objc private func openFile() {

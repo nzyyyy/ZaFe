@@ -1,0 +1,100 @@
+import AppKit
+import ScreenCaptureKit
+import Testing
+@testable import ZaFeKit
+
+@MainActor
+struct WindowPinTests {
+    @Test func clickingPreviewCenterFocusesInactivePanel() throws {
+        _ = NSApplication.shared
+        let shelf = PinShelf(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let preview = WindowPinView(size: CGSize(width: 260, height: 140), filter: SCContentFilter())
+        shelf.openWindow(preview)
+        let panel = try #require(preview.window)
+        defer { panel.close() }
+        panel.setFrameOrigin(CGPoint(x: -20_000, y: -20_000))
+        panel.resignKey()
+        try #require(!panel.isKeyWindow)
+        let center = preview.convert(CGPoint(x: preview.bounds.midX, y: preview.bounds.midY), to: nil)
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: center, modifierFlags: [],
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        panel.sendEvent(click)
+        #expect(panel.isKeyWindow)
+    }
+
+    @Test func pickerSkipsOwnAndAuxiliaryWindows() {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let size = CGSize(width: 800, height: 500)
+        #expect(WindowPinSource.eligible(layer: 0, size: size, pid: pid + 1))
+        #expect(!WindowPinSource.eligible(layer: 0, size: size, pid: pid))
+        #expect(!WindowPinSource.eligible(layer: 1, size: size, pid: pid + 1))
+        #expect(!WindowPinSource.eligible(layer: 0, size: CGSize(width: 1, height: 1), pid: pid + 1))
+    }
+
+    @Test func gridNavigationClampsPartialRowsAndResetsWhenFiltering() {
+        let model = WindowPinPickerModel(theme: .collage)
+        model.move(124, count: 7)
+        model.move(125, count: 7)
+        #expect(model.index == 4)
+        model.move(125, count: 7)
+        #expect(model.index == 6)
+        model.move(124, count: 7)
+        #expect(model.index == 6)
+        model.move(126, count: 7)
+        model.move(123, count: 7)
+        #expect(model.index == 2)
+        model.query = "微信"
+        #expect(model.index == 0)
+        model.move(125, count: 0)
+        #expect(model.index == 0)
+    }
+
+    @Test func hiddenPreviewThrottlesWithoutChangingSelectedRate() {
+        var settings = WindowPinSettings()
+        #expect(settings.fps == 5)
+        #expect(WindowPinSettings.rates == [1, 5, 15, 30])
+        for rate in WindowPinSettings.rates {
+            settings.fps = rate
+            settings.visible = false
+            #expect(settings.effectiveFPS == 1)
+            settings.visible = true
+            let config = settings.configuration(size: CGSize(width: 3840, height: 2160))
+            #expect(config.minimumFrameInterval == CMTime(value: 1, timescale: Int32(rate)))
+            #expect(config.width == 1920 && config.height == 1080)
+            #expect(config.preservesAspectRatio && !config.capturesAudio && !config.captureMicrophone)
+        }
+    }
+
+    @Test func stoppedWindowKeepsLastFrameUntilExplicitFreeze() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let shelf = PinShelf(directory: directory)
+        let archive = PinArchive(directory: directory)
+        _ = NSApplication.shared
+        defer {
+            for window in NSApp.windows where window.delegate === shelf {
+                window.close()
+            }
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let preview = WindowPinView(size: CGSize(width: 320, height: 200), filter: SCContentFilter())
+        shelf.openWindow(preview)
+        let panel = try #require(preview.window)
+        defer { if panel.isVisible { panel.close() } }
+        panel.setFrameOrigin(CGPoint(x: -20_000, y: -20_000))
+        var buffer: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary] as CFDictionary
+        try #require(CVPixelBufferCreate(nil, 64, 40, kCVPixelFormatType_32BGRA, options, &buffer) == kCVReturnSuccess)
+        preview.receive(.complete, buffer: buffer)
+        preview.receive(.idle, buffer: nil)
+        preview.receive(.suspended, buffer: nil)
+        preview.receive(.stopped, buffer: nil)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+        preview.freezeFrame()
+        #expect(!panel.isVisible)
+        let records = try archive.load()
+        try #require(records.count == 1)
+        let image = try MarkupDocument.decode(Data(contentsOf: archive.imageURL(records[0].id)))
+        #expect(image.width == 64 && image.height == 40)
+        #expect(records[0].closedAt == nil)
+    }
+}

@@ -293,6 +293,30 @@ struct CaptureWebControlsTests {
         #expect(window.alphaValue == 1)
     }
 
+    @Test func livePinHeaderFitsAndEscapesSourceMetadata() async throws {
+        let frame = CGRect(x: -20_000, y: -20_000, width: 460, height: 260)
+        let window = NSPanel(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let chrome = CaptureWebControls(.pin, frame: CGRect(origin: .zero, size: frame.size), fallback: NSView())
+        window.contentView = chrome
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let view = try #require(webView(in: chrome))
+        let png = try samplePNG().base64EncodedString()
+        for width in [460, 385, 305] {
+            window.setContentSize(CGSize(width: width, height: 260))
+            chrome.update(["theme": "collage", "live": true, "iconPNG": png,
+                           "appName": "Microsoft Edge <em>Test</em>", "sourceTitle": "A & B \"title\""])
+            try await wait(view, for: """
+                innerWidth === \(width) && document.querySelector('.pin-source img')?.naturalWidth > 0 &&
+                document.querySelector('.pin-source b').textContent === 'Microsoft Edge <em>Test</em>' &&
+                document.querySelector('.pin-source').title === 'A & B "title"' &&
+                document.querySelector('.pin-source b').clientWidth > 20 &&
+                document.querySelector('[data-act=close]').getBoundingClientRect().right <= innerWidth &&
+                (document.querySelector('.pin-live').offsetWidth === 0) === (innerWidth < 375)
+                """)
+        }
+    }
+
     private func webView(in view: NSView?) -> WKWebView? {
         if let webView = view as? WKWebView { return webView }
         return view?.subviews.lazy.compactMap { webView(in: $0) }.first

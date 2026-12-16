@@ -9,6 +9,7 @@ final class CaptureTools {
     private let pasteboard: NSPasteboard
     private let pins: PinShelf
     private var panels: [CapturePanel] = []
+    private var windowPicker: WindowPinPicker?
     private var captureTask: Task<Void, Never>?
     private var ocrWindow: CaptureOCRWindow?
     private var selected: CaptureSelection?
@@ -42,6 +43,8 @@ final class CaptureTools {
     func applyWorkspaceTheme() {
         let theme = store.settings.workspaceTheme
         pins.workspaceTheme = theme
+        windowPicker?.model.theme = theme
+        theme.apply(to: windowPicker)
         for panel in panels {
             theme.apply(to: panel)
             (panel.contentView as? CaptureSelection)?.workspaceTheme = theme
@@ -337,6 +340,33 @@ final class CaptureTools {
         return data
     }
 
+    func chooseWindowPin(replacing preview: WindowPinView? = nil) {
+        guard !isSelecting else { return }
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            showError(CaptureFailure.screenPermission, settings: true)
+            return
+        }
+        windowPicker?.close()
+        let replacing = preview != nil
+        let picker = WindowPinPicker(theme: store.settings.workspaceTheme) { [weak self, weak preview] source in
+            guard let self, !isSelecting else { return }
+            if replacing {
+                guard let preview, preview.window?.isVisible == true else { return }
+                preview.replaceSource(source)
+            } else {
+                let view = WindowPinView(source: source)
+                view.changeSource = { [weak self, weak view] in
+                    guard let view else { return }
+                    self?.chooseWindowPin(replacing: view)
+                }
+                pins.openWindow(view)
+                view.start()
+            }
+        }
+        windowPicker = picker
+        picker.makeKeyAndOrderFront(nil)
+    }
+
     func restoreOpenPins() { pins.restoreOpen() }
     func restoreLastPin() { pins.restoreLast() }
     func disablePinPassThrough() { pins.disablePassThrough() }
@@ -527,6 +557,8 @@ final class CaptureTools {
         recorder?.stop()
         for playback in playbacks.values { playback.stop() }
         playbacks.removeAll()
+        windowPicker?.close()
+        windowPicker = nil
         pins.stop()
     }
 }

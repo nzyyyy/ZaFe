@@ -1205,6 +1205,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.tag = Int(action.rawValue)
             item.target = self
         }
+        add("窗口画中画…", #selector(chooseWindowPin))
         add("桌面悬浮球", #selector(toggleDesktopFloatingBall))
         add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough))
         app.addItem(.separator())
@@ -1279,6 +1280,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             NSMenu.popUpContextMenu(menu, with: NSApp.currentEvent!, for: button)
         } else { controller?.toggleQuickPanel() }
     }
+    @objc private func chooseWindowPin() { controller?.captureTools.chooseWindowPin() }
     @objc private func showManager() { controller?.showManager() }
     @objc private func toggleDockIcon() {
         let show = NSApp.activationPolicy() != .regular
