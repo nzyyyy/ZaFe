@@ -974,7 +974,7 @@ struct LibraryTests {
             #expect(pasteboard.changeCount == changeCount)
             controller.closeQuickDetail()
             #expect(controller.quickDetail == nil)
-            #expect(controller.quickSelection == record.id)
+            #expect(controller.quickSelection == nil)
         }
 
         controller.quickFilter = .text
@@ -992,7 +992,7 @@ struct LibraryTests {
         #expect(pasteboard.changeCount == changeCount)
         #expect(controller.handleKey(escape) == nil)
         #expect(controller.quickDetail == nil)
-        #expect(controller.quickSelection == text.id)
+        #expect(controller.quickSelection == nil)
         #expect(controller.quickFilter == .text)
         #expect(controller.quickQuery == "完整正文")
         #expect(panel.isVisible)
@@ -1502,10 +1502,10 @@ struct LibraryTests {
         controller.quickQuery = "旧搜索"
         let quickFile = try library.file("quick.txt")
         #expect(controller.addFiles([quickFile], origin: .quickPanel))
-        let quickRecord = try #require(store.records.first { $0.references.first?.path == quickFile.path })
+        #expect(store.records.contains { $0.references.first?.path == quickFile.path })
         #expect(controller.quickFilter == .files)
         #expect(controller.quickQuery.isEmpty)
-        #expect(controller.quickSelection == quickRecord.id)
+        #expect(controller.quickSelection == nil)
         #expect(application.windows.contains { $0 is QuickPanel && $0.delegate === controller && $0.isVisible })
 
         let managerFile = try library.file("manager.txt")

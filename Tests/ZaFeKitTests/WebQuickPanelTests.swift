@@ -88,7 +88,8 @@ struct WebQuickPanelTests {
         _ = try await view.evaluateJavaScript("document.querySelector('[data-act=quick-back]').click()")
         #expect(try await waitForBool(view, script: """
         (() => {
-          const row = document.querySelector('.record-row[aria-pressed=true]');
+          const row = document.querySelectorAll('.record-row')[9];
+          if (document.querySelector('.record-row[aria-pressed]')) return false;
           return row && document.querySelector('.rows').scrollTop === 350 &&
             row.offsetWidth === row.parentElement.clientWidth &&
             getComputedStyle(row.querySelector('strong')).webkitUserSelect === 'none';

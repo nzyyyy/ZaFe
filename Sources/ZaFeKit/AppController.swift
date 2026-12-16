@@ -219,8 +219,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             switch event.keyCode {
             case 53: closeQuickPanel(); return nil
             case 49:
-                if !isEditingText, let record = quickRecords.first(where: { $0.id == quickSelection }), canPreview(record) {
-                    preview(record, origin: .quickPanel)
+                if !isEditingText, let quickWeb {
+                    if !event.isARepeat { quickWeb.previewHoveredRecord() }
                     return nil
                 }
                 return event
@@ -666,13 +666,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func closeQuickDetail() {
-        guard let id = quickDetailID else { return }
+        guard quickDetailID != nil else { return }
         if quickDetail != nil {
             panel?.makeFirstResponder(nil)
             guard store.flush() else { return }
         }
         quickDetailID = nil
-        quickSelection = quickRecords.contains { $0.id == id } ? id : nil
+        quickSelection = nil
         panel?.makeFirstResponder(nil)
     }
 
@@ -704,8 +704,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             quickFilter = .files
             quickQuery = ""
             quickDetailID = nil
+            quickSelection = nil
             showQuickPanel()
-            quickSelection = record.id
         case .manager:
             showManager()
             mainFilter = .files

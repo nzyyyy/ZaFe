@@ -245,7 +245,7 @@ function renderRow(record,active,quick=false,multi=!quick&&state.multi.includes(
  const selected=record.id===active||multi;
  const icon=typeInfo[record.type][1], isTrash=!quick && state.filter==='trash';
  return `<div class="actions" style="gap:1px;flex-wrap:nowrap">${isTrash?`<input type="checkbox" aria-label="勾选 ${esc(record.title)}" data-field="trash-check" value="${record.id}" ${multi?'checked':''}>`:''}
- <button type="button" class="record-row" data-kind="${record.type}" aria-pressed="${selected}" data-multi="${multi}" data-act="${quick?'quick-record':'record'}" data-value="${record.id}" ${quick?'':`data-record="${record.id}"`} ${dataSource === 'swift' ? 'draggable="true"' : ''}>
+ <button type="button" class="record-row" data-kind="${record.type}" ${quick?'':`aria-pressed="${selected}" data-multi="${multi}"`} data-act="${quick?'quick-record':'record'}" data-value="${record.id}" ${quick?'':`data-record="${record.id}"`} ${dataSource === 'swift' ? 'draggable="true"' : ''}>
  <span class="type-mark">${i(icon)}${record.imageURL?`<img class="row-thumb" loading="lazy" draggable="false" alt="" src="zafe-resource://thumbnail/${esc(record.id)}">`:''}</span><span class="row-copy"><strong class="ellipsis">${esc(record.title)}</strong><span class="row-summary ellipsis">${imageSummary(record)}</span></span>
  ${record.star?'<span class="fav" aria-label="已收藏">★</span>':''}<time>${esc(record.when)}</time></button></div>`;
 }

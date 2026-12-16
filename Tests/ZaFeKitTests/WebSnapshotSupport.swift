@@ -383,7 +383,7 @@ final class WebSnapshotHarness {
         let payload = try await reference.webView.callAsyncJavaScript("""
         const quick = input.page === 'quick';
         Object.assign(state, input, {
-          quickFilter: input.filter, quickQuery: input.query, quickSelection: input.selection,
+          quickFilter: input.filter, quickQuery: input.query, quickSelection: input.detail ? input.selection : null,
           quickDetail: input.detail, quickAppearance: false, pinned: false, transparency: 65,
           reduceTransparency: false, clipboard: 'ready', chosenEngine: 'model',
           previewType: 'attachment', previewName: '预览样片.png'
@@ -415,7 +415,7 @@ final class WebSnapshotHarness {
         const libraryFields = {
           records: listRecords(input.filter,input.query).map(record => ({
             ...record, id: String(record.id), note: record.type === 'note' ? {editable: true, blocks: []} : null
-          })), filter: input.filter, query: input.query, selection: String(input.selection),
+          })), filter: input.filter, query: input.query, selection: quick && !input.detail ? null : String(input.selection),
           multi: input.multi.map(String), theme: input.theme, layout: input.layout, clipboard: 'ready'
         };
         if (quick) return {
@@ -489,8 +489,9 @@ final class WebSnapshotHarness {
           document.getElementById('record-detail').textContent.includes(changed.body);
         const afterSelection = [...list.querySelectorAll('.record-row')];
         const sameRows = rows.every((row, index) => row === afterSelection[index]);
-        const selectionUpdated = rows[5].getAttribute('aria-pressed') === 'false' &&
-          rows[6].getAttribute('aria-pressed') === 'true';
+        const selectionUpdated = method === 'applyQuickSnapshot'
+          ? rows.every(row => !row.hasAttribute('aria-pressed'))
+          : rows[5].getAttribute('aria-pressed') === 'false' && rows[6].getAttribute('aria-pressed') === 'true';
         const sameScroll = list === document.querySelector('.rows') && scrollTop > 0 && list.scrollTop === scrollTop;
         const sameSearch = search === document.activeElement && search.value === '尚未同步的搜索' &&
           search.selectionStart === 1 && search.selectionEnd === 3;

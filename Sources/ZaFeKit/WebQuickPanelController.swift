@@ -349,6 +349,21 @@ final class WebQuickPanelController: NSObject {
         controller.newNote(origin: .quickPanel)
     }
 
+    func previewHoveredRecord() {
+        let view = host.webView
+        let point = view.convert(panel.mouseLocationOutsideOfEventStream, from: nil)
+        guard view.bounds.contains(point) else { return }
+        let y = view.isFlipped ? point.y - view.bounds.minY : view.bounds.maxY - point.y
+        view.callAsyncJavaScript("""
+            return document.elementFromPoint(x, y)?.closest('.record-row')?.dataset.value ?? null;
+            """, arguments: ["x": point.x - view.bounds.minX, "y": y], in: nil, in: .page) { [weak self] result in
+            guard let self, panel.isKeyWindow, !isEditingText, controller.quickDetail == nil,
+                  case let .success(value) = result, let id = value as? String,
+                  let record = controller.quickRecords.first(where: { $0.id.uuidString == id }) else { return }
+            controller.preview(record, origin: .quickPanel)
+        }
+    }
+
     private func preview(_ payload: [String: Any]) throws {
         controller.preview(try record(payload), origin: .quickPanel)
     }
