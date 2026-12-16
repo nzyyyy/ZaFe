@@ -377,6 +377,11 @@ final class CaptureTools {
     }
     func restoreMinimizedPreview() -> Bool { pins.restoreMinimizedPreview() }
     func restoreLastPin() { pins.restoreLast() }
+    func tilePins() { pins.tile() }
+    func restorePinLayout() { pins.restoreLayout() }
+    var canRestorePinLayout: Bool { pins.canRestoreLayout }
+    func beginPinPeek() { pins.beginPeek() }
+    func endPinPeek() { pins.endPeek() }
     func setPinsVisible(_ visible: Bool) { pins.setPinsVisible(visible) }
     func disablePinPassThrough() { pins.disablePassThrough() }
 

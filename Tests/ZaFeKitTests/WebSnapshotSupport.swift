@@ -402,6 +402,10 @@ final class WebSnapshotHarness {
         if (input.page === 'settings' || input.page === 'engines' || input.filter === 'trash') {
           document.querySelector('.window').classList.add('snapshot-origin');
         }
+        if (input.page === 'settings' && input.settingsTab === 'capture') {
+          document.querySelector('.setting-group .form-row:nth-child(5)').insertAdjacentHTML(
+            'afterend', shortcutRow('按住显示全部贴图', '⌥7', 'peekPins'));
+        }
         if (input.page === 'settings' && input.settingsTab === 'appearance') {
           // The reference still has the transparency slider and a simulated macOS toggle.
           document.querySelector('.setting-group .form-row:last-child')?.remove();
@@ -430,7 +434,7 @@ final class WebSnapshotHarness {
         };
         if (input.page === 'settings') return {
           ...libraryFields, tab: input.settingsTab, loginEnabled: false, loginNeedsApproval: false,
-          hotkeys: [{action: 1, label: state.preferences.hotkey},
+          hotkeys: [{action: 1, label: state.preferences.hotkey}, {action: 8, label: '⌥7'},
             ...[0,1,2].flatMap(n => [
               {action: n + 2, label: state.preferences['captureKey' + n] || '⌥' + (n + 1)},
               {action: n + 5, label: state.preferences['translateKey' + n] || '⌥' + (n + 4)}

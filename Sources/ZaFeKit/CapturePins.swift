@@ -10,6 +10,7 @@ struct PinRecord: Codable, Identifiable {
     let id: UUID
     var content: PinContent
     var frame: CGRect
+    var stackSelection: UUID? = nil
     var dockEdge: PinDockEdge? = nil
     var locked = false
     var passesMouse = false
@@ -74,11 +75,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     private var loaded = false
     private var windows: [UUID: PinPanel] = [:]
     private(set) var tabs: [UUID: PinDockTab] = [:]
-    private var collapseTasks: [UUID: Task<Void, Never>] = [:]
-    private var dragging: UUID?
-    private var dragOrigin: CGPoint = .zero
-    private var dragTimer: Timer?
-    private var hint: PinDockTab?
+    private let drag = DockDrag()
     private var minimizedPreviews: [(id: UUID, thumbnail: NSImage?)] = []
     var dockThumbnail: NSImage? { minimizedPreviews.last?.thumbnail }
     var hasMinimizedPreview: Bool { !minimizedPreviews.isEmpty }
@@ -93,15 +90,21 @@ final class PinShelf: NSObject, NSWindowDelegate {
     init(directory: URL) {
         archive = PinArchive(directory: directory)
         super.init()
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(interruptPeek(_:)), name: name, object: nil)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
     func restoreOpen() {
         guard load() else { return }
+        var groups: [UUID: PinDockTab] = [:]
         for record in records where record.closedAt == nil && windows[record.id] == nil {
-            do { try present(record, key: false) }
-            catch { report?(error) }
+            do {
+                try present(record, key: false, stack: record.stackSelection.flatMap { groups[$0] })
+                if let key = record.stackSelection { groups[key] = tabs[record.id] }
+            } catch { report?(error) }
         }
     }
 
@@ -191,7 +194,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
         }
     }
 
-    private func present(_ record: PinRecord, key: Bool) throws {
+    private func present(_ record: PinRecord, key: Bool, stack: PinDockTab? = nil) throws {
         let panel = PinPanel(frame: Self.visibleFrame(record.frame), id: record.id, locked: record.locked, passesMouse: record.passesMouse)
         panel.applyWorkspaceTheme(workspaceTheme)
         panel.delegate = self
@@ -214,6 +217,10 @@ final class PinShelf: NSObject, NSWindowDelegate {
             panel.showFile(reference)
         }
         windows[record.id] = panel
+        if let stack {
+            join(record.id, to: stack, select: record.stackSelection == record.id)
+            return
+        }
         if let edge = record.dockEdge {
             if let screen = panel.screen ?? NSScreen.main, dock(record.id, edge: edge, on: screen) { return }
             update(panel)
@@ -221,32 +228,230 @@ final class PinShelf: NSObject, NSWindowDelegate {
         panel.present(key: key)
     }
 
-    private func placement(_ panel: PinPanel, edge: PinDockEdge, screen: NSScreen) -> (window: CGRect, tab: CGRect)? {
-        let area = screen.visibleFrame
-        let neighbors = NSScreen.screens.filter { $0 != screen }.map(\.frame)
-        let occupied = tabs.compactMap { $0.key == panel.pinID ? nil : $0.value.frame }
-            + NSApp.windows.compactMap { $0 is DesktopFloatingBall && $0.isVisible ? $0.frame : nil }
-        var frame = edge.snapped(panel.frame, in: area)
-        guard let tab = edge.tabFrame(for: frame, in: area, avoiding: occupied) else { return nil }
-        // A displaced tab must still lead directly into its window.
-        if !frame.contains(tab) {
-            switch edge {
-            case .left, .right: frame.origin.y = tab.midY - frame.height / 2
-            case .top, .bottom: frame.origin.x = tab.midX - frame.width / 2
-            }
-            frame = edge.snapped(frame, in: area)
+    private struct Position {
+        let frame: CGRect
+        let edge: PinDockEdge?
+        let group: UUID?
+        let visible: Bool
+        let tabVisible: Bool
+    }
+    private var previousLayout: [UUID: Position] = [:]
+    private var peek: [UUID: Position]?
+    var canRestoreLayout: Bool { !previousLayout.isEmpty }
+
+    private func snapshot() -> [UUID: Position] {
+        var result: [UUID: Position] = [:]
+        for (id, panel) in windows where panel.preview == nil {
+            let tab = tabs[id]
+            result[id] = Position(frame: panel.frame, edge: tab?.edge, group: tab?.selected,
+                                  visible: panel.isVisible, tabVisible: tab?.isVisible == true)
         }
-        guard edge.isOutside(frame, display: screen.frame, neighbors: neighbors) else { return nil }
-        return (frame, tab)
+        return result
+    }
+
+    private func grid(for ids: Set<UUID>, onlyOverlapping: Bool = false) -> [UUID: CGRect] {
+        let panels = records.compactMap { ids.contains($0.id) ? windows[$0.id] : nil }
+        var result: [UUID: CGRect] = [:]
+        for screen in NSScreen.screens {
+            let group = panels.filter { ($0.screen ?? NSScreen.main) == screen }
+            if onlyOverlapping && !group.contains(where: { panel in
+                group.contains { $0 !== panel && $0.frame.intersects(panel.frame) }
+            }) { continue }
+            let frames = PinLayout.grid(count: group.count, in: screen.visibleFrame)
+            for (panel, frame) in zip(group, frames) { result[panel.pinID] = frame }
+        }
+        return result
+    }
+
+    func tile() {
+        endPeek()
+        guard drag.id == nil else { return }
+        let targets = snapshot().filter { id, _ in
+            guard let panel = windows[id], !panel.locked, !panel.busy else { return false }
+            if let tab = tabs[id] {
+                return !members(of: tab).contains { windows[$0]?.locked == true || windows[$0]?.busy == true }
+            }
+            return true
+        }
+        guard !targets.isEmpty else { return }
+        let grid = grid(for: Set(targets.keys))
+        guard grid.count == targets.count else {
+            report?(NSError(domain: "ZaFe.PinLayout", code: 1, userInfo: [NSLocalizedDescriptionKey: "屏幕空间不足，请减少贴图数量后重试。"]))
+            return
+        }
+        guard targets.contains(where: { id, state in
+            !state.visible || state.edge != nil || state.frame != grid[id]
+        }) else { return }
+        previousLayout = targets
+        for (id, frame) in grid {
+            guard let panel = windows[id] else { continue }
+            clearDock(id)
+            panel.setFrame(frame, display: true)
+            panel.orderFrontRegardless()
+            update(panel)
+        }
+    }
+
+    func restoreLayout() {
+        endPeek()
+        guard drag.id == nil else { return }
+        let saved = previousLayout.filter { windows[$0.key]?.locked == false && windows[$0.key]?.busy == false }
+        for id in saved.keys { previousLayout[id] = nil }
+        applyLayout(saved)
+    }
+
+    private func applyLayout(_ saved: [UUID: Position]) {
+        for id in saved.keys { clearDock(id) }
+        var groups: [UUID: PinDockTab] = [:]
+        for record in records {
+            let id = record.id
+            guard let state = saved[id], let panel = windows[id] else { continue }
+            panel.setFrame(Self.visibleFrame(state.frame), display: false)
+            if let edge = state.edge, let screen = panel.screen ?? NSScreen.main {
+                if let key = state.group, let tab = groups[key] {
+                    join(id, to: tab, select: key == id)
+                } else if dock(id, edge: edge, on: screen), let key = state.group {
+                    groups[key] = tabs[id]
+                }
+            }
+            if tabs[id] == nil {
+                if state.visible || state.tabVisible { panel.orderFrontRegardless() }
+                else { panel.orderOut(nil) }
+            }
+            update(panel)
+        }
+        for (id, state) in saved {
+            guard let tab = tabs[id], tab.selected == id else { continue }
+            if state.visible { expand(id) }
+            else if !state.tabVisible { tab.orderOut(nil) }
+        }
+    }
+
+    func beginPeek() {
+        guard peek == nil, drag.id == nil else { return }
+        let saved = snapshot()
+        guard !saved.isEmpty else { return }
+        peek = saved
+        for id in saved.keys {
+            guard let panel = windows[id] else { continue }
+            tabs[id]?.orderOut(nil)
+            panel.ignoresMouseEvents = true
+            panel.orderFrontRegardless()
+        }
+        let movable = saved.keys.filter { windows[$0]?.locked == false && windows[$0]?.busy == false }
+        for (id, frame) in grid(for: Set(movable), onlyOverlapping: true) {
+            windows[id]?.setFrame(frame, display: true)
+        }
+    }
+
+    @objc private func interruptPeek(_ notification: Notification) { endPeek() }
+
+    func endPeek() {
+        guard let saved = peek else { return }
+        for (id, state) in saved {
+            guard let panel = windows[id] else { continue }
+            if !state.visible { panel.orderOut(nil) }
+            if panel.frame != state.frame { panel.setFrame(state.frame, display: false) }
+            panel.ignoresMouseEvents = panel.passesMouse
+            if state.tabVisible { tabs[id]?.orderFrontRegardless() }
+        }
+        peek = nil
+    }
+
+    private func members(of tab: PinDockTab) -> [UUID] {
+        records.map(\.id).filter { tabs[$0] === tab }
+    }
+
+    private func configure(_ tab: PinDockTab, selected: UUID) {
+        let ids = members(of: tab)
+        guard let index = ids.firstIndex(of: selected), let panel = windows[selected] else { return }
+        tab.selected = selected
+        tab.setStack(index: index, count: ids.count, title: "展开" + panel.dockTitle)
+        tab.onExpand = { [weak self] in self?.expand(selected) }
+        tab.onStep = nil
+        if ids.count > 1 {
+            tab.onStep = { [weak self] direction in self?.step(selected, by: direction) }
+        }
+        for i in records.indices where tabs[records[i].id] === tab {
+            records[i].stackSelection = ids.count > 1 ? selected : nil
+        }
+    }
+
+    private func join(_ id: UUID, to tab: PinDockTab, select: Bool) {
+        guard let panel = windows[id], tabs[id] !== tab else { return }
+        clearDock(id)
+        if let old = tab.selected, let previous = windows[old] {
+            tab.cancelRetraction()
+            previous.orderOut(nil)
+        }
+        tabs[id] = tab
+        panel.orderOut(nil)
+        alignToTab(panel, tab)
+        configure(tab, selected: select ? id : tab.selected ?? id)
+        tab.orderFrontRegardless()
+        update(panel)
+    }
+
+    private func alignToTab(_ panel: PinPanel, _ tab: PinDockTab) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: tab.frame.midX, y: tab.frame.midY)) }) else { return }
+        var frame = panel.frame
+        switch tab.edge {
+        case .left, .right: frame.origin.y = tab.frame.midY - frame.height / 2
+        case .top, .bottom: frame.origin.x = tab.frame.midX - frame.width / 2
+        }
+        panel.setFrame(tab.edge.snapped(frame, in: screen.visibleFrame), display: false)
+    }
+
+    func step(_ id: UUID, by direction: Int) {
+        guard peek == nil, let tab = tabs[id], tab.selected == id, let panel = windows[id],
+              !panel.busy, drag.id == nil else { return }
+        let ids = members(of: tab)
+        guard ids.count > 1, let index = ids.firstIndex(of: id) else { return }
+        let next = ids[(index + direction + ids.count) % ids.count]
+        tab.cancelRetraction()
+        panel.orderOut(nil)
+        configure(tab, selected: next)
+        expand(next)
+        update(panel)
+    }
+
+    func splitStack(_ id: UUID) {
+        guard let tab = tabs[id], let screen = tab.screen ?? windows[id]?.screen else { return }
+        let ids = members(of: tab)
+        for member in ids where member != id {
+            clearDock(member)
+            if !dock(member, edge: tab.edge, on: screen), let panel = windows[member] {
+                panel.orderFrontRegardless()
+                update(panel)
+            }
+        }
+    }
+
+    private func stackTarget(_ panel: PinPanel) -> PinDockTab? {
+        guard !panel.busy, !panel.locked, panel.frame.origin != drag.origin else { return nil }
+        return tabs.values.first { tab in
+            guard tab !== tabs[panel.pinID], tab.isVisible, let selected = tab.selected,
+                  let owner = windows[selected], !owner.busy, !owner.locked, let screen = tab.screen,
+                  screen.frame.contains(NSEvent.mouseLocation),
+                  tab.edge.distance(panel.frame, in: screen.visibleFrame) <= 16,
+                  panel.frame.intersects(screen.visibleFrame) else { return false }
+            let mid = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+            let zone = tab.frame.insetBy(dx: -4, dy: -4)
+            if zone.contains(NSEvent.mouseLocation) { return true }
+            switch tab.edge {
+            case .left, .right: return abs(tab.frame.midY - mid.y) <= 22
+            case .bottom, .top: return abs(tab.frame.midX - mid.x) <= 22
+            }
+        }
     }
 
     private func dock(_ id: UUID, edge: PinDockEdge, on screen: NSScreen) -> Bool {
         guard let panel = windows[id], panel.preview == nil,
-              let position = placement(panel, edge: edge, screen: screen) else { return false }
+              let position = edge.placement(panel.frame, on: screen, excluding: tabs[panel.pinID]) else { return false }
         clearDock(id)
         let tab = PinDockTab(edge: edge, frame: position.tab, title: "展开" + panel.dockTitle)
-        tab.onExpand = { [weak self] in self?.expand(id) }
         tabs[id] = tab
+        configure(tab, selected: id)
         panel.setFrame(position.window, display: false)
         panel.orderOut(nil)
         tab.orderFrontRegardless()
@@ -255,8 +460,17 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     private func clearDock(_ id: UUID) {
-        collapseTasks.removeValue(forKey: id)?.cancel()
-        tabs.removeValue(forKey: id)?.orderOut(nil)
+        guard let tab = tabs.removeValue(forKey: id) else { return }
+        if tab.selected == id { tab.cancelRetraction() }
+        let remaining = members(of: tab)
+        if let first = remaining.first {
+            let next = tab.selected.flatMap { remaining.contains($0) ? $0 : nil } ?? first
+            configure(tab, selected: next)
+            if remaining.count == 1 && windows[next]?.isVisible == true { tab.orderOut(nil) }
+            else { tab.orderFrontRegardless() }
+        } else {
+            tab.retire()
+        }
     }
 
     func undock(_ id: UUID) {
@@ -267,45 +481,40 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     func expand(_ id: UUID) {
-        guard let panel = windows[id], let tab = tabs[id], tab.isVisible else { return }
-        tab.orderOut(nil)
+        guard peek == nil, let panel = windows[id], let tab = tabs[id], tab.selected == id,
+              tab.isVisible, !panel.isVisible else { return }
+        if tab.onStep == nil { tab.orderOut(nil) }
+        else { alignToTab(panel, tab) }
         panel.orderFrontRegardless()
-        collapseTasks[id] = Task { [weak self, weak panel] in
-            var leftAt: ContinuousClock.Instant?
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-                guard let self, let panel, panel.isVisible else { return }
-                if panel.frame.contains(NSEvent.mouseLocation) || panel.busy || dragging == id || NSEvent.pressedMouseButtons != 0 {
-                    leftAt = nil
-                } else if let leftAt {
-                    if leftAt.duration(to: .now) >= .milliseconds(400) {
-                        // Re-anchor after zoom or live resize before exposing the tab again.
-                        if let tab = tabs[id], let screen = panel.screen,
-                           let position = placement(panel, edge: tab.edge, screen: screen) {
-                            panel.orderOut(nil)
-                            if position.window != panel.frame {
-                                panel.setFrame(position.window, display: false)
-                                update(panel)
-                            }
-                            tab.setFrame(position.tab, display: false)
-                            tab.orderFrontRegardless()
-                        } else {
-                            clearDock(id)
-                            update(panel)
-                        }
-                        collapseTasks[id] = nil
-                        return
-                    }
-                } else { leftAt = .now }
+        tab.watchExit(of: panel) { [weak self, weak panel] in
+            self?.peek != nil || self?.drag.id == id || panel?.busy == true
+        } retract: { [weak self, weak panel, weak tab] in
+            guard let self, let panel, let tab else { return }
+            if tab.onStep != nil {
+                panel.orderOut(nil)
+                tab.orderFrontRegardless()
+            } else if let screen = panel.screen,
+                      let position = tab.edge.placement(panel.frame, on: screen, excluding: tab) {
+                panel.orderOut(nil)
+                if position.window != panel.frame {
+                    panel.setFrame(position.window, display: false)
+                    update(panel)
+                }
+                tab.setFrame(position.tab, display: false)
+                tab.orderFrontRegardless()
+            } else {
+                clearDock(id)
+                update(panel)
             }
         }
     }
 
     func setPinsVisible(_ visible: Bool) {
-        cancelDrag()
+        endPeek()
+        drag.cancel()
         for (id, panel) in windows where panel.preview == nil {
             if !visible {
-                collapseTasks.removeValue(forKey: id)?.cancel()
+                tabs[id]?.cancelRetraction()
                 panel.canvas?.finishTextEditing()
                 panel.bodyView.tools?.closeOptions()
                 panel.orderOut(nil)
@@ -319,20 +528,9 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     @objc private func screensChanged() {
-        cancelDrag()
-        for (id, panel) in windows where panel.preview == nil {
-            let hidden = !panel.isVisible && tabs[id]?.isVisible != true
-            let frame = Self.visibleFrame(panel.frame)
-            panel.setFrame(frame, display: false)
-            guard let tab = tabs[id] else { continue }
-            if let screen = panel.screen ?? NSScreen.main, dock(id, edge: tab.edge, on: screen) {
-                if hidden { tabs[id]?.orderOut(nil) }
-            } else {
-                clearDock(id)
-                update(panel)
-                if !hidden { panel.orderFrontRegardless() }
-            }
-        }
+        endPeek()
+        drag.cancel()
+        applyLayout(snapshot())
     }
 
     func windowWillMove(_ notification: Notification) {
@@ -341,62 +539,35 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     func beginDrag(_ window: NSWindow) {
-        guard let panel = window as? PinPanel, panel.preview == nil, !panel.locked,
-              !panel.inLiveResize, dragging != panel.pinID else { return }
-        cancelDrag()
-        dragging = panel.pinID
-        dragOrigin = panel.frame.origin
-        // AppKit's native drag loop can consume mouseUp. Track only until the button is released.
-        let timer = Timer(timeInterval: 0.04, repeats: true) { [weak self] timer in
-            guard let self else { timer.invalidate(); return }
-            MainActor.assumeIsolated {
-                if NSEvent.pressedMouseButtons & 1 == 0 { self.finishDrag() }
-            }
-        }
-        dragTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
+        guard peek == nil, let panel = window as? PinPanel, panel.preview == nil, !panel.locked,
+              !panel.inLiveResize, drag.id != panel.pinID else { return }
+        drag.begin(panel.pinID, frame: panel.frame) { [weak self] in self?.finishDrag() }
     }
 
     private func candidate(_ panel: PinPanel) -> (PinDockEdge, NSScreen, CGRect)? {
-        guard !panel.busy, !panel.locked, panel.frame.origin != dragOrigin,
-              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? panel.screen,
-              let edge = PinDockEdge.candidate(panel.frame, in: screen.visibleFrame, display: screen.frame,
-                  neighbors: NSScreen.screens.filter { $0 != screen }.map(\.frame), current: tabs[panel.pinID]?.edge),
-              let position = placement(panel, edge: edge, screen: screen) else { return nil }
-        return (edge, screen, position.tab)
-    }
-
-    private func updateHint(_ panel: PinPanel) {
-        guard let (edge, _, frame) = candidate(panel) else {
-            hint?.orderOut(nil)
-            return
-        }
-        if hint?.edge != edge {
-            hint?.orderOut(nil)
-            hint = PinDockTab(edge: edge, frame: frame, title: "松开停靠", hint: true)
-        }
-        hint?.setFrame(frame, display: true)
-        if hint?.isVisible != true { hint?.orderFrontRegardless() }
+        guard !panel.busy, !panel.locked else { return nil }
+        return drag.candidate(panel, current: tabs[panel.pinID])
     }
 
     func finishDrag() {
-        guard let id = dragging, let panel = windows[id], panel.frame.origin != dragOrigin else {
-            cancelDrag()
+        guard let id = drag.id, let panel = windows[id], panel.frame.origin != drag.origin else {
+            drag.cancel()
             return
         }
+        let stack = stackTarget(panel)
         let target = candidate(panel)
-        cancelDrag()
+        drag.cancel()
+        if let stack { join(id, to: stack, select: true); return }
         if let (edge, screen, _) = target, dock(id, edge: edge, on: screen) { return }
         clearDock(id)
+        if let screen = panel.screen, !NSEvent.modifierFlags.contains(.option) {
+            let others = windows.values.filter {
+                $0 !== panel && $0.isVisible && $0.preview == nil && $0.screen == screen
+            }.map(\.frame)
+            let aligned = PinLayout.aligned(panel.frame, to: others, in: screen.visibleFrame)
+            if aligned != panel.frame { panel.setFrame(aligned, display: true) }
+        }
         update(panel)
-    }
-
-    private func cancelDrag() {
-        dragging = nil
-        dragTimer?.invalidate()
-        dragTimer = nil
-        hint?.orderOut(nil)
-        hint = nil
     }
 
     func disablePassThrough() {
@@ -407,15 +578,19 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     func stop() {
+        endPeek()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
-        cancelDrag()
+        drag.cancel()
         for panel in windows.values {
             panel.preview?.stop()
             panel.canvas?.finishTextEditing()
             panel.closeMarkupOptions()
             panel.orderOut(nil)
         }
-        for id in Array(tabs.keys) { clearDock(id) }
+        // Releasing windows at shutdown must not dissolve the archived stacks.
+        for tab in tabs.values { tab.retire() }
+        tabs.removeAll()
         persistTask?.cancel()
         if loaded { persist() }
     }
@@ -447,7 +622,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) {
         guard let panel = notification.object as? PinPanel else { return }
-        if dragging == panel.pinID { updateHint(panel) }
+        if drag.id == panel.pinID { drag.showHint(candidate(panel), stack: stackTarget(panel)) }
         else { update(panel) }
     }
 
@@ -457,7 +632,8 @@ final class PinShelf: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let panel = notification.object as? PinPanel else { return }
-        if dragging == panel.pinID { cancelDrag() }
+        previousLayout[panel.pinID] = nil
+        if drag.id == panel.pinID { drag.cancel() }
         clearDock(panel.pinID)
         windows.removeValue(forKey: panel.pinID)
         removeMinimizedPreview(panel)
@@ -465,6 +641,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
         guard let index = records.firstIndex(where: { $0.id == panel.pinID }) else { return }
         panel.canvas?.finishTextEditing()
         panel.closeMarkupOptions()
+        records[index].stackSelection = nil
         records[index].dockEdge = nil
         records[index].closedAt = .now
         let removed = PinArchive.prune(&records)
@@ -475,8 +652,11 @@ final class PinShelf: NSObject, NSWindowDelegate {
 
     private func update(_ panel: PinPanel) {
         guard let index = records.firstIndex(where: { $0.id == panel.pinID }) else { return }
-        records[index].dockEdge = tabs[panel.pinID]?.edge
-        records[index].frame = panel.frame
+        if peek?[panel.pinID] == nil {
+            records[index].dockEdge = tabs[panel.pinID]?.edge
+            if tabs[panel.pinID] == nil { records[index].stackSelection = nil }
+            records[index].frame = panel.frame
+        }
         records[index].locked = panel.locked
         records[index].passesMouse = panel.passesMouse
         if let document = panel.canvas?.document {
@@ -703,7 +883,14 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
             add("收藏图片", #selector(favorite))
         }
         if file != nil { add("打开文件", #selector(openFile)) }
-        if !locked, (delegate as? PinShelf)?.tabs[pinID] != nil { add("解除边缘停靠", #selector(undock)) }
+        if !locked, let tab = (delegate as? PinShelf)?.tabs[pinID] {
+            if tab.onStep != nil {
+                add("上一张", #selector(previousPin))
+                add("下一张", #selector(nextPin))
+                add("解散堆叠", #selector(splitStack))
+            }
+            add("解除边缘停靠", #selector(undock))
+        }
         menu.addItem(.separator())
         add(locked ? "解锁" : "锁定", #selector(toggleLock))
         add("开启鼠标穿透", #selector(passThrough))
@@ -767,6 +954,9 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     @objc private func favorite() { if let canvas { onCaptureCommand?(.favorite, canvas) } }
     @objc private func toggleLock() { locked.toggle(); applyLock(); onChange?() }
     @objc private func passThrough() { setPassThrough(true); onChange?() }
+    @objc private func previousPin() { (delegate as? PinShelf)?.step(pinID, by: -1) }
+    @objc private func nextPin() { (delegate as? PinShelf)?.step(pinID, by: 1) }
+    @objc private func splitStack() { (delegate as? PinShelf)?.splitStack(pinID) }
     @objc private func undock() { (delegate as? PinShelf)?.undock(pinID) }
     @objc private func closePin() { close() }
 

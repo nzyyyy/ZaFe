@@ -127,6 +127,7 @@ final class WebSettingsController: NSObject {
             _ = controller.settings.shortcut(for: .screenshot)
             _ = controller.settings.shortcut(for: .pinClipboard)
             _ = controller.settings.shortcut(for: .restorePin)
+            _ = controller.settings.shortcut(for: .peekPins)
             _ = controller.settings.shortcut(for: .translateInput)
             _ = controller.settings.shortcut(for: .translateClipboard)
             _ = controller.settings.shortcut(for: .translateSelection)

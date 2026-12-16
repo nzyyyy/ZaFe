@@ -6,6 +6,7 @@ import ServiceManagement
 enum HotKeyAction: UInt32, CaseIterable, Identifiable {
     case quickPanel = 1, screenshot, pinClipboard, restorePin
     case translateInput, translateClipboard, translateSelection
+    case peekPins
 
     var id: UInt32 { rawValue }
     static let captureActions: [Self] = [.screenshot, .pinClipboard, .restorePin]
@@ -19,6 +20,7 @@ enum HotKeyAction: UInt32, CaseIterable, Identifiable {
         case .translateInput: "输入翻译"
         case .translateClipboard: "剪贴板翻译"
         case .translateSelection: "划词翻译"
+        case .peekPins: "按住显示全部贴图"
         }
     }
 
@@ -31,6 +33,7 @@ enum HotKeyAction: UInt32, CaseIterable, Identifiable {
         case .translateInput: HotKeyCombination(code: UInt32(kVK_ANSI_4), modifiers: UInt32(optionKey), label: "⌥4")
         case .translateClipboard: HotKeyCombination(code: UInt32(kVK_ANSI_5), modifiers: UInt32(optionKey), label: "⌥5")
         case .translateSelection: HotKeyCombination(code: UInt32(kVK_ANSI_6), modifiers: UInt32(optionKey), label: "⌥6")
+        case .peekPins: HotKeyCombination(code: UInt32(kVK_ANSI_7), modifiers: UInt32(optionKey), label: "⌥7")
         }
     }
 }
@@ -40,22 +43,49 @@ final class GlobalHotKey {
     private var references: [HotKeyAction: (reference: EventHotKeyRef, shortcut: HotKeyCombination, id: UInt32)] = [:]
     private var nextID: UInt32 = 0
     private var handler: EventHandlerRef?
+    private var releaseCheck: Task<Void, Never>?
     var onPress: ((HotKeyAction) -> Void)?
+    var onRelease: ((HotKeyAction) -> Void)?
 
     init() {
-        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var types = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
-            guard let userData, let id = GlobalHotKey.hotKeyID(event) else {
+            guard let userData, let event, let id = GlobalHotKey.hotKeyID(event) else {
                 return OSStatus(eventNotHandledErr)
             }
+            let released = GetEventKind(event) == kEventHotKeyReleased
             MainActor.assumeIsolated {
                 let owner = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
                 if let action = owner.references.first(where: { $0.value.id == id })?.key {
-                    owner.onPress?(action)
+                    if released {
+                        if action == .peekPins { owner.releaseCheck?.cancel() }
+                        owner.onRelease?(action)
+                    } else {
+                        owner.onPress?(action)
+                        if action == .peekPins { owner.watchModifiers() }
+                    }
                 }
             }
             return noErr
-        }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, types.count, &types, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    // Also end a hold if a menu or a session change swallowed the Carbon key-up.
+    private func watchModifiers() {
+        releaseCheck?.cancel()
+        guard let required = references[.peekPins]?.shortcut.flags, !required.isEmpty else { return }
+        releaseCheck = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                guard let self else { return }
+                if !NSEvent.modifierFlags.isSuperset(of: required) {
+                    onRelease?(.peekPins)
+                    return
+                }
+            }
+        }
     }
 
     func register(_ action: HotKeyAction, shortcut: HotKeyCombination) throws {
@@ -75,7 +105,7 @@ final class GlobalHotKey {
 
     private nonisolated static func hotKeyID(_ event: EventRef?) -> UInt32? {
         var id = EventHotKeyID()
-        guard let event, GetEventClass(event) == kEventClassKeyboard, GetEventKind(event) == kEventHotKeyPressed,
+        guard let event, GetEventClass(event) == kEventClassKeyboard,
               GetEventParameter(event, OSType(kEventParamDirectObject), OSType(typeEventHotKeyID), nil,
                                 MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
               id.signature == 0x5A614665 else { return nil }
@@ -87,7 +117,7 @@ final class GlobalHotKey {
         var expected = id
         let queue = GetMainEventQueue()
         guard let event = FindSpecificEventInQueue(queue, { event, context in
-            guard let context else { return false }
+            guard let context, let event, GetEventKind(event) == kEventHotKeyPressed else { return false }
             return DarwinBoolean(GlobalHotKey.hotKeyID(event) == context.load(as: UInt32.self))
         }, &expected) else { return false }
         return RemoveEventFromQueue(queue, event) == noErr
@@ -105,6 +135,7 @@ final class GlobalHotKey {
     }
 
     func stop() {
+        releaseCheck?.cancel()
         for binding in references.values { UnregisterEventHotKey(binding.reference) }
         if let handler { RemoveEventHandler(handler) }
         references.removeAll()
@@ -148,6 +179,15 @@ struct HotKeyCombination: Codable, Equatable {
 
     func matches(_ other: Self) -> Bool { code == other.code && modifiers == other.modifiers }
 
+    var flags: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if modifiers & UInt32(controlKey) != 0 { flags.insert(.control) }
+        if modifiers & UInt32(optionKey) != 0 { flags.insert(.option) }
+        if modifiers & UInt32(shiftKey) != 0 { flags.insert(.shift) }
+        if modifiers & UInt32(cmdKey) != 0 { flags.insert(.command) }
+        return flags
+    }
+
     @MainActor
     func apply(to item: NSMenuItem) {
         // Resolve the unmodified key using the keyboard layout, without posting the event.
@@ -155,11 +195,6 @@ struct HotKeyCombination: Codable, Equatable {
               let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true) else { return }
         event.flags = []
         item.keyEquivalent = NSEvent(cgEvent: event)?.charactersIgnoringModifiers ?? ""
-        var flags: NSEvent.ModifierFlags = []
-        if modifiers & UInt32(controlKey) != 0 { flags.insert(.control) }
-        if modifiers & UInt32(optionKey) != 0 { flags.insert(.option) }
-        if modifiers & UInt32(shiftKey) != 0 { flags.insert(.shift) }
-        if modifiers & UInt32(cmdKey) != 0 { flags.insert(.command) }
         item.keyEquivalentModifierMask = flags
     }
 }

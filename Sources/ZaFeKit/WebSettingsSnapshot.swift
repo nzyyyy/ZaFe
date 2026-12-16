@@ -33,7 +33,7 @@ struct WebSettingsSnapshot: Encodable, Equatable {
 enum WebSettingsSnapshotBuilder {
     static func make(controller: AppController, tab: String) -> WebSettingsSnapshot {
         let settings = controller.settings
-        let actions: [HotKeyAction] = [.quickPanel] + HotKeyAction.captureActions + HotKeyAction.translationActions
+        let actions = HotKeyAction.allCases
         let hotkeys = actions.map { action in
             WebSettingsSnapshot.HotKey(
                 action: action.rawValue,

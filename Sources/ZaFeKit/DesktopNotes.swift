@@ -17,6 +17,7 @@ struct DesktopNoteState: Codable, Equatable {
 
     let id: UUID
     var frame: CGRect
+    var dockEdge: PinDockEdge? = nil
     var pinned = true
     var collapsed = false
     var tint = Tint.standard
@@ -26,6 +27,8 @@ struct DesktopNoteState: Codable, Equatable {
 final class DesktopNoteManager: NSObject, NSWindowDelegate {
     private unowned let controller: AppController
     private(set) var panels: [UUID: DesktopNotePanel] = [:]
+    private let drag = DockDrag()
+    private(set) var tabs: [UUID: PinDockTab] = [:]
     private var pendingSave: Task<Void, Never>?
     private var url: URL { controller.store.directory.appendingPathComponent("desktop-notes.json") }
 
@@ -45,6 +48,9 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
                     $0.id == state.id && $0.kind == .note && $0.deletedAt == nil
                 }) else { continue }
                 let panel = create(record, state: state)
+                if let edge = state.dockEdge, let screen = panel.screen ?? NSScreen.main,
+                   dock(panel, edge: edge, screen: screen) { continue }
+                panel.setDockEdge(nil)
                 panel.orderFrontRegardless()
                 panel.clearAutomaticFocus()
             }
@@ -56,6 +62,7 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
         let panel: DesktopNotePanel
         if let existing = panels[record.id] {
             panel = existing
+            if let tab = tabs[record.id], tab.isVisible { expand(record.id) }
             if panel.state.collapsed { panel.toggleCollapse() }
         } else {
             let point = NSEvent.mouseLocation
@@ -78,8 +85,72 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
         return panel
     }
 
+    func beginDrag(_ panel: DesktopNotePanel) {
+        drag.begin(panel.state.id, frame: panel.frame) { [weak self] in self?.finishDrag() }
+    }
+
+    func finishDrag() {
+        guard let id = drag.id, let panel = panels[id], panel.frame.origin != drag.origin else {
+            drag.cancel()
+            return
+        }
+        let target = drag.candidate(panel, current: tabs[id])
+        drag.cancel()
+        if let (edge, screen, _) = target, dock(panel, edge: edge, screen: screen) { return }
+        undock(panel)
+    }
+
+    private func discardTab(_ id: UUID) {
+        tabs.removeValue(forKey: id)?.retire()
+    }
+
+    func undock(_ panel: DesktopNotePanel) {
+        discardTab(panel.state.id)
+        panel.setDockEdge(nil)
+        panel.rememberFrame()
+        scheduleSave()
+    }
+
+    private func dock(_ panel: DesktopNotePanel, edge: PinDockEdge, screen: NSScreen) -> Bool {
+        let id = panel.state.id
+        guard panel.attachedSheet == nil, panel.makeFirstResponder(nil), controller.store.flush(),
+              let position = edge.placement(panel.frame, on: screen, excluding: tabs[id]) else { return false }
+        discardTab(id)
+        panel.setDockEdge(edge)
+        panel.setFrame(position.window, display: false)
+        panel.rememberFrame()
+        let tab = PinDockTab(edge: edge, frame: position.tab, title: "展开桌面便签")
+        tab.onExpand = { [weak self] in self?.expand(id) }
+        tabs[id] = tab
+        panel.orderOut(nil)
+        tab.orderFrontRegardless()
+        scheduleSave()
+        return true
+    }
+
+    func expand(_ id: UUID) {
+        guard let panel = panels[id], let tab = tabs[id], tab.isVisible else { return }
+        tab.orderOut(nil)
+        panel.orderFrontRegardless()
+        panel.clearAutomaticFocus()
+        tab.watchExit(of: panel) { [weak self, weak panel] in
+            self?.drag.id == id || (panel?.isKeyWindow == true && panel?.firstResponder is NSTextView)
+        } retract: { [weak self, weak panel, weak tab] in
+            guard let self, let panel, let tab else { return }
+            if let screen = panel.screen, dock(panel, edge: tab.edge, screen: screen) { return }
+            undock(panel)
+        }
+    }
+
     @objc private func refit() {
-        for panel in panels.values { panel.fit() }
+        drag.cancel()
+        for panel in panels.values {
+            panel.fit()
+            guard let edge = panel.state.dockEdge else { continue }
+            if let screen = panel.screen, !panel.isVisible, dock(panel, edge: edge, screen: screen) { continue }
+            undock(panel)
+            panel.orderFrontRegardless()
+        }
     }
 
     func windowDidMove(_ notification: Notification) { moved(notification) }
@@ -87,6 +158,10 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
 
     private func moved(_ notification: Notification) {
         guard let panel = notification.object as? DesktopNotePanel else { return }
+        if drag.id == panel.state.id {
+            drag.showHint(drag.candidate(panel, current: tabs[panel.state.id]))
+            return
+        }
         panel.rememberFrame()
         scheduleSave()
     }
@@ -97,6 +172,8 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let panel = notification.object as? DesktopNotePanel else { return }
+        if drag.id == panel.state.id { drag.cancel() }
+        discardTab(panel.state.id)
         panel.changed = nil
         panel.contentView = nil
         panels.removeValue(forKey: panel.state.id)
@@ -119,6 +196,8 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
     }
 
     func stop() {
+        drag.cancel()
+        for id in Array(tabs.keys) { discardTab(id) }
         if !panels.isEmpty { save() }
         for panel in panels.values {
             panel.delegate = nil
@@ -172,6 +251,8 @@ final class DesktopNotePanel: NSPanel {
         guard delegate?.windowShouldClose?(self) != false else { return }
         close()
     }
+
+    func setDockEdge(_ edge: PinDockEdge?) { state.dockEdge = edge }
 
     func rememberFrame() {
         if state.collapsed {
@@ -242,6 +323,10 @@ private struct DesktopNoteView: View {
                     .font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: DesktopNotePanel.headerHeight)
                     .overlay(NoteDragArea())
+                if panel.state.dockEdge != nil {
+                    Button { controller.desktopNotes.undock(panel) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                        .help("解除边缘停靠").accessibilityLabel("解除边缘停靠")
+                }
                 Button { editor.insertImage() } label: { Image(systemName: "photo.badge.plus") }
                     .disabled(collapsed).help("插入图片").accessibilityLabel("插入图片")
                 Menu {
@@ -289,7 +374,10 @@ private struct NoteDragArea: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             guard let panel = window as? DesktopNotePanel else { return }
             if event.clickCount == 2 { panel.toggleCollapse() }
-            else { panel.performDrag(with: event) }
+            else {
+                (panel.delegate as? DesktopNoteManager)?.beginDrag(panel)
+                panel.performDrag(with: event)
+            }
         }
     }
     func makeNSView(context: Context) -> Handle { Handle() }

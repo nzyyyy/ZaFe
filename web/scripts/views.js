@@ -713,6 +713,7 @@ function settings(){
    +shortcutRow(2,'开始截图',hotkey(2),recording===2)
    +shortcutRow(3,'剪贴板贴图',hotkey(3),recording===3)
    +shortcutRow(4,'恢复最近贴图',hotkey(4),recording===4)
+   +shortcutRow(8,'按住显示全部贴图',hotkey(8),recording===8)
    +formRow('标注工具栏',button('标注设置','sliders','annotation-settings','','mini-btn'))
    +formRow('系统授权',button('管理权限','shield','accessibility-settings','','mini-btn'));
  } else if(tab==='translate'){

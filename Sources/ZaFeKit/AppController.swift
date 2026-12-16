@@ -126,6 +126,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             self.translation.isSelectingScreen = self.captureTools.isSelecting
             self.updateDesktopFloatingBall()
         }
+        hotKey.onRelease = { [weak self] action in
+            if action == .peekPins { self?.captureTools.endPinPeek() }
+        }
         hotKey.onPress = { [weak self] in self?.performShortcut($0) }
         for action in HotKeyAction.allCases {
             do { try hotKey.register(action, shortcut: settings.shortcut(for: action)) }
@@ -965,6 +968,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func changeHotKey(_ combination: HotKeyCombination, for action: HotKeyAction = .quickPanel) -> Bool {
         do {
             try hotKey.register(action, shortcut: combination)
+            if action == .peekPins { captureTools.endPinPeek() }
             settings.setShortcut(combination, for: action)
             NSApp?.mainMenu?.items.first?.submenu?.update()
             return true
@@ -978,6 +982,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         case .screenshot: captureTools.begin()
         case .pinClipboard: captureTools.pinClipboard()
         case .restorePin: captureTools.restoreLastPin()
+        case .peekPins: captureTools.beginPinPeek()
         case .translateInput, .translateClipboard, .translateSelection:
             let frontmost = sourceApplication ?? NSWorkspace.shared.frontmostApplication
             let source = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
@@ -1264,6 +1269,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         add("窗口画中画…", #selector(chooseWindowPin))
         add("桌面悬浮球", #selector(toggleDesktopFloatingBall))
+        add("平铺贴图", #selector(tilePins))
+        add("恢复上次排列", #selector(restorePinLayout))
         add("显示全部贴图", #selector(showPins))
         add("隐藏全部贴图", #selector(hidePins))
         add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough))
@@ -1306,6 +1313,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             return menuItem.action == #selector(quit) ||
                 (menuItem.action == #selector(captureCommand(_:)) && menuItem.tag == Int(HotKeyAction.screenshot.rawValue))
         }
+        if menuItem.action == #selector(restorePinLayout) { return controller?.captureTools.canRestorePinLayout == true }
         if menuItem.action == #selector(toggleDockIcon) {
             menuItem.state = controller?.settings.showInDock == true ? .on : .off
         }
@@ -1393,6 +1401,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         guard let controller else { return }
         controller.setDesktopFloatingBallEnabled(!controller.settings.desktopFloatingBallEnabled)
     }
+    @objc private func tilePins() { controller?.captureTools.tilePins() }
+    @objc private func restorePinLayout() { controller?.captureTools.restorePinLayout() }
     @objc private func showPins() { controller?.captureTools.setPinsVisible(true) }
     @objc private func hidePins() { controller?.captureTools.setPinsVisible(false) }
     @objc private func disablePinPassThrough() { controller?.captureTools.disablePinPassThrough() }
