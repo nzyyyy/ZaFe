@@ -377,6 +377,7 @@ final class CaptureTools {
     }
     func restoreMinimizedPreview() -> Bool { pins.restoreMinimizedPreview() }
     func restoreLastPin() { pins.restoreLast() }
+    func setPinsVisible(_ visible: Bool) { pins.setPinsVisible(visible) }
     func disablePinPassThrough() { pins.disablePassThrough() }
 
     func openAnnotationSettings() {

@@ -1264,6 +1264,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         add("窗口画中画…", #selector(chooseWindowPin))
         add("桌面悬浮球", #selector(toggleDesktopFloatingBall))
+        add("显示全部贴图", #selector(showPins))
+        add("隐藏全部贴图", #selector(hidePins))
         add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough))
         app.addItem(.separator())
         app.addItem(.sectionHeader(title: "翻译"))
@@ -1391,6 +1393,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         guard let controller else { return }
         controller.setDesktopFloatingBallEnabled(!controller.settings.desktopFloatingBallEnabled)
     }
+    @objc private func showPins() { controller?.captureTools.setPinsVisible(true) }
+    @objc private func hidePins() { controller?.captureTools.setPinsVisible(false) }
     @objc private func disablePinPassThrough() { controller?.captureTools.disablePinPassThrough() }
     @objc private func quit() { NSApp.terminate(nil) }
 
