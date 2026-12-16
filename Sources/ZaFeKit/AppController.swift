@@ -199,7 +199,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         if NSApp.keyWindow === mainWindow, webManager?.isEditingText == true { return event }
         if NSApp.keyWindow === panel, quickWeb?.isEditingText == true { return event }
         if NSApp.keyWindow === panel {
-            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
+               !isEditingText, !isAdjustingPanelAppearance, quickDetail == nil, let quickWeb {
+                if !event.isARepeat { quickWeb.withHoveredRecord { $0.copyQuickRecord($1) } }
+                return nil
+            }
+            guard modifiers.subtracting(.shift).isEmpty else { return event }
             if isAdjustingPanelAppearance {
                 if event.keyCode == 53 { toggleQuickPanelAppearance(); return nil }
                 return event
@@ -220,7 +226,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             case 53: closeQuickPanel(); return nil
             case 49:
                 if !isEditingText, let quickWeb {
-                    if !event.isARepeat { quickWeb.previewHoveredRecord() }
+                    if !event.isARepeat { quickWeb.withHoveredRecord { $0.preview($1, origin: .quickPanel) } }
                     return nil
                 }
                 return event
@@ -367,6 +373,23 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         markCopied(record)
         if panel?.isVisible != true { flashCopyConfirmation() }
         return true
+    }
+
+    func copyQuickRecord(_ record: LibraryRecord) {
+        guard record.deletedAt == nil else { return }
+        guard record.kind == .note else {
+            _ = copy(record)
+            return
+        }
+        guard !record.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            store.notify("便签没有可复制的正文", level: .warning)
+            return
+        }
+        do {
+            try clipboard.copyTextWithoutHistory(record.body)
+            markCopied(record)
+            store.notify("已复制正文", level: .success)
+        } catch { store.report(error, record: record) }
     }
 
     private func markCopied(_ record: LibraryRecord) {

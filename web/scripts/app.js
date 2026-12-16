@@ -228,6 +228,7 @@ const actions = {
   'pause-images': () => post('pauseImages'),
   'clear-index': () => post('clearImageIndex'),
   record: (value, event) => selectRecord(value, { shift: event.shiftKey, command: event.metaKey || event.ctrlKey }),
+  'quick-copy': id => post('quickCopy', { id }),
   'quick-record': value => { flushNote(); post('quickOpen', { id: value }); },
   'quick-filter': value => { flushNote(); post('quickFilter', { filter: value }); },
   'quick-back': () => { flushNote(); post('quickBack'); },
@@ -345,7 +346,7 @@ if (liveMode || quickMode) {
   document.addEventListener('contextmenu', async event => {
     const target = event.target;
     if (target.closest('input:not([type="checkbox"]), textarea, [contenteditable="true"]')) return;
-    const row = target.closest('.record-row');
+    const row = target.closest('.record-row, .quick-copy');
     const selection = window.getSelection();
     if (!row && selection && !selection.isCollapsed && selection.containsNode(target, true)) return;
     event.preventDefault();

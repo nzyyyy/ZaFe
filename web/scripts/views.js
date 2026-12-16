@@ -242,11 +242,14 @@ function imageSummary(record){
 }
 function renderRow(record,active,quick=false,multi=!quick&&state.multi.includes(record.id)) {
  const selected=record.id===active||multi;
+ const copied=quick&&live.copiedID===record.id;
+ const copyLabel=copied?'已复制':record.type==='note'?'复制正文':'复制';
  const icon=typeInfo[record.type][1], isTrash=!quick && state.filter==='trash';
  return `<div class="actions" style="gap:1px;flex-wrap:nowrap">${isTrash?`<input type="checkbox" aria-label="勾选 ${esc(record.title)}" data-field="trash-check" value="${record.id}" ${multi?'checked':''}>`:''}
  <button type="button" class="record-row" data-kind="${record.type}" ${quick?'':`aria-pressed="${selected}" data-multi="${multi}"`} data-act="${quick?'quick-record':'record'}" data-value="${record.id}" ${quick?'':`data-record="${record.id}"`} ${dataSource === 'swift' ? 'draggable="true"' : ''}>
  <span class="type-mark">${i(icon)}${record.imageURL?`<img class="row-thumb" loading="lazy" draggable="false" alt="" src="zafe-resource://thumbnail/${esc(record.id)}">`:''}</span><span class="row-copy"><strong class="ellipsis">${esc(record.title)}</strong><span class="row-summary ellipsis">${imageSummary(record)}</span></span>
- ${record.star?'<span class="fav" aria-label="已收藏">★</span>':''}<time>${esc(record.when)}</time></button></div>`;
+ ${record.star?'<span class="fav" aria-label="已收藏">★</span>':''}<time>${esc(record.when)}</time></button>${quick?`
+ <button type="button" class="quick-copy" data-act="quick-copy" data-value="${esc(record.id)}" aria-label="${copyLabel}" title="${copyLabel}" aria-keyshortcuts="Meta+C">${i(copied?'check':'copy')}</button>`:''}</div>`;
 }
 function listTitle(quick,filter,items){
  if(quick)return '';
@@ -496,7 +499,7 @@ function updateList(quick){
   const record=live.selectedRecord?.id===entry.id?live.selectedRecord:entry;
   let row=previous.get(record.id);
   const multi=selectedIDs.has(record.id);
-  const appearance=[record.type,record.title,record.summary,record.ocrHit?.before,record.ocrHit?.match,record.ocrHit?.after,record.when,record.star,selection===record.id,multi,filter==='trash'];
+  const appearance=[record.type,record.title,record.summary,record.ocrHit?.before,record.ocrHit?.match,record.ocrHit?.after,record.when,record.star,selection===record.id,multi,filter==='trash',quick&&live.copiedID===record.id];
   const rendered=row&&renderedRows.get(row);
   if(!rendered||appearance.some((value,index)=>value!==rendered[index])){
    const template=document.createElement('template');

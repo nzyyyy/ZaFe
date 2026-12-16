@@ -935,7 +935,24 @@ html[data-theme=deco] .toast{color:var(--accent);background:var(--rail);border:3
 @media(prefers-reduced-motion:no-preference){
   .record-row{transition:background-color 100ms ease-out}
 }
-html[data-theme] .record-row:hover{background-color:var(--row-hover)}
+html[data-theme] .record-row:hover,
+html[data-theme] :where(.quick-window .actions):hover>.record-row{background-color:var(--row-hover)}
 html[data-theme] .record-row:active{background-color:color-mix(in srgb,var(--row-hover) 40%,var(--accent-bg))}
 html[data-theme] .record-row[aria-pressed=true]:hover{background-color:var(--row-selected-hover)}
 html[data-theme] .record-row[aria-pressed=true]:active{background-color:color-mix(in srgb,var(--row-selected-hover) 96%,var(--accent))}
+
+.quick-window .rows>.actions{position:relative}
+.quick-window .record-row time{min-width:30px;text-align:right}
+.quick-copy{
+  position:absolute;right:0;top:50%;transform:translateY(-50%);width:46px;height:30px;
+  display:grid;place-items:center;padding:0;border:0;border-radius:5px;background:transparent;
+  color:var(--accent);opacity:0;
+}
+.quick-copy .ico{width:16px;height:16px}
+.quick-copy:is(:hover,:focus-visible){opacity:1}
+.record-row:has(+ .quick-copy:is(:hover,:focus-visible)) time{opacity:0}
+.quick-copy:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.quick-copy:active{background:color-mix(in srgb,var(--accent) 20%,transparent)}
+@media(prefers-reduced-motion:no-preference){
+  .quick-copy,.quick-window .record-row time{transition:opacity 100ms ease-out}
+}

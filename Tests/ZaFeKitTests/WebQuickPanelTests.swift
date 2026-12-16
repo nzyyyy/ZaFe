@@ -97,6 +97,44 @@ struct WebQuickPanelTests {
         """))
     }
 
+    @Test func quickCopyLeavesListOpenAndConfirmsOnlySuccessfulWrites() async throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let controller = environment.controller
+        let text = try environment.store.capture(.text("快捷复制全文"))
+        let note = try #require(environment.store.newNote())
+        controller.toggleQuickPanel()
+        let panel = try await waitForPanel(for: controller)
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let view = try #require(findWebView(in: panel.contentView))
+        try #require(try await waitForBool(view, script: "document.querySelectorAll('.record-row + .quick-copy').length === 2"))
+        let button = "document.querySelector('.record-row[data-kind=text] + .quick-copy')"
+        #expect(try await waitForBool(view, script: """
+        (() => {
+          const copy = \(button);
+          const row = copy.previousElementSibling;
+          const time = row.querySelector('time').getBoundingClientRect();
+          const hit = (x) => document.elementFromPoint(x, time.y + time.height / 2);
+          return hit(time.x + time.width / 2)?.closest('.quick-copy') === copy &&
+            hit(row.getBoundingClientRect().x + 50)?.closest('.record-row') === row;
+        })()
+        """))
+        _ = try await view.evaluateJavaScript("\(button).click()")
+        #expect(try await waitForBool(view, script: "\(button)?.title === '已复制'"))
+        #expect(environment.pasteboard.string(forType: .string) == text.body)
+        #expect(controller.quickDetail == nil)
+        #expect(panel.isVisible)
+        #expect(try await waitForBool(view, script: "\(button)?.title === '复制'"))
+        let count = environment.pasteboard.changeCount
+        controller.copyQuickRecord(note)
+        #expect(environment.pasteboard.changeCount == count)
+        #expect(controller.copiedRecordID == nil)
+        environment.store.updateNote(note, title: "标题", body: "正文")
+        controller.copyQuickRecord(note)
+        #expect(environment.pasteboard.string(forType: .string) == "正文")
+        #expect(controller.copiedRecordID == note.id)
+    }
+
     @Test func quickPanelRendersRealRecordsAndSavesSimpleNote() async throws {
         let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }

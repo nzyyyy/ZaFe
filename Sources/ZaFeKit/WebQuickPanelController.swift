@@ -222,6 +222,7 @@ final class WebQuickPanelController: NSObject {
                 panel.updateTitlebarDragRegion(payload)
                 return ["ok": true]
             case "quickOpen": try quickOpen(payload)
+            case "quickCopy": controller.copyQuickRecord(try record(payload))
             case "quickBack": controller.closeQuickDetail()
             case "quickFilter": try quickFilter(payload)
             case "quickQuery": try quickQuery(payload)
@@ -349,18 +350,18 @@ final class WebQuickPanelController: NSObject {
         controller.newNote(origin: .quickPanel)
     }
 
-    func previewHoveredRecord() {
+    func withHoveredRecord(_ action: @escaping @MainActor (AppController, LibraryRecord) -> Void) {
         let view = host.webView
         let point = view.convert(panel.mouseLocationOutsideOfEventStream, from: nil)
         guard view.bounds.contains(point) else { return }
         let y = view.isFlipped ? point.y - view.bounds.minY : view.bounds.maxY - point.y
         view.callAsyncJavaScript("""
-            return document.elementFromPoint(x, y)?.closest('.record-row')?.dataset.value ?? null;
+            return document.elementFromPoint(x, y)?.closest('.record-row, .quick-copy')?.dataset.value ?? null;
             """, arguments: ["x": point.x - view.bounds.minX, "y": y], in: nil, in: .page) { [weak self] result in
-            guard let self, panel.isKeyWindow, !isEditingText, controller.quickDetail == nil,
+            guard let self, panel.isKeyWindow, !isEditingText, !controller.isAdjustingPanelAppearance, controller.quickDetail == nil,
                   case let .success(value) = result, let id = value as? String,
                   let record = controller.quickRecords.first(where: { $0.id.uuidString == id }) else { return }
-            controller.preview(record, origin: .quickPanel)
+            action(controller, record)
         }
     }
 
