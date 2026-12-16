@@ -82,6 +82,14 @@ final class WebWorkspaceHost: NSObject, WKNavigationDelegate {
         Self.mark("evaluateAsync end")
     }
 
+    func flushNoteEdits() async -> Bool {
+        do {
+            let saved = try await webView.callAsyncJavaScript(
+                "return await window.ZaFeApp.flushPendingNote()", arguments: [:], contentWorld: .page)
+            return saved as? Bool == true
+        } catch { return false }
+    }
+
     func applySnapshot<Snapshot: Encodable & Equatable>(_ snapshot: Snapshot, method: String,
                                                         force: Bool = false) async throws {
         if !force, let previous = submittedSnapshot, previous.method == method,

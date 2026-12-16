@@ -393,6 +393,12 @@ final class WebSnapshotHarness {
         const model = state.engines.find(engine => engine.id === 'model');
         model.enabled = input.modelEnabled;
         render();
+        // The frozen design predates desktop notes. Compare the entire toolbar with the new action.
+        const attach = document.querySelector('[data-act="attach"]');
+        if (attach) {
+          icons.desktop = '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/>';
+          attach.insertAdjacentHTML('beforebegin', button('放到桌面', 'desktop', 'desktop-note', attach.dataset.value, 'icon-btn'));
+        }
         if (input.page === 'settings' || input.page === 'engines' || input.filter === 'trash') {
           document.querySelector('.window').classList.add('snapshot-origin');
         }

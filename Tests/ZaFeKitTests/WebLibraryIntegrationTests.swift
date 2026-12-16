@@ -16,7 +16,7 @@ struct WebLibraryIntegrationTests {
         try #require(environment.store.delete(text))
         #expect(menu.makeMenu(for: text).items.map(\.title) == ["恢复", "彻底删除…"])
         let note = try #require(environment.store.newNote())
-        #expect(menu.makeMenu(for: note).items.compactMap { $0.representedObject as? String } == ["open-native-note", "star", "delete"])
+        #expect(menu.makeMenu(for: note).items.compactMap { $0.representedObject as? String } == ["open-native-note", "desktop-note", "star", "delete"])
     }
 
     @Test func filtersBySourceAndFavoriteAndSearchesAcrossTypes() async throws {
@@ -111,6 +111,45 @@ struct WebLibraryIntegrationTests {
         """)
         #expect(selected)
         #expect(text.kind == .text)
+    }
+
+    @Test func desktopActionFlushesDraftAndReflectsNativeChanges() async throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let note = try #require(environment.store.newNote())
+        environment.controller.mainSelection = note.id
+        let web = WebLibraryController(controller: environment.controller)
+        defer { web.close() }
+        web.window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        web.show()
+        let view = try #require(web.window.contentView as? WKWebView)
+        try #require(try await waitForBool(view, script: "!!document.querySelector('[data-act=desktop-note]')"))
+        _ = try await view.evaluateJavaScript("""
+            const field = document.querySelector('.note-edit');
+            field.value = '打开前的草稿';
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('[data-act=desktop-note]').click();
+        """)
+        let manager = environment.controller.desktopNotes
+        for _ in 0..<100 where manager.panels[note.id] == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(manager.panels[note.id] != nil)
+        #expect(note.body == "打开前的草稿")
+        environment.store.updateNote(note, body: "桌面新内容")
+        try #require(try await waitForBool(view, script: "document.querySelector('.note-edit').value === '桌面新内容'"))
+        _ = try await view.evaluateJavaScript("""
+            field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+            field.value = '尚未提交的网页草稿';
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        """)
+        let image = try environment.store.addNoteAttachment(to: note, data: samplePNG(), originalName: "note.png")
+        #expect(environment.store.updateNote(note, document: NoteDocument(blocks: [.image(image)])))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await view.evaluateJavaScript("field.isConnected") as? Bool == true)
+        _ = try await view.evaluateJavaScript("field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))")
+        #expect(await web.flushWebNote())
+        #expect(try await waitForBool(view, script: "!!document.querySelector('.note-inline-image')"))
+        #expect(environment.store.records.contains { $0.id != note.id && $0.body == "尚未提交的网页草稿" })
+        #expect(try NoteDocument.decode(#require(note.noteDocumentData)).images.count == 1)
     }
 
     @Test func richNotesRenderReadOnlyBlocksAndLoadAttachments() async throws {

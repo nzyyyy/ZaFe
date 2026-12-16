@@ -166,6 +166,7 @@ struct WebQuickPanelTests {
         """)
         let title = try await waitForString(webView, attempts: 240, script: "document.querySelector('.note-title')?.value")
         #expect(title == "快捷便签")
+        #expect(try await waitForBool(webView, script: "!!document.querySelector('[data-act=desktop-note] svg rect')"))
         await writeDebugSnapshot(webView, name: "zafe-web-quick-detail")
 
         _ = try await webView.evaluateJavaScript("""

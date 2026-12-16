@@ -36,7 +36,9 @@ final class WebRecordMenu: NSObject {
             add("打开", "open-file")
             add("Finder 中显示", "reveal-file")
             add("复制路径", "copy-path")
-        case .note: add("编辑便签", "open-native-note")
+        case .note:
+            add("编辑便签", "open-native-note")
+            add("放到桌面", "desktop-note")
         }
         menu.addItem(.separator())
         add(record.isFavorite ? "取消收藏" : "收藏", "star")

@@ -162,19 +162,46 @@ const carbonKeyCodes = {
   F1: 122, F2: 120, F3: 99, F4: 118, F5: 96, F6: 97, F7: 98, F8: 100, F9: 101, F10: 109, F11: 103, F12: 111
 };
 
+const noteSaves = new Set();
 function flushNote() {
+  if (composing) return Promise.resolve(false);
   if (noteTimer) { clearTimeout(noteTimer); noteTimer = null; }
   const id = quickMode ? view.state.quickSelection : view.state.selection;
-  const body = document.querySelector('[data-field="note-body"]');
-  const title = document.querySelector('[data-field="note-title"]');
-  if (body && body.dataset.dirty === 'true') {
-    body.dataset.dirty = 'false';
-    post('updateNoteBody', { id, body: body.value });
+  for (const key of ['body', 'title']) {
+    const field = document.querySelector(`[data-field="note-${key}"]`);
+    if (!field || field.dataset.dirty !== 'true') continue;
+    const value = field.value, base = field.defaultValue;
+    field.dataset.dirty = 'false';
+    field.defaultValue = value;
+    const save = post(key === 'body' ? 'updateNoteBody' : 'updateNoteTitle', { id, base, [key]: value })
+      .then(result => {
+        noteSaves.delete(save);
+        if (field.notePending === save) {
+          delete field.notePending;
+          if (!result?.ok) {
+            field.defaultValue = base;
+            field.dataset.dirty = 'true';
+          }
+        }
+        return Boolean(result?.ok);
+      });
+    field.notePending = save;
+    noteSaves.add(save);
   }
-  if (title && title.dataset.dirty === 'true') {
-    title.dataset.dirty = 'false';
-    post('updateNoteTitle', { id, title: title.value });
+  return Promise.all([...noteSaves]).then(results => results.every(Boolean));
+}
+
+// Keep the composition target alive, even when an image turns the note into a read-only preview.
+const deferredNoteSnapshots = [];
+function applyNoteSnapshot(snapshot, quick) {
+  if (composing) {
+    if (!snapshot.selectionOnly) deferredNoteSnapshots.length = 0;
+    deferredNoteSnapshots.push([snapshot, quick]);
+    return;
   }
+  if (snapshot.records?.some(record => record.id === snapshot.selection && record.note?.editable === false)) flushNote();
+  if (quick) { view.applyQuickSnapshot(snapshot); observePanelTitlebar(); }
+  else view.applySnapshot(snapshot);
 }
 
 function scheduleNoteSave() {
@@ -322,6 +349,7 @@ const actions = {
   'open-preview': value => post('preview', { id: value }),
   'save-image': value => post('saveImage', { id: value }),
   convert: value => post('convertToNote', { id: value }),
+  'desktop-note': async value => { if (await flushNote()) post('desktopNote', { id: value }); },
   attach: value => { flushNote(); post('openNativeNoteEditor', { id: value }); },
   'open-native-note': value => { flushNote(); post('openNativeNoteEditor', { id: value }); },
   'open-file': value => post('openFile', { id: value }),
@@ -425,6 +453,7 @@ document.addEventListener('compositionend', event => {
     composing = false;
     event.target.dataset.dirty = 'true';
     scheduleNoteSave();
+    for (const args of deferredNoteSnapshots.splice(0)) applyNoteSnapshot(...args);
   }
   if (event.target.matches('[data-field="translationText"]')) {
     post('translationComposition', { composing: false });
@@ -594,8 +623,8 @@ document.addEventListener('dragstart', event => {
 window.ZaFeApp = {
   ready: true,
   applyState(patch) { view.setState(patch); view.render(); },
-  applySnapshot(snapshot) { view.applySnapshot(snapshot); },
-  applyQuickSnapshot(snapshot) { view.applyQuickSnapshot(snapshot); observePanelTitlebar(); },
+  applySnapshot(snapshot) { applyNoteSnapshot(snapshot, false); },
+  applyQuickSnapshot(snapshot) { applyNoteSnapshot(snapshot, true); },
   async prepareQuickPresentation(waitForPaint) {
     clearTimeout(queryTimer);
     queryTimer = null;
@@ -616,7 +645,7 @@ window.ZaFeApp = {
   applySettingsSnapshot(snapshot) { view.applySettingsSnapshot(snapshot); },
   applyTranslationSnapshot(snapshot) { view.applyTranslationSnapshot(snapshot); observePanelTitlebar(); },
   setNativeWindow(enabled) { document.documentElement.classList.toggle('native-window', Boolean(enabled)); },
-  flushPendingNote() { flushNote(); },
+  flushPendingNote() { return flushNote(); },
   render() { view.render(); }
 };
 window.ZAFE_READY = true;

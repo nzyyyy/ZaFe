@@ -141,10 +141,17 @@ final class WebQuickPanelController: NSObject {
     func flushPendingNote() {
         guard isLoaded else { return }
         Task { @MainActor in
-            try? await host.evaluateAsync("if (window.ZaFeApp) window.ZaFeApp.flushPendingNote(); return true;")
-            try? await Task.sleep(for: .milliseconds(40))
-            _ = controller.store.flush()
+            _ = await flushWebNote()
         }
+    }
+
+    func flushWebNote() async -> Bool {
+        guard isLoaded else { return true }
+        guard await host.flushNoteEdits() else {
+            controller.store.notify("快捷面板便签未保存，请检查编辑内容。")
+            return false
+        }
+        return controller.store.flush()
     }
 
     // MARK: - Observation
@@ -242,6 +249,10 @@ final class WebQuickPanelController: NSObject {
                 }
             case "saveImage": try saveImage(payload)
             case "convertToNote": try convertToNote(payload)
+            case "desktopNote":
+                let note = try record(payload)
+                guard note.kind == .note, note.deletedAt == nil else { throw WebLibraryActionError.invalidRequest }
+                controller.showDesktopNote(note)
             case "openNativeNoteEditor", "attach": try openNativeNoteEditor(payload)
             case "openFile": try openFile(payload)
             case "revealFile": try revealFile(payload)
@@ -255,8 +266,8 @@ final class WebQuickPanelController: NSObject {
             case "prepareDrag":
                 let url = try prepareDrag(payload)
                 return ["ok": true, "url": url ?? ""]
-            case "updateNoteTitle": try updateNoteTitle(payload)
-            case "updateNoteBody": try updateNoteBody(payload)
+            case "updateNoteTitle", "updateNoteBody":
+                try controller.store.applyWebNoteEdit(try record(payload), payload: payload, title: action == "updateNoteTitle")
             case "resumeClipboard": controller.clipboard.resumeByUser()
             case "openClipboardSettings": openClipboardSettings()
             case "performNoticeAction":
@@ -437,25 +448,6 @@ final class WebQuickPanelController: NSObject {
     @objc private func selectTheme(_ sender: NSMenuItem) {
         guard let value = sender.representedObject as? String, let theme = WorkspaceTheme(rawValue: value) else { return }
         controller.changeWorkspaceTheme(theme)
-    }
-
-    private func updateNoteTitle(_ payload: [String: Any]) throws {
-        let record = try record(payload)
-        guard record.kind == .note else { throw WebLibraryActionError.invalidRequest }
-        controller.store.updateNote(record, title: try string(payload, key: "title", maxBytes: 10_000))
-    }
-
-    private func updateNoteBody(_ payload: [String: Any]) throws {
-        let record = try record(payload)
-        guard record.kind == .note, record.deletedAt == nil else {
-            throw WebLibraryActionError.invalidRequest
-        }
-        if let data = record.noteDocumentData {
-            guard let document = try? NoteDocument.decode(data), document.images.isEmpty else {
-                throw WebLibraryActionError.readOnlyNote
-            }
-        }
-        controller.store.updateNote(record, body: try string(payload, key: "body", maxBytes: HistoryLimits.maximumItemBytes))
     }
 
     private func openClipboardSettings() {

@@ -7,6 +7,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp
 const icons = {
   stack:'<path d="m12 3 8.6 4.7L12 12.5 3.4 7.7 12 3Z"/><path d="m3.4 12 8.6 4.8 8.6-4.8M3.4 16.4l8.6 4.8 8.6-4.8"/>',
   columns:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16m5-16v16"/>',
+  desktop:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/>',
   dual:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/>',
   bolt:'<path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/>',
   eye:'<path d="M2 12c2.7-4 6-6 10-6s7.3 2 10 6c-2.7 4-6 6-10 6s-7.3-2-10-6Z"/><circle cx="12" cy="12" r="2.5"/>',
@@ -315,7 +316,7 @@ function detail(record,quick=false) {
  const copied = liveMode && String(live.copiedID) === String(record.id);
  const actions=record.trash?button('恢复','refresh','restore',record.id)+button('彻底删除','trash','delete',record.id,'danger'):
  button(record.star?'取消收藏':'收藏','star','star',record.id,'icon-btn',Boolean(record.star))+
- (record.type==='note'?button('插入附件','image','attach',record.id,'icon-btn'):
+ (record.type==='note'?button('放到桌面','desktop','desktop-note',record.id,'icon-btn')+button('插入附件','image','attach',record.id,'icon-btn'):
    button('快速查看','eye','open-preview',record.id,'icon-btn')+button(copied?'已复制':'复制',copied?'check':'copy','copy',record.id,'icon-btn'))+
  (record.type==='text'?button('转为便签','note','convert',record.id,'icon-btn'):'')+
  (record.type==='image'?button('图片另存为','drop','save-image',record.id,'icon-btn'):'')+
@@ -337,7 +338,7 @@ function detail(record,quick=false) {
     : `<div class="note-text-block">${body}</div>`;
    content=`<div class="note-sheet note-readonly">${rendered}</div><div class="actions" style="margin-top:12px">${button('编辑便签','note','open-native-note',record.id)}</div>`;
   } else {
-   const editor=`<textarea class="note-edit" spellcheck="false" aria-label="便签正文" data-field="note-body" ${editableNote?'':'readonly'}>${body}</textarea>`;
+   const editor=`<textarea class="note-edit" spellcheck="false" aria-label="便签正文" data-field="note-body" ${editableNote?'':'readonly'}>\n${body}</textarea>`;
    content=record.trash?`<p>${body}</p>`:`<div class="note-sheet" data-note-text="${body}">${editor}</div>`;
    if (record.attachment) {
     content+=`<button class="attach" data-act="attachment" data-value="${record.id}"><span class="type-mark">${i('image')}</span><span><b>发布清单.png</b><small>图片附件</small></span></button>`;
@@ -399,6 +400,7 @@ function compatible(before,after){
 function keepDraft(node){
  if(!node)return false;
  if(node.dataset.dirty==='true')return true;
+ if(node.matches('[data-field="note-body"],[data-field="note-title"]'))return Boolean(node.notePending)||(node===document.activeElement&&node.value!==node.defaultValue);
  if(node.matches('input[type="range"]'))return node.matches(':active');
  return node===document.activeElement&&node.matches('textarea,input[type="search"],input[type="text"],input[type="number"],input:not([type])');
 }

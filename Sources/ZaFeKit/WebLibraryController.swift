@@ -192,26 +192,28 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     // MARK: - Window
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if isClosingAfterFlush { return true }
+        if isClosingAfterFlush { return false }
         isClosingAfterFlush = true
         Task { @MainActor in
-            await flushWebNote()
-            sender.close()
+            if await flushWebNote() { sender.close() }
+            isClosingAfterFlush = false
         }
         return false
     }
 
     func windowDidResignKey(_ notification: Notification) {
         Task { @MainActor in
-            await flushWebNote()
+            _ = await flushWebNote()
         }
     }
 
-    private func flushWebNote() async {
-        guard isLoaded else { return }
-        try? await host.evaluateAsync("if (window.ZaFeApp) window.ZaFeApp.flushPendingNote(); return true;")
-        try? await Task.sleep(for: .milliseconds(50))
-        _ = controller.store.flush()
+    func flushWebNote() async -> Bool {
+        guard isLoaded else { return true }
+        guard await host.flushNoteEdits() else {
+            controller.store.notify("内容库便签未保存，请检查编辑内容。")
+            return false
+        }
+        return controller.store.flush()
     }
 
     // MARK: - Messages
@@ -246,6 +248,10 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
                 }
             case "saveImage": try saveImage(payload)
             case "convertToNote": try convertToNote(payload)
+            case "desktopNote":
+                let note = try record(payload)
+                guard note.kind == .note, note.deletedAt == nil else { throw WebLibraryActionError.invalidRequest }
+                controller.showDesktopNote(note)
             case "openNativeNoteEditor": try openNativeNoteEditor(payload)
             case "openFile": try openFile(payload)
             case "revealFile": try revealFile(payload)
@@ -258,8 +264,8 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "prepareDrag":
                 let url = try prepareDrag(payload)
                 return ["ok": true, "url": url ?? ""]
-            case "updateNoteTitle": try updateNoteTitle(payload)
-            case "updateNoteBody": try updateNoteBody(payload)
+            case "updateNoteTitle", "updateNoteBody":
+                try controller.store.applyWebNoteEdit(try record(payload), payload: payload, title: action == "updateNoteTitle")
             case "editorFocus":
                 isEditingText = payload["focused"] as? Bool == true
                 return ["ok": true]
@@ -472,25 +478,6 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
         controller.revealFile(try record(payload))
     }
 
-    private func updateNoteTitle(_ payload: [String: Any]) throws {
-        let record = try record(payload)
-        guard record.kind == .note else { throw WebLibraryActionError.invalidRequest }
-        controller.store.updateNote(record, title: try string(payload, key: "title", maxBytes: 10_000))
-    }
-
-    private func updateNoteBody(_ payload: [String: Any]) throws {
-        let record = try record(payload)
-        guard record.kind == .note, record.deletedAt == nil else {
-            throw WebLibraryActionError.invalidRequest
-        }
-        if let data = record.noteDocumentData {
-            guard let document = try? NoteDocument.decode(data), document.images.isEmpty else {
-                throw WebLibraryActionError.readOnlyNote
-            }
-        }
-        controller.store.updateNote(record, body: try string(payload, key: "body", maxBytes: HistoryLimits.maximumItemBytes))
-    }
-
     private func showAppearanceMenu() {
         let menu = NSMenu()
         let themeItem = NSMenuItem(title: "窗口主题", action: nil, keyEquivalent: "")
@@ -596,13 +583,11 @@ final class WebLibraryMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
 enum WebLibraryActionError: LocalizedError {
     case invalidRequest
     case missingRecord
-    case readOnlyNote
 
     var errorDescription: String? {
         switch self {
         case .invalidRequest: "操作参数无效。"
         case .missingRecord: "找不到对应的记录。"
-        case .readOnlyNote: "这条便签包含图片或附件，请点“编辑便签”修改。"
         }
     }
 }

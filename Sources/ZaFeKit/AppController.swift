@@ -79,6 +79,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var copyHighlightTask: Task<Void, Never>?
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private var quickWeb: WebQuickPanelController?
+    @ObservationIgnored lazy var desktopNotes = DesktopNoteManager(controller: self)
+    @ObservationIgnored private var noteEditorID: UUID?
     @ObservationIgnored private var noteEditorWindow: NSWindow?
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored private var mainWindow: NSWindow?
@@ -109,6 +111,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
         translation = TranslationController(settings: settings, clipboard: clipboard)
         super.init()
+        store.onNotesDeleted = { [weak self] ids in
+            guard let self else { return }
+            for id in ids {
+                desktopNotes.panels[id]?.close()
+                if noteEditorID == id { noteEditorWindow?.close() }
+            }
+        }
         nextResponder = NSApp
         translation.onManageEngines = { [weak self] in self?.openTranslationSettings() }
         captureTools.onCaptureActivityChanged = { [weak self] in
@@ -152,7 +161,14 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     required init?(coder: NSCoder) { return nil }
 
+    func flushNoteEditors() async -> Bool {
+        guard await quickWeb?.flushWebNote() != false,
+              await webManager?.flushWebNote() != false else { return false }
+        return store.flush()
+    }
+
     func stop() {
+        desktopNotes.stop()
         store.imageOCR.cancelAll()
         savePanelFrame()
         translation.stop()
@@ -274,6 +290,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         theme.apply(to: notePreviewWindow)
         previewWeb?.applyTheme()
         theme.apply(to: noteEditorWindow, opaque: true)
+        for panel in desktopNotes.panels.values { theme.apply(to: panel) }
         theme.apply(to: settingsWindow, opaque: true)
         enginesWeb?.applyTheme()
         theme.apply(to: translationModelWindow, opaque: true)
@@ -457,6 +474,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         if window === noteEditorWindow {
+            noteEditorID = nil
             noteEditorWindow = nil
             return
         }
@@ -610,10 +628,24 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         }
     }
 
+    func showDesktopNote(_ record: LibraryRecord) {
+        guard record.kind == .note, record.deletedAt == nil else { return }
+        if noteEditorID == record.id {
+            guard noteEditorWindow?.makeFirstResponder(nil) != false, store.flush() else { return }
+            noteEditorWindow?.close()
+        }
+        guard store.flush() else { return }
+        desktopNotes.show(record)
+    }
+
     /// 富文本便签专用原生编辑器；网页中的“编辑便签”落到这里。
     func openNoteEditor(_ record: LibraryRecord) {
         guard record.kind == .note, record.deletedAt == nil else { return }
-        _ = store.flush()
+        if desktopNotes.panels[record.id] != nil {
+            showDesktopNote(record)
+            return
+        }
+        guard noteEditorWindow?.makeFirstResponder(nil) != false, store.flush() else { return }
         if let noteEditorWindow {
             noteEditorWindow.close()
         }
@@ -628,6 +660,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         window.contentView = content
         settings.workspaceTheme.apply(to: window, opaque: true)
         window.center()
+        noteEditorID = record.id
         noteEditorWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -1087,6 +1120,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 self?.statusDragTracking?.cancel()
                 self?.hideStatusDropPanel()
             }
+            controller.desktopNotes.restore()
             controller.captureTools.restoreOpenPins()
             controller.updateDesktopFloatingBall()
             item.button?.window?.delegate = self
@@ -1220,6 +1254,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         add("打开管理窗口", #selector(showManager), key: "0")
         add("新建便签", #selector(newNote), key: "n")
+        add("新建桌面便签", #selector(newDesktopNote))
         add("添加文件…", #selector(addFiles), key: "o")
         app.addItem(.separator())
         for action in HotKeyAction.captureActions {
@@ -1330,6 +1365,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             MainActor.assumeIsolated { self?.controller?.showSettings() }
         }
     }
+    @objc private func newDesktopNote() {
+        if let controller, let note = controller.store.newNote() { controller.showDesktopNote(note) }
+    }
     @objc private func newNote() { controller?.newNoteFromMenu() }
     @objc private func addFiles() { controller?.addFilesFromMenu() }
     @objc private func captureCommand(_ sender: NSMenuItem) {
@@ -1359,15 +1397,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard controller?.captureTools.confirmQuit() != false else { return .terminateCancel }
-        NSApp.keyWindow?.makeFirstResponder(nil)
-        guard controller?.store.flush() != false else {
-            controller?.showManager()
-            return .terminateCancel
+        guard NSApp.keyWindow?.makeFirstResponder(nil) != false else { return .terminateCancel }
+        Task { @MainActor in
+            guard await controller?.flushNoteEditors() != false else {
+                controller?.showManager()
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            controller?.stop()
+            if let statusDragMonitor { NSEvent.removeMonitor(statusDragMonitor) }
+            finishStatusDrag()
+            sender.reply(toApplicationShouldTerminate: true)
         }
-        controller?.stop()
-        if let statusDragMonitor { NSEvent.removeMonitor(statusDragMonitor) }
-        finishStatusDrag()
-        return .terminateNow
+        return .terminateLater
     }
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if controller?.captureTools.restoreMinimizedPreview() == true { return false }
