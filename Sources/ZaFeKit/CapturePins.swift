@@ -53,12 +53,29 @@ struct PinArchive {
     }
 }
 
+extension NSDockTile {
+    @MainActor func showPinThumbnail(_ image: NSImage?) {
+        contentView = image.map {
+            let view = NSImageView(image: $0)
+            view.frame = CGRect(origin: .zero, size: size)
+            view.autoresizingMask = [.width, .height]
+            view.imageScaling = .scaleProportionallyUpOrDown
+            return view
+        }
+        display()
+    }
+}
+
 @MainActor
 final class PinShelf: NSObject, NSWindowDelegate {
     private let archive: PinArchive
     private var records: [PinRecord] = []
     private var loaded = false
     private var windows: [UUID: PinPanel] = [:]
+    private var minimizedPreviews: [(id: UUID, thumbnail: NSImage?)] = []
+    var dockThumbnail: NSImage? { minimizedPreviews.last?.thumbnail }
+    var hasMinimizedPreview: Bool { !minimizedPreviews.isEmpty }
+    var onPreviewDockChange: (() -> Void)?
     private var persistTask: Task<Void, Never>?
     var onCommand: ((CaptureCommand, CaptureCanvas, NSWindow) -> Void)?
     var report: ((Error) -> Void)?
@@ -89,7 +106,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     func openWindow(_ preview: WindowPinView) {
         let scale = min(1, 460 / preview.size.width, 340 / preview.size.height)
         let size = CGSize(width: max(240, preview.size.width * scale), height: preview.size.height * scale + 52)
-        let panel = PinPanel(frame: Self.visibleFrame(Self.defaultFrame(size: size)))
+        let panel = PinPanel(frame: Self.visibleFrame(Self.defaultFrame(size: size)), miniaturizable: true)
         panel.delegate = self
         panel.showPreview(preview)
         panel.applyWorkspaceTheme(workspaceTheme)
@@ -102,6 +119,12 @@ final class PinShelf: NSObject, NSWindowDelegate {
         }
         windows[panel.pinID] = panel
         panel.present(key: false)
+    }
+
+    func restoreMinimizedPreview() -> Bool {
+        guard let id = minimizedPreviews.last?.id, let panel = windows[id] else { return false }
+        panel.deminiaturize(nil)
+        return true
     }
 
     func openImage(_ image: CGImage, marks: [CaptureMark], near frame: CGRect?, effect: CaptureImageEffect? = nil) throws {
@@ -200,6 +223,26 @@ final class PinShelf: NSObject, NSWindowDelegate {
         if loaded { persist() }
     }
 
+    func windowWillMiniaturize(_ notification: Notification) {
+        guard let panel = notification.object as? PinPanel, let preview = panel.preview else { return }
+        let thumbnail = preview.dockThumbnail()
+        minimizedPreviews.append((panel.pinID, thumbnail))
+        panel.dockTile.showPinThumbnail(thumbnail)
+        onPreviewDockChange?()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        guard let panel = notification.object as? PinPanel else { return }
+        removeMinimizedPreview(panel)
+    }
+
+    private func removeMinimizedPreview(_ panel: PinPanel) {
+        guard let index = minimizedPreviews.firstIndex(where: { $0.id == panel.pinID }) else { return }
+        minimizedPreviews.remove(at: index)
+        panel.dockTile.showPinThumbnail(nil)
+        onPreviewDockChange?()
+    }
+
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let panel = notification.object as? PinPanel else { return }
         panel.preview?.setVisible(panel.occlusionState.contains(.visible))
@@ -216,6 +259,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let panel = notification.object as? PinPanel else { return }
         windows.removeValue(forKey: panel.pinID)
+        removeMinimizedPreview(panel)
         panel.preview?.stop()
         guard let index = records.firstIndex(where: { $0.id == panel.pinID }) else { return }
         panel.canvas?.finishTextEditing()
@@ -294,12 +338,14 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
 
     private(set) var preview: WindowPinView?
 
-    init(frame: CGRect, id: UUID = UUID(), locked: Bool = false, passesMouse: Bool = false) {
+    init(frame: CGRect, id: UUID = UUID(), locked: Bool = false, passesMouse: Bool = false,
+         miniaturizable: Bool = false) {
         pinID = id
         self.locked = locked
         self.passesMouse = passesMouse
-        super.init(contentRect: frame, styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .fullSizeContentView],
-                   backing: .buffered, defer: false)
+        var style: NSWindow.StyleMask = [.titled, .closable, .resizable, .nonactivatingPanel, .fullSizeContentView]
+        if miniaturizable { style.insert(.miniaturizable) }
+        super.init(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         animationBehavior = .none
         title = "ZaFe 贴图"
         titleVisibility = .hidden
@@ -329,7 +375,7 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         bodyView.chrome = chrome
         self.chrome = chrome
         standardWindowButton(.zoomButton)?.isHidden = true
-        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = !miniaturizable
         applyLock()
     }
 

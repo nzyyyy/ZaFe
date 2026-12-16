@@ -1095,9 +1095,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 MainActor.assumeIsolated { self?.trackStatusDrag() }
             }
             installMenu()
-            if settings.showInDock {
-                NSApp.setActivationPolicy(.regular)
-            }
+            controller.captureTools.onPreviewDockChange = { [weak self] in self?.updateDockIcon() }
+            updateDockIcon()
         } catch {
             let alert = NSAlert()
             alert.messageText = "无法打开 ZaFe 资料库"
@@ -1271,7 +1270,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 (menuItem.action == #selector(captureCommand(_:)) && menuItem.tag == Int(HotKeyAction.screenshot.rawValue))
         }
         if menuItem.action == #selector(toggleDockIcon) {
-            menuItem.state = NSApp.activationPolicy() == .regular ? .on : .off
+            menuItem.state = controller?.settings.showInDock == true ? .on : .off
         }
         if menuItem.action == #selector(selectWorkspaceTheme(_:)) {
             guard let controller, let raw = menuItem.representedObject as? String else { return false }
@@ -1303,13 +1302,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             NSMenu.popUpContextMenu(menu, with: NSApp.currentEvent!, for: button)
         } else { controller?.toggleQuickPanel() }
     }
-    @objc private func chooseWindowPin() { controller?.captureTools.chooseWindowPin() }
-    @objc private func showManager() { controller?.showManager() }
-    @objc private func toggleDockIcon() {
-        let show = NSApp.activationPolicy() != .regular
-        if NSApp.setActivationPolicy(show ? .regular : .accessory) {
-            controller?.settings.showInDock = show
+    @objc private func chooseWindowPin() {
+        // Let the status menu finish restoring focus before ordering the picker.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.controller?.captureTools.chooseWindowPin() }
         }
+    }
+    @objc private func showManager() { controller?.showManager() }
+    private func updateDockIcon() {
+        guard let controller else { return }
+        let show = controller.settings.showInDock || controller.captureTools.hasMinimizedPreview
+        let policy: NSApplication.ActivationPolicy = show ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        NSApp.dockTile.showPinThumbnail(controller.captureTools.dockThumbnail)
+    }
+    @objc private func toggleDockIcon() {
+        controller?.settings.showInDock.toggle()
+        updateDockIcon()
     }
     @objc private func selectWorkspaceTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let theme = WorkspaceTheme(rawValue: raw) else { return }
@@ -1361,6 +1370,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         return .terminateNow
     }
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if controller?.captureTools.restoreMinimizedPreview() == true { return false }
         controller?.showManager()
         return true
     }

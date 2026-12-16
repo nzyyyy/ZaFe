@@ -153,7 +153,6 @@ final class WindowPinView: NSView, @preconcurrency SCStreamOutput, SCStreamDeleg
                 status("来源画面不可用")
                 return
             }
-            // Keep just the displayed buffer. Convert to a still image only on explicit freeze.
             lastFrame = buffer
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -212,6 +211,15 @@ final class WindowPinView: NSView, @preconcurrency SCStreamOutput, SCStreamDeleg
             stop()
             status("已暂停")
         }
+    }
+
+    func dockThumbnail() -> NSImage? {
+        guard let lastFrame else { return nil }
+        let frame = CIImage(cvPixelBuffer: lastFrame)
+        let scale = min(1, 256 / max(frame.extent.width, frame.extent.height))
+        let image = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let still = CIContext().createCGImage(image, from: image.extent.integral) else { return nil }
+        return NSImage(cgImage: still, size: .zero)
     }
 
     @objc func freezeFrame() {

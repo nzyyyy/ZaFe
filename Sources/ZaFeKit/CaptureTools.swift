@@ -364,10 +364,18 @@ final class CaptureTools {
             }
         }
         windowPicker = picker
-        picker.makeKeyAndOrderFront(nil)
+        picker.orderFrontRegardless()
+        picker.makeKey()
     }
 
     func restoreOpenPins() { pins.restoreOpen() }
+    var dockThumbnail: NSImage? { pins.dockThumbnail }
+    var hasMinimizedPreview: Bool { pins.hasMinimizedPreview }
+    var onPreviewDockChange: (() -> Void)? {
+        get { pins.onPreviewDockChange }
+        set { pins.onPreviewDockChange = newValue }
+    }
+    func restoreMinimizedPreview() -> Bool { pins.restoreMinimizedPreview() }
     func restoreLastPin() { pins.restoreLast() }
     func disablePinPassThrough() { pins.disablePassThrough() }
 

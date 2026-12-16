@@ -9,16 +9,21 @@ struct WindowPinSource: Identifiable {
     let icon: NSImage?
     var id: CGWindowID { window.windowID }
 
-    static func eligible(layer: Int, size: CGSize, pid: pid_t) -> Bool {
-        layer == 0 && size.width >= 64 && size.height >= 48 && pid != ProcessInfo.processInfo.processIdentifier
+    static func eligible(layer: Int, size: CGSize, pid: pid_t, onScreen: Bool,
+                         showOtherDesktops: Bool, title: String) -> Bool {
+        layer == 0 && size.width >= 64 && size.height >= 48
+            && pid != ProcessInfo.processInfo.processIdentifier
+            && (onScreen || (showOtherDesktops && !title.isEmpty))
     }
 
-    @MainActor init?(_ window: SCWindow) {
+    @MainActor init?(_ window: SCWindow, showOtherDesktops: Bool) {
+        let title = window.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard let owner = window.owningApplication,
-              Self.eligible(layer: window.windowLayer, size: window.frame.size, pid: owner.processID) else { return nil }
+              Self.eligible(layer: window.windowLayer, size: window.frame.size, pid: owner.processID,
+                            onScreen: window.isOnScreen, showOtherDesktops: showOtherDesktops, title: title) else { return nil }
         self.window = window
         app = owner.applicationName
-        title = window.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.title = title
         icon = NSRunningApplication(processIdentifier: owner.processID)?.icon
     }
 
@@ -43,6 +48,14 @@ final class WindowPinPickerModel {
     var columns = 3
     var message = "正在获取窗口…"
     var revision = 0
+    private let defaults: UserDefaults
+    private static let desktopsKey = "windowPinShowOtherDesktops"
+    var showOtherDesktops: Bool {
+        didSet {
+            defaults.set(showOtherDesktops, forKey: Self.desktopsKey)
+            revision += 1
+        }
+    }
     var choose: ((WindowPinSource) -> Void)?
     var dismiss: (() -> Void)?
     var matches: [WindowPinSource] {
@@ -52,20 +65,24 @@ final class WindowPinPickerModel {
         }
     }
 
-    init(theme: WorkspaceTheme) { self.theme = theme }
+    init(theme: WorkspaceTheme, defaults: UserDefaults = .standard) {
+        self.theme = theme
+        self.defaults = defaults
+        showOtherDesktops = defaults.bool(forKey: Self.desktopsKey)
+    }
 
     func load() async {
         sources = []
         index = 0
         message = "正在获取窗口…"
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: !showOtherDesktops)
             guard !Task.isCancelled else { return }
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] ?? []
             let order = list.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
             let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
-            sources = content.windows.compactMap { WindowPinSource($0) }.sorted {
+            sources = content.windows.compactMap { WindowPinSource($0, showOtherDesktops: showOtherDesktops) }.sorted {
                 rank[$0.id, default: .max] < rank[$1.id, default: .max]
             }
             message = CaptureFailure.noShareableWindows.localizedDescription
@@ -100,10 +117,10 @@ final class WindowPinPicker: NSPanel {
         let frame = CGRect(x: available.midX - width / 2, y: available.midY - height / 2, width: width, height: height)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "选择画中画窗口"
-        level = .floating
+        level = .normal
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        isMovableByWindowBackground = true
+        isMovable = true
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         isOpaque = false
         backgroundColor = .clear
@@ -157,23 +174,30 @@ private struct WindowPinGrid: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label("选择画中画窗口", systemImage: "pip.enter").font(theme.titleFont(15))
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 16)
+                    .contentShape(Rectangle())
+                    .gesture(WindowDragGesture())
                 Button { model.revision += 1 } label: { Image(systemName: "arrow.clockwise") }
                     .help("刷新窗口列表").accessibilityLabel("刷新窗口列表")
                 Button { model.dismiss?() } label: { Image(systemName: "xmark") }
                     .help("关闭").accessibilityLabel("关闭")
             }
-            .buttonStyle(.plain).padding(16).foregroundStyle(theme.chromeInk).background(theme.chrome)
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(theme.muted)
-                TextField("搜索应用或窗口名称", text: $model.query).textFieldStyle(.plain).focused($searching)
-                if !model.query.isEmpty {
-                    Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).accessibilityLabel("清除搜索")
+            .buttonStyle(.plain).padding(.horizontal, 16).foregroundStyle(theme.chromeInk).background(theme.chrome)
+            HStack(spacing: 12) {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(theme.muted)
+                    TextField("搜索应用或窗口名称", text: $model.query).textFieldStyle(.plain).focused($searching)
+                    if !model.query.isEmpty {
+                        Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("清除搜索")
+                    }
                 }
+                .padding(10).background(theme.surface, in: RoundedRectangle(cornerRadius: theme.buttonRadius))
+                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).stroke(theme.line))
+                Toggle("显示其他桌面窗口", isOn: $model.showOtherDesktops)
+                    .toggleStyle(.switch).controlSize(.small).fixedSize()
             }
-            .padding(10).background(theme.surface, in: RoundedRectangle(cornerRadius: theme.buttonRadius))
-            .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).stroke(theme.line))
             .padding(.horizontal, 16).padding(.vertical, 10)
             ScrollViewReader { proxy in
                 ScrollView {

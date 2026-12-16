@@ -22,13 +22,79 @@ struct WindowPinTests {
         #expect(panel.isKeyWindow)
     }
 
+    @Test func previewHasDockButtonAndTracksMinimization() throws {
+        _ = NSApplication.shared
+        let shelf = PinShelf(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let preview = WindowPinView(size: CGSize(width: 260, height: 140), filter: SCContentFilter())
+        shelf.openWindow(preview)
+        let panel = try #require(preview.window)
+        defer { panel.close() }
+        let button = try #require(panel.standardWindowButton(.miniaturizeButton))
+        try #require(button.isEnabled && !button.isHidden)
+        #expect(!shelf.restoreMinimizedPreview())
+        #expect(preview.dockThumbnail() == nil)
+        var buffer: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary] as CFDictionary
+        try #require(CVPixelBufferCreate(nil, 640, 400, kCVPixelFormatType_32BGRA, options, &buffer) == kCVReturnSuccess)
+        preview.receive(.complete, buffer: buffer)
+        var dockChanges = 0
+        shelf.onPreviewDockChange = { dockChanges += 1 }
+        // Drive delegate notifications without sending the test runner to the system Dock.
+        shelf.windowWillMiniaturize(Notification(name: NSWindow.willMiniaturizeNotification, object: panel))
+        #expect(shelf.hasMinimizedPreview)
+        let still = try #require(shelf.dockThumbnail)
+        #expect(still.size == CGSize(width: 256, height: 160))
+        #expect((panel.dockTile.contentView as? NSImageView)?.image === still)
+        preview.receive(.complete, buffer: buffer)
+        #expect(shelf.dockThumbnail === still)
+        shelf.windowDidDeminiaturize(Notification(name: NSWindow.didDeminiaturizeNotification, object: panel))
+        #expect(!shelf.hasMinimizedPreview)
+        #expect(shelf.dockThumbnail == nil)
+        #expect(panel.dockTile.contentView == nil)
+        #expect(dockChanges == 2)
+        #expect(!shelf.restoreMinimizedPreview())
+    }
+
     @Test func pickerSkipsOwnAndAuxiliaryWindows() {
         let pid = ProcessInfo.processInfo.processIdentifier
         let size = CGSize(width: 800, height: 500)
-        #expect(WindowPinSource.eligible(layer: 0, size: size, pid: pid + 1))
-        #expect(!WindowPinSource.eligible(layer: 0, size: size, pid: pid))
-        #expect(!WindowPinSource.eligible(layer: 1, size: size, pid: pid + 1))
-        #expect(!WindowPinSource.eligible(layer: 0, size: CGSize(width: 1, height: 1), pid: pid + 1))
+        func eligible(_ layer: Int, _ frameSize: CGSize, _ owner: pid_t, onScreen: Bool = true,
+                      showOtherDesktops: Bool = false, title: String = "") -> Bool {
+            WindowPinSource.eligible(layer: layer, size: frameSize, pid: owner, onScreen: onScreen,
+                                     showOtherDesktops: showOtherDesktops, title: title)
+        }
+        #expect(eligible(0, size, pid + 1))
+        #expect(!eligible(0, size, pid))
+        #expect(!eligible(1, size, pid + 1))
+        #expect(!eligible(0, CGSize(width: 1, height: 1), pid + 1))
+        for title in ["我的电脑", "微信"] {
+            #expect(!eligible(0, size, pid + 1, onScreen: false, title: title))
+            #expect(eligible(0, size, pid + 1, onScreen: false, showOtherDesktops: true, title: title))
+        }
+        #expect(!eligible(0, size, pid + 1, onScreen: false, showOtherDesktops: true))
+        #expect(!eligible(1000, size, pid + 1, onScreen: false, showOtherDesktops: true, title: "我的电脑"))
+    }
+
+    @Test func otherDesktopToggleRefreshesAndPersists() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = WindowPinPickerModel(theme: .collage, defaults: defaults)
+        #expect(!model.showOtherDesktops)
+        model.showOtherDesktops = true
+        #expect(model.revision == 1)
+        let reopened = WindowPinPickerModel(theme: .collage, defaults: defaults)
+        #expect(reopened.showOtherDesktops)
+        reopened.showOtherDesktops = false
+        #expect(!WindowPinPickerModel(theme: .collage, defaults: defaults).showOtherDesktops)
+    }
+
+    @Test func pickerUsesNormalWindowLevelAndCanMove() {
+        _ = NSApplication.shared
+        let picker = WindowPinPicker(theme: .collage) { _ in }
+        defer { picker.close() }
+        #expect(picker.level == .normal)
+        #expect(picker.isMovable)
     }
 
     @Test func gridNavigationClampsPartialRowsAndResetsWhenFiltering() {

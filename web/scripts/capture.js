@@ -106,15 +106,18 @@ function annotation(snapshot) {
 }
 
 function pin(snapshot) {
-  const title = snapshot.passesMouse ? '鼠标穿透已开启 · 从菜单栏解除' : snapshot.live ? '窗口画中画' : '桌面贴图';
+  const title = snapshot.passesMouse ? '鼠标穿透已开启 · 从菜单栏解除' : '桌面贴图';
+  const heading = snapshot.live && !snapshot.passesMouse ? '' :
+    `<h2>${snapshot.live ? '' : i('pin')} ${title}</h2>`;
   const source = snapshot.live && snapshot.appName
     ? `<span class="pin-source" title="${esc(snapshot.sourceTitle || snapshot.appName)}">
         ${snapshot.iconPNG ? `<img alt="" src="data:image/png;base64,${esc(snapshot.iconPNG)}">` : ''}
         <b>${esc(snapshot.appName)}</b></span>` : '';
   const actions = snapshot.passesMouse ? '' :
-    button('贴图菜单','more','controls','','icon-btn') + button('关闭','close','close','','icon-btn ghost');
+    button('贴图菜单','more','controls','','icon-btn') +
+    (snapshot.live ? '' : button('关闭','close','close','','icon-btn ghost'));
   return `<div class="pin">
-    <div class="titlebar"><h2 class="${source && !snapshot.passesMouse ? 'pin-live' : ''}">${i('pin')} ${title}</h2>${source}<div class="space"></div>${actions}</div>
+    <div class="titlebar">${heading}${source}<div class="space"></div>${actions}</div>
   </div>`;
 }
 

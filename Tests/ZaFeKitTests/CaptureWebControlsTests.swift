@@ -278,6 +278,7 @@ struct CaptureWebControlsTests {
         #expect(window.alphaValue == 1 && !window.ignoresMouseEvents)
         #expect(try await view.evaluateJavaScript("""
             !!document.querySelector('[data-act=controls]') &&
+            !!document.querySelector('[data-act=close]') &&
             document.querySelector('.pin .titlebar').getBoundingClientRect().bottom === 51 &&
             getComputedStyle(document.querySelector('.pin .titlebar')).backgroundColor === 'rgb(255, 218, 86)'
         """) as? Bool == true)
@@ -311,8 +312,11 @@ struct CaptureWebControlsTests {
                 document.querySelector('.pin-source b').textContent === 'Microsoft Edge <em>Test</em>' &&
                 document.querySelector('.pin-source').title === 'A & B "title"' &&
                 document.querySelector('.pin-source b').clientWidth > 20 &&
-                document.querySelector('[data-act=close]').getBoundingClientRect().right <= innerWidth &&
-                (document.querySelector('.pin-live').offsetWidth === 0) === (innerWidth < 375)
+                getComputedStyle(document.querySelector('.pin-source b')).webkitUserSelect === 'none' &&
+                !document.querySelector('[data-act=close]') &&
+                !document.querySelector('.pin .titlebar').textContent.includes('画中画') &&
+                document.querySelector('[data-act=controls]').getBoundingClientRect().right <= innerWidth &&
+                !document.querySelector('.pin .titlebar h2')
                 """)
         }
     }
