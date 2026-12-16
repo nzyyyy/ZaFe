@@ -1,0 +1,338 @@
+import AppKit
+
+@MainActor
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSDraggingDestination, NSMenuItemValidation {
+    private var controller: AppController?
+    private var statusItem: NSStatusItem?
+    private var statusDropPanel: StatusDropPanel?
+    private var dismissStatusDrop: Task<Void, Never>?
+    private var statusDragMonitor: Any?
+    private var statusDragTracking: Task<Void, Never>?
+    private var statusMenuSource: NSRunningApplication?
+
+    public override init() { super.init() }
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            let settings = AppSettings()
+            let store = try LibraryStore(directory: LibraryStore.applicationDirectory(), settings: settings)
+            let controller = AppController(store: store, settings: settings)
+            self.controller = controller
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            item.button?.image = AppController.statusIcon
+            item.button?.target = self
+            item.button?.action = #selector(statusClicked)
+            item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            item.button?.toolTip = "ZaFe · \(settings.hotKeyLabel)"
+            statusItem = item
+            controller.statusItem = item
+            controller.onSelectionStart = { [weak self] in
+                self?.statusDragTracking?.cancel()
+                self?.hideStatusDropPanel()
+            }
+            controller.desktopNotes.restore()
+            controller.captureTools.restoreOpenPins()
+            controller.updateDesktopFloatingBall()
+            item.button?.window?.delegate = self
+            item.button?.window?.registerForDraggedTypes([.fileURL])
+            statusDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+                MainActor.assumeIsolated { self?.trackStatusDrag() }
+            }
+            installMenu()
+            controller.captureTools.onPreviewDockChange = { [weak self] in self?.updateDockIcon() }
+            updateDockIcon()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法打开 ZaFe 资料库"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "退出")
+            alert.runModal()
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func trackStatusDrag() {
+        statusDragTracking?.cancel()
+        let pasteboard = NSPasteboard(name: .drag)
+        let initialChangeCount = pasteboard.changeCount
+        statusDragTracking = Task { [weak self] in
+            var checkedCount = initialChangeCount
+            var isFileDrag = false
+            while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
+                if let self, let (anchor, visible) = self.statusDropAnchor() {
+                    let trigger = StatusDropPanel.activationFrame(below: anchor, in: visible)
+                    let pointer = NSEvent.mouseLocation
+                    if !trigger.contains(pointer) && !anchor.contains(pointer) {
+                        self.hideStatusDropPanel()
+                    } else if self.statusDropPanel?.isVisible != true {
+                        let count = pasteboard.changeCount
+                        if count != checkedCount {
+                            checkedCount = count
+                            let metadata = try? await NSPasteboard(name: .drag).detectedMetadata(for: [\.contentType])
+                            isFileDrag = count != initialChangeCount && metadata?.contentType != nil
+                        }
+                        if isFileDrag, !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0,
+                           pasteboard.changeCount == checkedCount, trigger.contains(NSEvent.mouseLocation),
+                           self.statusDropPanel?.isVisible != true {
+                            self.showStatusDropPanel(below: anchor, in: visible)
+                        }
+                    }
+                }
+                do { try await Task.sleep(for: .milliseconds(33)) }
+                catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            self?.statusDragTracking = nil
+            self?.scheduleStatusDropDismissal()
+        }
+    }
+
+    private func statusDropAnchor() -> (NSRect, NSRect)? {
+        guard let button = statusItem?.button, let window = button.window, let screen = window.screen else { return nil }
+        return (window.convertToScreen(button.convert(button.bounds, to: nil)), screen.visibleFrame)
+    }
+
+    private func showStatusDropPanel(below anchor: NSRect, in visible: NSRect) {
+        guard controller?.captureTools.isSelecting != true else { return }
+        let panel = statusDropPanel ?? StatusDropPanel()
+        panel.applyWorkspaceTheme(controller?.settings.workspaceTheme ?? .native)
+        panel.delegate = self
+        statusDropPanel = panel
+        dismissStatusDrop?.cancel()
+        panel.show(below: anchor, in: visible)
+    }
+
+    public func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingSource == nil, sender.draggingSourceOperationMask.contains(.copy),
+              sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else { return [] }
+        dismissStatusDrop?.cancel()
+        if let panel = statusDropPanel, sender.draggingDestinationWindow === panel {
+            panel.setTargeted(true)
+        } else if let (anchor, visible) = statusDropAnchor() {
+            showStatusDropPanel(below: anchor, in: visible)
+        }
+        return .copy
+    }
+
+    public func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        statusDropPanel?.setTargeted(false)
+        if statusDragTracking == nil { scheduleStatusDropDismissal() }
+    }
+
+    private func scheduleStatusDropDismissal() {
+        guard statusDropPanel?.isVisible == true else { return }
+        dismissStatusDrop?.cancel()
+        // Keep the window available until AppKit delivers the drop or enters the other window.
+        dismissStatusDrop = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) }
+            catch { return }
+            self?.hideStatusDropPanel()
+        }
+    }
+
+    public func draggingEnded(_ sender: any NSDraggingInfo) {
+        finishStatusDrag()
+    }
+
+    private func finishStatusDrag() {
+        statusDragTracking?.cancel()
+        statusDragTracking = nil
+        hideStatusDropPanel()
+    }
+
+    public func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        finishStatusDrag()
+        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return false }
+        return controller?.addDroppedFiles(urls, isLocal: sender.draggingSource != nil) == true
+    }
+
+    private func hideStatusDropPanel() {
+        dismissStatusDrop?.cancel()
+        dismissStatusDrop = nil
+        guard let panel = statusDropPanel, panel.isVisible else { return }
+        panel.orderOut(nil)
+        panel.setTargeted(false)
+    }
+
+    private func installMenu() {
+        let menu = NSMenu()
+        let app = NSMenu()
+        func add(_ title: String, _ selector: Selector, key: String = "") {
+            let item = app.addItem(withTitle: title, action: selector, keyEquivalent: key)
+            item.target = self
+        }
+        add("打开管理窗口", #selector(showManager), key: "0")
+        add("新建便签", #selector(newNote), key: "n")
+        add("新建桌面便签", #selector(newDesktopNote))
+        add("添加文件…", #selector(addFiles), key: "o")
+        app.addItem(.separator())
+        for action in HotKeyAction.captureActions {
+            let item = app.addItem(withTitle: action.title, action: #selector(captureCommand(_:)), keyEquivalent: "")
+            item.tag = Int(action.rawValue)
+            item.target = self
+        }
+        add("窗口画中画…", #selector(chooseWindowPin))
+        add("桌面悬浮球", #selector(toggleDesktopFloatingBall))
+        add("平铺贴图", #selector(tilePins))
+        add("恢复上次排列", #selector(restorePinLayout))
+        add("显示全部贴图", #selector(showPins))
+        add("隐藏全部贴图", #selector(hidePins))
+        add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough))
+        app.addItem(.separator())
+        app.addItem(.sectionHeader(title: "翻译"))
+        for action in HotKeyAction.translationActions {
+            let item = app.addItem(withTitle: action.title, action: #selector(translationCommand(_:)), keyEquivalent: "")
+            item.tag = Int(action.rawValue)
+            item.target = self
+        }
+        app.addItem(.separator())
+        let appearance = NSMenu(title: "界面主题")
+        for theme in WorkspaceTheme.allCases {
+            let item = appearance.addItem(withTitle: theme.title, action: #selector(selectWorkspaceTheme(_:)), keyEquivalent: "")
+            item.representedObject = theme.rawValue
+            item.target = self
+        }
+        let appearanceItem = NSMenuItem(title: "界面主题", action: nil, keyEquivalent: "")
+        appearanceItem.submenu = appearance
+        app.addItem(appearanceItem)
+        add("在 Dock 中显示", #selector(toggleDockIcon))
+        add("设置…", #selector(showSettings), key: ",")
+        app.addItem(.separator())
+        add("退出 ZaFe", #selector(quit), key: "q")
+        let root = NSMenuItem()
+        root.submenu = app
+        menu.addItem(root)
+        let edit = NSMenu(title: "编辑")
+        for (title, action, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
+            edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
+        }
+        let editRoot = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
+        editRoot.submenu = edit
+        menu.addItem(editRoot)
+        NSApp.mainMenu = menu
+    }
+
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if controller?.captureTools.isSelecting == true {
+            return menuItem.action == #selector(quit) ||
+                (menuItem.action == #selector(captureCommand(_:)) && menuItem.tag == Int(HotKeyAction.screenshot.rawValue))
+        }
+        if menuItem.action == #selector(restorePinLayout) { return controller?.captureTools.canRestorePinLayout == true }
+        if menuItem.action == #selector(toggleDockIcon) {
+            menuItem.state = controller?.settings.showInDock == true ? .on : .off
+        }
+        if menuItem.action == #selector(selectWorkspaceTheme(_:)) {
+            guard let controller, let raw = menuItem.representedObject as? String else { return false }
+            menuItem.state = controller.settings.workspaceTheme.rawValue == raw ? .on : .off
+        }
+        if menuItem.action == #selector(toggleDesktopFloatingBall) {
+            guard let controller else { return false }
+            menuItem.state = controller.settings.desktopFloatingBallEnabled ? .on : .off
+        }
+        if menuItem.action == #selector(captureCommand(_:)) || menuItem.action == #selector(translationCommand(_:)),
+           let action = HotKeyAction(rawValue: UInt32(menuItem.tag)), let controller {
+            controller.hotKey.registeredShortcut(for: action)?.apply(to: menuItem)
+            if action == .screenshot { return !controller.captureTools.isCapturing }
+        }
+        return true
+    }
+
+    @objc private func statusClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem?.button,
+           let menu = NSApp.mainMenu?.items.first?.submenu {
+            statusMenuSource = NSWorkspace.shared.frontmostApplication
+            controller?.captureTools.trackingMenu = menu
+            let timer = controller?.hotKey.trackScreenshotDuringMenu()
+            defer {
+                timer?.invalidate()
+                controller?.captureTools.trackingMenu = nil
+                statusMenuSource = nil
+            }
+            NSMenu.popUpContextMenu(menu, with: NSApp.currentEvent!, for: button)
+        } else { controller?.toggleQuickPanel() }
+    }
+    @objc private func chooseWindowPin() {
+        // Let the status menu finish restoring focus before ordering the picker.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.controller?.captureTools.chooseWindowPin() }
+        }
+    }
+    @objc private func showManager() { controller?.showManager() }
+    private func updateDockIcon() {
+        guard let controller else { return }
+        let show = controller.settings.showInDock || controller.captureTools.hasMinimizedPreview
+        let policy: NSApplication.ActivationPolicy = show ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        NSApp.dockTile.showPinThumbnail(controller.captureTools.dockThumbnail)
+    }
+    @objc private func toggleDockIcon() {
+        controller?.settings.showInDock.toggle()
+        updateDockIcon()
+    }
+    @objc private func selectWorkspaceTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let theme = WorkspaceTheme(rawValue: raw) else { return }
+        controller?.changeWorkspaceTheme(theme)
+    }
+    @objc private func showSettings() {
+        // Wait for the status menu's event tracking to finish before activating ZaFe.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.controller?.showSettings() }
+        }
+    }
+    @objc private func newDesktopNote() {
+        if let controller, let note = controller.store.newNote() { controller.showDesktopNote(note) }
+    }
+    @objc private func newNote() { controller?.newNoteFromMenu() }
+    @objc private func addFiles() { controller?.addFilesFromMenu() }
+    @objc private func captureCommand(_ sender: NSMenuItem) {
+        guard let action = HotKeyAction(rawValue: UInt32(sender.tag)) else { return }
+        if action == .screenshot, NSApp.currentEvent?.type != .keyDown {
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                MainActor.assumeIsolated { self?.controller?.performShortcut(.screenshot) }
+            }
+        } else {
+            controller?.performShortcut(action)
+        }
+    }
+    @objc private func translationCommand(_ sender: NSMenuItem) {
+        guard let action = HotKeyAction(rawValue: UInt32(sender.tag)) else { return }
+        let source = statusMenuSource ?? NSWorkspace.shared.frontmostApplication
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.controller?.performShortcut(action, sourceApplication: source) }
+        }
+    }
+    @objc private func toggleDesktopFloatingBall() {
+        guard let controller else { return }
+        controller.setDesktopFloatingBallEnabled(!controller.settings.desktopFloatingBallEnabled)
+    }
+    @objc private func tilePins() { controller?.captureTools.tilePins() }
+    @objc private func restorePinLayout() { controller?.captureTools.restorePinLayout() }
+    @objc private func showPins() { controller?.captureTools.setPinsVisible(true) }
+    @objc private func hidePins() { controller?.captureTools.setPinsVisible(false) }
+    @objc private func disablePinPassThrough() { controller?.captureTools.disablePinPassThrough() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard controller?.captureTools.confirmQuit() != false else { return .terminateCancel }
+        guard NSApp.keyWindow?.makeFirstResponder(nil) != false else { return .terminateCancel }
+        Task { @MainActor in
+            guard await controller?.flushNoteEditors() != false else {
+                controller?.showManager()
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            controller?.stop()
+            if let statusDragMonitor { NSEvent.removeMonitor(statusDragMonitor) }
+            finishStatusDrag()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if controller?.captureTools.restoreMinimizedPreview() == true { return false }
+        controller?.showManager()
+        return true
+    }
+}

@@ -169,7 +169,7 @@ final class WebTranslationPanelController: NSObject {
             case "setTranslationText":
                 let text = payload["text"] as? String ?? ""
                 guard text.utf8.count <= HistoryLimits.maximumItemBytes else {
-                    throw WebLibraryActionError.invalidRequest
+                    throw WebActionError.invalidRequest
                 }
                 translation.model.text = text
             case "translateEngine", "retryTranslation":
@@ -186,7 +186,7 @@ final class WebTranslationPanelController: NSObject {
                 case "input": translation.open(.input, from: nil, menuAnchor: nil)
                 case "clipboard": translation.open(.clipboard, from: nil, menuAnchor: nil)
                 case "selection": translation.open(.selection, from: NSWorkspace.shared.frontmostApplication, menuAnchor: nil)
-                default: throw WebLibraryActionError.invalidRequest
+                default: throw WebActionError.invalidRequest
                 }
             case "copyTranslation": translation.copy(try engineID(payload))
             case "toggleTranslationPin": translation.isPinned.toggle()
@@ -197,12 +197,12 @@ final class WebTranslationPanelController: NSObject {
             case "pronounce":
                 guard let word = payload["word"] as? String,
                       let language = payload["language"] as? String else {
-                    throw WebLibraryActionError.invalidRequest
+                    throw WebActionError.invalidRequest
                 }
                 translation.pronounce(word, language: language)
             case "lookUp":
                 guard let word = payload["word"] as? String else {
-                    throw WebLibraryActionError.invalidRequest
+                    throw WebActionError.invalidRequest
                 }
                 translation.lookUp(word, engine: try engineID(payload))
             case "translationComposition":
@@ -297,7 +297,7 @@ final class WebTranslationPanelController: NSObject {
     private func engineID(_ payload: [String: Any]) throws -> TranslationEngineID {
         guard let value = payload["id"] as? String,
               let id = TranslationEngineID(webID: value) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         return id
     }

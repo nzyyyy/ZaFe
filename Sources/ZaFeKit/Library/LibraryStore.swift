@@ -262,7 +262,7 @@ final class LibraryStore {
         guard record.kind == .note, record.deletedAt == nil,
               let base = payload["base"] as? String, base.utf8.count <= limit,
               let value = payload[title ? "title" : "body"] as? String, value.utf8.count <= limit else {
-            throw WebLibraryActionError.invalidRequest
+            throw LibraryError.invalidRequest
         }
         let current = title ? record.title : record.body
         guard current != value else { return }
@@ -274,7 +274,7 @@ final class LibraryStore {
             let draft = try LibraryRecord(kind: .note, isClipboard: false,
                                           title: "冲突副本 · " + (title ? value : record.displayTitle),
                                           body: body, byteCount: body.utf8.count)
-            guard change({ context.insert(draft) }) else { throw WebLibraryActionError.invalidRequest }
+            guard change({ context.insert(draft) }) else { throw LibraryError.invalidRequest }
             notify("便签已在其他窗口修改，网页草稿已另存为冲突副本。", level: .warning)
             return
         }

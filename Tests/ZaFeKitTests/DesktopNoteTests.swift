@@ -94,7 +94,7 @@ struct DesktopNoteTests {
         try store.applyWebNoteEdit(note, payload: ["base": note.body, "body": "迟到的纯文本"], title: false)
         #expect(note.noteDocumentData == saved)
         #expect(store.records.contains { $0.body == "迟到的纯文本" })
-        #expect(throws: WebLibraryActionError.self) {
+        #expect(throws: LibraryError.self) {
             try store.applyWebNoteEdit(note, payload: ["body": "无版本"], title: false)
         }
     }

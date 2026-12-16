@@ -220,7 +220,7 @@ struct FileReferenceError: LocalizedError {
 }
 
 enum LibraryError: LocalizedError {
-    case invalidFile, missingFile, missingImage, tooLarge, emptyClipboard, invalidImage, invalidNoteDocument
+    case invalidFile, missingFile, missingImage, tooLarge, emptyClipboard, invalidImage, invalidNoteDocument, invalidRequest
     var errorDescription: String? {
         switch self {
         case .invalidFile: "无法添加这个文件。"
@@ -230,6 +230,7 @@ enum LibraryError: LocalizedError {
         case .emptyClipboard: "剪贴板中没有可记录的内容。"
         case .invalidImage: "无法读取这张图片。"
         case .invalidNoteDocument: "无法读取便签内容。"
+        case .invalidRequest: "操作参数无效。"
         }
     }
 }

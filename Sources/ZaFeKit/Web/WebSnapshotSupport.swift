@@ -1,25 +1,9 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// Swift → 网页的内容库快照。字段形状与 `web/scripts/views.js` 的产品态约定一致。
-struct WebLibrarySnapshot: Encodable, Equatable {
-    let records: [Record]
-    let ocrPending: Int
-    let selectionOnly: Bool
-    let filter: String
-    let query: String
-    let options: LibraryOptions
-    let counts: [String: Int]?
-    let selection: String?
-    let multi: [String]
-    let trashSelection: String?
-    let theme: String
-    let layout: String
-    let clipboard: String
-    let notice: Notice?
-    let copiedID: String?
-    let focus: String?
-
+/// 各网页快照共享的记录 DTO 与映射逻辑。
+@MainActor
+enum WebSnapshotSupport {
     struct Record: Encodable, Equatable {
         let id: String
         let type: String
@@ -68,87 +52,6 @@ struct WebLibrarySnapshot: Encodable, Equatable {
         var id: String? = nil
         var action: String? = nil
     }
-}
-
-@MainActor
-enum WebLibrarySnapshotBuilder {
-    static func make(controller: AppController, trashSelection: UUID?, checkedTrashIDs: Set<UUID>,
-                     focus: String? = nil, selectionOnly: Bool = false, hitIndex: Int = 0) -> WebLibrarySnapshot {
-        let filter = controller.mainFilter ?? .all
-        let records = selectionOnly
-            ? selectedRecords(controller.mainSelection, store: controller.store, filter: filter, query: controller.mainQuery, options: controller.mainOptions)
-            : controller.mainRecords
-        let visibleIDs = Set(records.map(\.id))
-        let selection: UUID?
-        let multi: Set<UUID>
-        if filter == .trash {
-            selection = trashSelection ?? records.first?.id
-            multi = checkedTrashIDs.intersection(visibleIDs)
-        } else {
-            selection = controller.mainSelection
-            // 与原生列表一致：只有真正多选时才显示批量操作条。
-            multi = controller.mainSelectedIDs.count > 1
-                ? controller.mainSelectedIDs.intersection(visibleIDs)
-                : []
-        }
-        return make(
-            records: records, filter: filter, query: controller.mainQuery,
-            selection: selection, multi: multi,
-            trashSelection: filter == .trash ? selection : nil,
-            theme: controller.settings.workspaceTheme,
-            layout: controller.settings.workspaceLayout,
-            clipboard: controller.clipboard.state,
-            notice: controller.store.notice,
-            copiedID: controller.copiedRecordID,
-            store: controller.store, options: controller.mainOptions,
-            focus: focus, selectionOnly: selectionOnly, hitIndex: hitIndex
-        )
-    }
-
-    /// 纯构建入口：不依赖 `AppController`，便于回归测试。
-    static func make(records: [LibraryRecord], filter: LibraryFilter, query: String,
-                     selection: UUID?, multi: Set<UUID>, trashSelection: UUID?,
-                     theme: WorkspaceTheme, layout: WorkspaceLayout,
-                     clipboard: ClipboardMonitor.State, notice: LibraryNotice?,
-                     copiedID: UUID?, store: LibraryStore, options: LibraryOptions = .init(),
-                     focus: String? = nil, selectionOnly: Bool = false, hitIndex: Int = 0) -> WebLibrarySnapshot {
-        let entries = recordPayloads(records: records, selectedID: selection, store: store, query: query, hitIndex: hitIndex)
-        return WebLibrarySnapshot(
-            records: entries,
-            ocrPending: store.imageOCR.pending,
-            selectionOnly: selectionOnly,
-            filter: filter.webID,
-            query: query,
-            options: options,
-            counts: selectionOnly ? nil : counts(store: store, query: query, options: options),
-            selection: selection?.uuidString,
-            multi: entries.filter { multi.contains(UUID(uuidString: $0.id)!) }.map(\.id),
-            trashSelection: filter == .trash ? trashSelection?.uuidString : nil,
-            theme: theme.rawValue,
-            layout: layout.rawValue,
-            clipboard: clipboardState(clipboard),
-            notice: notice.map {
-                WebLibrarySnapshot.Notice(message: $0.message, level: noticeLevel($0.level))
-            },
-            copiedID: copiedID?.uuidString,
-            focus: focus
-        )
-    }
-
-    private static func counts(store: LibraryStore, query: String, options: LibraryOptions) -> [String: Int] {
-        var result: [String: Int] = [:]
-        for record in store.searchCandidates(query) {
-            if record.deletedAt != nil {
-                result["trash", default: 0] += 1
-                continue
-            }
-            guard record.matches("", filter: .all, options: options) else { continue }
-            result["all", default: 0] += 1
-            result[record.kind.webType, default: 0] += 1
-            if record.isFavorite { result["star", default: 0] += 1 }
-        }
-        return result
-    }
 
     static func selectedRecords(_ id: UUID?, store: LibraryStore, filter: LibraryFilter,
                                 query: String, options: LibraryOptions = .init()) -> [LibraryRecord] {
@@ -158,15 +61,15 @@ enum WebLibrarySnapshotBuilder {
     }
 
     static func recordPayloads(records: [LibraryRecord], selectedID: UUID?,
-                               store: LibraryStore, query: String = "", hitIndex: Int = 0) -> [WebLibrarySnapshot.Record] {
+                               store: LibraryStore, query: String = "", hitIndex: Int = 0) -> [Record] {
         records.map { recordPayload(for: $0, selectedID: selectedID, store: store, query: query, hitIndex: hitIndex) }
     }
 
     private static func recordPayload(for record: LibraryRecord, selectedID: UUID?,
-                                      store: LibraryStore, query: String, hitIndex: Int) -> WebLibrarySnapshot.Record {
+                                      store: LibraryStore, query: String, hitIndex: Int) -> Record {
         let isSelected = record.id == selectedID
         let references = record.kind == .files ? record.references.map { reference in
-            WebLibrarySnapshot.Reference(
+            Reference(
                 name: reference.name,
                 path: reference.path,
                 isDirectory: reference.isDirectory,
@@ -179,7 +82,7 @@ enum WebLibrarySnapshotBuilder {
                   let url = try? reference.resolved().url else { return nil }
             return (url, reference.path)
         }
-        return WebLibrarySnapshot.Record(
+        return Record(
             id: record.id.uuidString,
             type: record.kind.webType,
             title: record.displayTitle,
@@ -206,31 +109,31 @@ enum WebLibrarySnapshotBuilder {
         )
     }
 
-    private static func notePayload(for record: LibraryRecord) -> WebLibrarySnapshot.Note {
-        let textBlock = WebLibrarySnapshot.Block(type: "text", text: record.body, url: nil, name: nil)
+    private static func notePayload(for record: LibraryRecord) -> Note {
+        let textBlock = Block(type: "text", text: record.body, url: nil, name: nil)
         guard record.deletedAt == nil else {
-            return WebLibrarySnapshot.Note(editable: false, blocks: [textBlock])
+            return Note(editable: false, blocks: [textBlock])
         }
         if record.noteDocumentData != nil {
             guard let data = record.noteDocumentData, let document = try? NoteDocument.decode(data) else {
                 // 无法解码时保持只读，避免把带附件的内容覆盖成纯文本。
-                return WebLibrarySnapshot.Note(editable: false, blocks: [textBlock])
+                return Note(editable: false, blocks: [textBlock])
             }
-            let blocks = document.blocks.map { block -> WebLibrarySnapshot.Block in
+            let blocks = document.blocks.map { block -> Block in
                 switch block {
                 case .text(let text):
-                    return WebLibrarySnapshot.Block(type: "text", text: text, url: nil, name: nil)
+                    return Block(type: "text", text: text, url: nil, name: nil)
                 case .image(let image):
-                    return WebLibrarySnapshot.Block(
+                    return Block(
                         type: "image", text: nil,
                         url: "zafe-resource://note/\(record.id.uuidString)/\(image.id.uuidString)",
                         name: image.originalName
                     )
                 }
             }
-            return WebLibrarySnapshot.Note(editable: document.images.isEmpty, blocks: blocks)
+            return Note(editable: document.images.isEmpty, blocks: blocks)
         }
-        return WebLibrarySnapshot.Note(editable: true, blocks: [textBlock])
+        return Note(editable: true, blocks: [textBlock])
     }
 
     private static func summary(for record: LibraryRecord, store: LibraryStore) -> String {
@@ -272,44 +175,6 @@ enum WebLibrarySnapshotBuilder {
         case .success: "success"
         case .warning: "warning"
         case .error: "error"
-        }
-    }
-}
-
-/// 仅在网页已经确认收到相同资料库范围的快照时，后续点选才可以复用列表。
-@MainActor
-final class WebListSnapshotDelivery {
-    private struct Scope: Equatable {
-        let revision: Int
-        let filter: LibraryFilter
-        let query: String
-        let options: LibraryOptions
-        let day: Date
-    }
-
-    private var acknowledged: (scope: Scope, selection: UUID?, showsDetail: Bool)?
-    private var generation = 0
-
-    func send(store: LibraryStore, filter: LibraryFilter, query: String, selection: UUID?,
-              options: LibraryOptions = .init(), showsDetail: Bool = false, canSendSelectionOnly: Bool,
-              update: (Bool) async throws -> Void) async throws {
-        let scope = Scope(revision: store.revision, filter: filter, query: query, options: options,
-                          day: Calendar.current.startOfDay(for: .now))
-        let previous = acknowledged
-        let selectionOnly = canSendSelectionOnly && previous?.scope == scope
-            && (previous?.selection != selection || previous?.showsDetail != showsDetail)
-        // A simultaneous push must send a full list until the preceding one is acknowledged.
-        acknowledged = nil
-        generation += 1
-        let submission = generation
-        do {
-            try await update(selectionOnly)
-        } catch {
-            guard selectionOnly, generation == submission, !Task.isCancelled else { throw error }
-            try await update(false)
-        }
-        if generation == submission {
-            acknowledged = (scope, selection, showsDetail)
         }
     }
 }

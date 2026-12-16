@@ -3,7 +3,7 @@ import Foundation
 
 /// 快捷面板的 Swift → 网页快照。列表用摘要，选中记录才带完整内容。
 struct WebQuickSnapshot: Encodable, Equatable {
-    let records: [WebLibrarySnapshot.Record]
+    let records: [WebSnapshotSupport.Record]
     let ocrPending: Int
     let selectionOnly: Bool
     let filter: String
@@ -12,7 +12,7 @@ struct WebQuickSnapshot: Encodable, Equatable {
     let detail: Bool
     let theme: String
     let clipboard: String
-    let notice: WebLibrarySnapshot.Notice?
+    let notice: WebSnapshotSupport.Notice?
     let copiedID: String?
     let pinned: Bool
     let appearance: Bool
@@ -26,10 +26,10 @@ enum WebQuickSnapshotBuilder {
                      selectionOnly: Bool = false, hitIndex: Int = 0) -> WebQuickSnapshot {
         let selection = controller.quickSelection
         let records = selectionOnly
-            ? WebLibrarySnapshotBuilder.selectedRecords(selection, store: controller.store,
+            ? WebSnapshotSupport.selectedRecords(selection, store: controller.store,
                                                         filter: controller.quickFilter, query: controller.quickQuery)
             : controller.quickRecords
-        let payloads = WebLibrarySnapshotBuilder.recordPayloads(
+        let payloads = WebSnapshotSupport.recordPayloads(
             records: records,
             selectedID: selection,
             store: controller.store, query: controller.quickQuery, hitIndex: hitIndex
@@ -43,16 +43,16 @@ enum WebQuickSnapshotBuilder {
             selection: selection?.uuidString,
             detail: controller.quickDetail != nil,
             theme: controller.settings.workspaceTheme.rawValue,
-            clipboard: WebLibrarySnapshotBuilder.clipboardState(controller.clipboard.state),
+            clipboard: WebSnapshotSupport.clipboardState(controller.clipboard.state),
             notice: controller.store.notice.map {
                 let action: String? = switch $0.action {
                 case .retrySave: "retrySave"
                 case .relocate: "relocate"
                 case nil: nil
                 }
-                return WebLibrarySnapshot.Notice(
+                return WebSnapshotSupport.Notice(
                     message: $0.message,
-                    level: WebLibrarySnapshotBuilder.noticeLevel($0.level),
+                    level: WebSnapshotSupport.noticeLevel($0.level),
                     id: $0.id.uuidString,
                     action: action
                 )

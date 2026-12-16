@@ -229,20 +229,20 @@ final class WebQuickPanelController: NSObject {
                 panel.updateTitlebarDragRegion(payload)
                 return ["ok": true]
             case "quickOpen": try quickOpen(payload)
-            case "quickCopy": controller.copyQuickRecord(try record(payload))
+            case "quickCopy": controller.copyQuickRecord(try WebRecordPayload.record(payload, store: controller.store))
             case "quickBack": controller.closeQuickDetail()
             case "quickFilter": try quickFilter(payload)
             case "quickQuery": try quickQuery(payload)
             case "copy": try copy(payload)
             case "recordMenu":
-                return recordMenu.show(for: try record(payload))
+                return recordMenu.show(for: try WebRecordPayload.record(payload, store: controller.store))
             case "toggleFavorite": try toggleFavorite(payload)
             case "delete": try delete(payload)
             case "newNote": newNote()
             case "chooseFiles": controller.chooseFiles(origin: .quickPanel)
             case "preview": try preview(payload)
             case "indexImage", "viewImageText", "copyImageLine", "moveImageHit":
-                let image = try record(payload)
+                let image = try WebRecordPayload.record(payload, store: controller.store)
                 if let index = try await controller.imageOCRAction(action, record: image, payload: payload,
                                                                   quick: true, selection: controller.quickSelection) {
                     imageCursor = (image.id, controller.quickQuery, index)
@@ -250,8 +250,8 @@ final class WebQuickPanelController: NSObject {
             case "saveImage": try saveImage(payload)
             case "convertToNote": try convertToNote(payload)
             case "desktopNote":
-                let note = try record(payload)
-                guard note.kind == .note, note.deletedAt == nil else { throw WebLibraryActionError.invalidRequest }
+                let note = try WebRecordPayload.record(payload, store: controller.store)
+                guard note.kind == .note, note.deletedAt == nil else { throw WebActionError.invalidRequest }
                 controller.showDesktopNote(note)
             case "openNativeNoteEditor", "attach": try openNativeNoteEditor(payload)
             case "openFile": try openFile(payload)
@@ -264,10 +264,10 @@ final class WebQuickPanelController: NSObject {
             case "toggleAppearance": controller.toggleQuickPanelAppearance()
             case "showThemeMenu": try showThemeMenu(payload)
             case "prepareDrag":
-                let url = try prepareDrag(payload)
+                let url = try WebRecordPayload.prepareDrag(payload, controller: controller)
                 return ["ok": true, "url": url ?? ""]
             case "updateNoteTitle", "updateNoteBody":
-                try controller.store.applyWebNoteEdit(try record(payload), payload: payload, title: action == "updateNoteTitle")
+                try controller.store.applyWebNoteEdit(try WebRecordPayload.record(payload, store: controller.store), payload: payload, title: action == "updateNoteTitle")
             case "resumeClipboard": controller.clipboard.resumeByUser()
             case "openClipboardSettings": openClipboardSettings()
             case "performNoticeAction":
@@ -306,14 +306,14 @@ final class WebQuickPanelController: NSObject {
     }
 
     private func quickOpen(_ payload: [String: Any]) throws {
-        let record = try record(payload)
+        let record = try WebRecordPayload.record(payload, store: controller.store)
         controller.showQuickDetail(record)
     }
 
     private func quickFilter(_ payload: [String: Any]) throws {
         guard let value = payload["filter"] as? String,
               let filter = LibraryFilter(webID: value), LibraryFilter.quickFilters.contains(filter) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         if controller.quickDetail != nil { controller.closeQuickDetail() }
         controller.quickFilter = filter
@@ -321,21 +321,21 @@ final class WebQuickPanelController: NSObject {
     }
 
     private func quickQuery(_ payload: [String: Any]) throws {
-        controller.quickQuery = try string(payload, key: "query", maxBytes: 2_000)
+        controller.quickQuery = try WebRecordPayload.string(payload, key: "query", maxBytes: 2_000)
         if controller.quickDetail == nil { controller.quickSelection = nil }
     }
 
     private func copy(_ payload: [String: Any]) throws {
-        _ = controller.copy(try record(payload), pathsOnly: payload["pathsOnly"] as? Bool == true)
+        _ = controller.copy(try WebRecordPayload.record(payload, store: controller.store), pathsOnly: payload["pathsOnly"] as? Bool == true)
     }
 
     private func toggleFavorite(_ payload: [String: Any]) throws {
-        let record = try record(payload)
+        let record = try WebRecordPayload.record(payload, store: controller.store)
         controller.store.setFavorite(record, !record.isFavorite)
     }
 
     private func delete(_ payload: [String: Any]) throws {
-        let record = try record(payload)
+        let record = try WebRecordPayload.record(payload, store: controller.store)
         if record.isProtected {
             controller.store.delete(record)
             if controller.store.notice == nil {
@@ -377,31 +377,31 @@ final class WebQuickPanelController: NSObject {
     }
 
     private func preview(_ payload: [String: Any]) throws {
-        controller.preview(try record(payload), origin: .quickPanel)
+        controller.preview(try WebRecordPayload.record(payload, store: controller.store), origin: .quickPanel)
     }
 
     private func saveImage(_ payload: [String: Any]) throws {
-        controller.saveImage(try record(payload), origin: .quickPanel)
+        controller.saveImage(try WebRecordPayload.record(payload, store: controller.store), origin: .quickPanel)
     }
 
     private func convertToNote(_ payload: [String: Any]) throws {
-        controller.convertToNote(try record(payload), origin: .quickPanel)
+        controller.convertToNote(try WebRecordPayload.record(payload, store: controller.store), origin: .quickPanel)
     }
 
     private func openNativeNoteEditor(_ payload: [String: Any]) throws {
-        let record = try record(payload)
+        let record = try WebRecordPayload.record(payload, store: controller.store)
         guard record.kind == .note, record.deletedAt == nil else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         controller.openNoteEditor(record)
     }
 
     private func openFile(_ payload: [String: Any]) throws {
-        controller.openFile(try record(payload))
+        controller.openFile(try WebRecordPayload.record(payload, store: controller.store))
     }
 
     private func revealFile(_ payload: [String: Any]) throws {
-        controller.revealFile(try record(payload))
+        controller.revealFile(try WebRecordPayload.record(payload, store: controller.store))
     }
 
     private func showThemeMenu(_ payload: [String: Any]) throws {
@@ -413,7 +413,7 @@ final class WebQuickPanelController: NSObject {
               x >= 0, y >= 0, width > 0, height > 0,
               x + width <= bounds.width, y + height <= bounds.height
         else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         let anchor = CGRect(x: bounds.minX + x, y: view.isFlipped ? bounds.minY + y : bounds.maxY - y - height,
                             width: width, height: height)
@@ -457,37 +457,6 @@ final class WebQuickPanelController: NSObject {
     }
 
     // MARK: - Helpers
-
-    private func recordIDs(_ payload: [String: Any]) throws -> [UUID] {
-        if let values = payload["ids"] as? [String] {
-            let ids = values.compactMap(UUID.init(uuidString:))
-            guard !ids.isEmpty, ids.count <= 5_000 else { throw WebLibraryActionError.invalidRequest }
-            return ids
-        }
-        guard let value = payload["id"] as? String,
-              let id = UUID(uuidString: value) else {
-            throw WebLibraryActionError.invalidRequest
-        }
-        return [id]
-    }
-
-    private func record(_ payload: [String: Any]) throws -> LibraryRecord {
-        let id = try recordIDs(payload)[0]
-        guard let record = controller.store.records.first(where: { $0.id == id }) else {
-            throw WebLibraryActionError.missingRecord
-        }
-        return record
-    }
-
-    private func prepareDrag(_ payload: [String: Any]) throws -> String? {
-        controller.prepareDragURL(for: try record(payload))?.absoluteString
-    }
-
-    private func string(_ payload: [String: Any], key: String, maxBytes: Int) throws -> String {
-        let value = payload[key] as? String ?? ""
-        guard value.utf8.count <= maxBytes else { throw WebLibraryActionError.invalidRequest }
-        return value
-    }
 }
 
 @MainActor

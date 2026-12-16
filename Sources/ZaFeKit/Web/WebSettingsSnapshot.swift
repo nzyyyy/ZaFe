@@ -20,7 +20,7 @@ struct WebSettingsSnapshot: Encodable, Equatable {
     let smartSelection: Bool
     let translationSummary: String
     let translationEnabledCount: Int
-    let notice: WebLibrarySnapshot.Notice?
+    let notice: WebSnapshotSupport.Notice?
 
     struct HotKey: Encodable, Equatable {
         let action: UInt32
@@ -53,7 +53,7 @@ enum WebSettingsSnapshotBuilder {
             historyDays: settings.historyDays,
             historyCount: settings.historyCount,
             historyMegabytes: settings.historyMegabytes,
-            clipboard: WebLibrarySnapshotBuilder.clipboardState(controller.clipboard.state),
+            clipboard: WebSnapshotSupport.clipboardState(controller.clipboard.state),
             automaticImageOCR: settings.automaticImageOCR,
             imageOCR: tab == "history" ? controller.store.imageOCR.stats : .init(),
             autoPinNotes: settings.autoPinNotes,
@@ -62,9 +62,9 @@ enum WebSettingsSnapshotBuilder {
             translationSummary: engines.isEmpty ? "未启用" : engines.map(\.shortTitle).joined(separator: "、"),
             translationEnabledCount: engines.count,
             notice: controller.store.notice.map {
-                WebLibrarySnapshot.Notice(
+                WebSnapshotSupport.Notice(
                     message: $0.message,
-                    level: WebLibrarySnapshotBuilder.noticeLevel($0.level)
+                    level: WebSnapshotSupport.noticeLevel($0.level)
                 )
             }
         )

@@ -177,7 +177,7 @@ final class WebSettingsController: NSObject {
             case "applyHistory": try applyHistory(payload)
             case "setLogin": controller.loginItems.setEnabled(payload["enabled"] as? Bool == true)
             case "setAutomaticImageOCR":
-                guard let enabled = payload["enabled"] as? Bool else { throw WebLibraryActionError.invalidRequest }
+                guard let enabled = payload["enabled"] as? Bool else { throw WebActionError.invalidRequest }
                 controller.settings.automaticImageOCR = enabled
                 if !enabled { controller.store.imageOCR.disableAutomatic() }
             case "backfillImages", "retryImages":
@@ -201,7 +201,7 @@ final class WebSettingsController: NSObject {
                 alert.addButton(withTitle: "关闭并清除")
                 if alert.runModal() == .alertSecondButtonReturn { controller.store.clearOCR() }
             case "setAutoPinNotes":
-                guard let enabled = payload["enabled"] as? Bool else { throw WebLibraryActionError.invalidRequest }
+                guard let enabled = payload["enabled"] as? Bool else { throw WebActionError.invalidRequest }
                 controller.settings.autoPinNotes = enabled
             case "setFloatingBall": controller.setDesktopFloatingBallEnabled(payload["enabled"] as? Bool == true)
             case "setSmartSelection": controller.settings.smartSelectionEnabled = payload["enabled"] as? Bool == true
@@ -227,7 +227,7 @@ final class WebSettingsController: NSObject {
     private func setSettingsTab(_ payload: [String: Any]) throws {
         guard let tab = payload["tab"] as? String,
               ["general", "history", "capture", "translate", "appearance"].contains(tab) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         selectedTab = tab
     }
@@ -240,7 +240,7 @@ final class WebSettingsController: NSObject {
               let label = payload["label"] as? String,
               !label.isEmpty, label.utf8.count <= 64,
               code >= 0, modifiers > 0 else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         let combination = HotKeyCombination(
             code: UInt32(clamping: code),
@@ -263,7 +263,7 @@ final class WebSettingsController: NSObject {
     private func setLayout(_ payload: [String: Any]) throws {
         guard let value = payload["layout"] as? String,
               let layout = WorkspaceLayout(rawValue: value) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         controller.changeWorkspaceLayout(layout)
     }
@@ -271,7 +271,7 @@ final class WebSettingsController: NSObject {
     private func setTheme(_ payload: [String: Any]) throws {
         guard let value = payload["theme"] as? String,
               let theme = WorkspaceTheme(rawValue: value) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         controller.changeWorkspaceTheme(theme)
     }

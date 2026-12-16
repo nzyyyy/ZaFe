@@ -1,120 +1,9 @@
 import AppKit
 
-enum MarkupTool: String, CaseIterable, Codable {
-    case rectangle, ellipse, arrow, line, pencil, highlight, text, number, mosaic, autoMosaic, eraser, spotlight, magnifier, watermark
-
-    var title: String {
-        switch self {
-        case .rectangle: "矩形"
-        case .ellipse: "椭圆"
-        case .arrow: "箭头"
-        case .pencil: "画笔"
-        case .highlight: "荧光笔"
-        case .text: "文字"
-        case .number: "序号"
-        case .mosaic: "马赛克"
-        case .autoMosaic: "自动马赛克"
-        case .line: "直线／折线"
-        case .eraser: "橡皮擦"
-        case .spotlight: "聚光灯"
-        case .magnifier: "放大镜"
-        case .watermark: "水印"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .rectangle: "rectangle"
-        case .ellipse: "circle"
-        case .arrow: "arrow.up.right"
-        case .pencil: "pencil"
-        case .highlight: "highlighter"
-        case .text: "textformat"
-        case .number: "1.circle"
-        case .mosaic: "square.grid.3x3.fill"
-        case .autoMosaic: "person.crop.rectangle"
-        case .line: "point.3.connected.trianglepath.dotted"
-        case .eraser: "eraser"
-        case .spotlight: "lightbulb"
-        case .magnifier: "plus.magnifyingglass"
-        case .watermark: "text.below.photo"
-        }
-    }
-}
-
-enum HighlightShape: String, Codable, CaseIterable {
-    case line, rectangle
-
-    var title: String { self == .line ? "直线" : "矩形" }
-}
-
-struct CaptureMark: Codable, Equatable {
-    var tool: MarkupTool
-    var points: [CGPoint]
-    var text = ""
-    var color = 0
-    var relativeSize: CGFloat? = nil
-    var rotation: CGFloat? = nil
-    var highlightShape: HighlightShape? = nil
-    var style: CaptureStyle? = nil
-
-    var appearance: CaptureStyle {
-        get { style ?? CaptureStyle() }
-        set { style = newValue }
-    }
-
-    @MainActor var ink: NSColor {
-        appearance.color?.appKit ?? MarkupDocument.colors[min(max(0, color), MarkupDocument.colors.count - 1)]
-    }
-
-    var freehand: Bool {
-        tool == .pencil || (tool == .highlight && highlightShape == nil)
-            || ([.mosaic, .eraser].contains(tool) && appearance.area == .brush)
-    }
-
-    var number: Int? { appearance.numberValue ?? Int(text) }
-    var numberFormat: CaptureNumberFormat { appearance.numberFormat ?? .decimal }
-
-    mutating func setNumber(_ value: Int) {
-        appearance.numberValue = value
-        text = numberFormat.label(value)
-    }
-
-    func configuredSize(in bounds: CGRect) -> CGFloat? {
-        relativeSize.map { $0 * min(bounds.width, bounds.height) }
-    }
-
-    var box: CGRect {
-        guard let first = points.first else { return .zero }
-        let last = points.last ?? first
-        return CGRect(x: min(first.x, last.x), y: min(first.y, last.y),
-                      width: abs(first.x - last.x), height: abs(first.y - last.y))
-    }
-
-    func canEdit(with tool: MarkupTool, highlightShape: HighlightShape) -> Bool {
-        switch (self.tool, tool) {
-        case (.pencil, _), (.watermark, _), (.autoMosaic, _): false
-        case (.highlight, .highlight): self.highlightShape == highlightShape
-        case (.rectangle, .ellipse), (.ellipse, .rectangle): true
-        default: self.tool == tool
-        }
-    }
-}
-
-@MainActor
-private final class CaptureTextEditor: NSTextView {
-    var markedTextChanged: (() -> Void)?
-
-    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
-        markedTextChanged?()
-    }
-}
-
 @MainActor
 final class CaptureCanvas: NSView, NSTextViewDelegate {
     let document: MarkupDocument
-    private let directEditing: Bool
+    let directEditing: Bool
     var tool: MarkupTool? {
         didSet {
             if tool != oldValue {
@@ -157,8 +46,8 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         }
     }
     var toolSize: CGFloat?
-    private(set) var toolStyle = CaptureStyle()
-    private var styleOverrides: [MarkupTool: CaptureStyle] = [:]
+    var toolStyle = CaptureStyle()
+    var styleOverrides: [MarkupTool: CaptureStyle] = [:]
     private var colorOverrides: [MarkupTool: Int] = [:]
     var quickRegion: ((CGPoint) -> CGRect?)?
     var captureDate = Date()
@@ -167,8 +56,8 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     var color = 0
     var changed: (() -> Void)?
     private var start: CGPoint?
-    private var pending: CaptureMark?
-    private var vertices: [CGPoint] = []
+    var pending: CaptureMark?
+    var vertices: [CGPoint] = []
     private var copying = false
     private var freehandAnchor: Int?
     private var redactionStart: CGPoint?
@@ -189,7 +78,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     private(set) var hoveredMark: Int? {
         didSet { if hoveredMark != oldValue { needsDisplay = true } }
     }
-    private var textEdit: (mark: CaptureMark, index: Int?, editor: NSTextView, note: Bool)?
+    var textEdit: (mark: CaptureMark, index: Int?, editor: NSTextView, note: Bool)?
     var editingText: Bool { textEdit != nil }
     var keepingTextFocus = false
     var styledAnnotation: CaptureMark? {
@@ -200,7 +89,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     var editingNote: Bool { textEdit?.note == true }
 
     var hasSelectedAnnotation: Bool { selectedMark != nil }
-    private(set) var selectedMark: Int? {
+    var selectedMark: Int? {
         didSet {
             if selectedMark != oldValue { toolChanged?(); needsDisplay = true }
         }
@@ -364,7 +253,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         return normalized(position, clipped: !CaptureAnnotationPreferences.current.allowOutside)
     }
 
-    private func normalized(_ position: CGPoint, clipped: Bool = false) -> CGPoint {
+    func normalized(_ position: CGPoint, clipped: Bool = false) -> CGPoint {
         let x = position.x / max(1, bounds.width), y = position.y / max(1, bounds.height)
         return clipped ? CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y))) : CGPoint(x: x, y: y)
     }
@@ -377,25 +266,8 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
                                         from: layout.points[0], degrees: degrees))
     }
 
-    func defaultStyle(for tool: MarkupTool) -> CaptureStyle {
-        if let style = styleOverrides[tool] { return style }
-        if tool == .highlight { return CaptureAnnotationPreferences.current.highlightStyle }
-        if let style = CaptureAnnotationPreferences.current.styles[tool] { return style }
-        var style = CaptureStyle()
-        switch tool {
-        case .arrow: style.arrow = .classic
-        case .pencil: style.smooth = true
-        case .eraser: style.area = .brush
-        case .text:
-            style.textStyle.bold = false
-            style.textStyle.wrap = .word
-        case .watermark: style.alpha = 0.3
-        default: break
-        }
-        return style
-    }
 
-    private func newMark(_ tool: MarkupTool, points: [CGPoint]) -> CaptureMark {
+    func newMark(_ tool: MarkupTool, points: [CGPoint]) -> CaptureMark {
         var mark = CaptureMark(tool: tool, points: points, color: color,
             relativeSize: toolSize.map { $0 / max(1, min(bounds.width, bounds.height)) },
             highlightShape: tool == .highlight && directEditing ? highlightShape : nil, style: toolStyle)
@@ -403,94 +275,9 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         return mark
     }
 
-    func setHighlightShape(_ shape: HighlightShape) {
-        if let index = selectedMark, selectedAnnotation?.tool == .highlight {
-            var marks = document.marks
-            marks[index].highlightShape = shape
-            highlightShape = shape
-            commit(marks)
-            selectedMark = index
-        } else { highlightShape = shape }
-    }
 
-    func updateAppearance(_ update: (inout CaptureStyle) -> Void) {
-        if var draft = textEdit {
-            update(&draft.mark.appearance)
-            textEdit = draft
-            layoutTextEditor()
-            needsDisplay = true
-        } else if tool == .autoMosaic {
-            update(&toolStyle)
-            commit(document.marks.map { mark in
-                guard mark.tool == .autoMosaic else { return mark }
-                var result = mark
-                update(&result.appearance)
-                return result
-            })
-        } else if tool == .watermark, let index = document.marks.lastIndex(where: { $0.tool == .watermark }) {
-            update(&toolStyle)
-            var marks = document.marks
-            update(&marks[index].appearance)
-            commit(marks)
-        } else if !updateSelectedAnnotation({ update(&$0.appearance) }) {
-            update(&toolStyle)
-            if var pending, !vertices.isEmpty {
-                update(&pending.appearance)
-                if pending.appearance.lineMode == .straight { pending.appearance.lineMode = .polyline }
-                self.pending = pending
-            }
-        }
-        if (styledAnnotation == nil || tool == .watermark || tool == .autoMosaic), let tool {
-            styleOverrides[tool] = toolStyle
-            if window?.isVisible == true { CaptureAnnotationPreferences.current.styles[tool] = toolStyle }
-        }
-        toolChanged?()
-    }
 
-    func updateSize(_ size: CGFloat, for tool: MarkupTool) -> Bool {
-        let relative = size / max(1, min(bounds.width, bounds.height))
-        if var draft = textEdit {
-            if draft.note { draft.mark.appearance.noteSize = relative * 100 }
-            else { draft.mark.relativeSize = relative }
-            textEdit = draft
-            layoutTextEditor()
-            needsDisplay = true
-            return true
-        }
-        if tool == .watermark, let index = document.marks.lastIndex(where: { $0.tool == .watermark }) {
-            var marks = document.marks
-            marks[index].relativeSize = relative
-            commit(marks)
-            return false
-        }
-        return updateSelectedAnnotation { $0.relativeSize = relative }
-    }
 
-    func updateInk(_ index: Int, custom: CaptureColor?) {
-        if var draft = textEdit {
-            draft.mark.color = index
-            draft.mark.appearance.color = custom
-            textEdit = draft
-            layoutTextEditor()
-            needsDisplay = true
-        } else if !updateSelectedAnnotation({ $0.color = index; $0.appearance.color = custom }) {
-            color = index
-            updateAppearance { $0.color = custom }
-            if window?.isVisible == true, let tool {
-                CaptureAnnotationPreferences.current.colors[tool] = index
-                if CaptureAnnotationPreferences.current.commonColor, tool != .highlight {
-                    for other in MarkupTool.allCases where other != .highlight {
-                        CaptureAnnotationPreferences.current.colors[other] = index
-                        var style = defaultStyle(for: other)
-                        style.color = custom
-                        styleOverrides[other] = style
-                        CaptureAnnotationPreferences.current.styles[other] = style
-                    }
-                }
-            }
-        }
-        toolChanged?()
-    }
 
     var nextNumber: Int {
         let format = toolStyle.numberFormat ?? .decimal
@@ -512,49 +299,9 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         toolChanged?()
     }
 
-    func clearAnnotations() {
-        finishTextEditing()
-        finishDrag()
-        vertices = []
-        selectedMark = nil
-        document.clear()
-        changed?()
-        needsDisplay = true
-        toolChanged?()
-    }
 
-    func updateWatermark(_ text: String, date: Date? = nil) {
-        var marks = document.marks
-        let index = marks.lastIndex { $0.tool == .watermark }
-        if text.isEmpty {
-            if let index { marks.remove(at: index) }
-        } else if let index {
-            marks[index].text = text
-        } else {
-            var mark = newMark(.watermark, points: [.zero])
-            mark.style = defaultStyle(for: .watermark)
-            mark.color = CaptureAnnotationPreferences.current.colors[.watermark] ?? color
-            mark.relativeSize = CGFloat(CaptureAnnotationPreferences.current.sizes[.watermark] ?? 18) / max(1, min(bounds.width, bounds.height))
-            mark.text = text
-            mark.appearance.timestamp = date ?? captureDate
-            marks.append(mark)
-        }
-        commit(marks)
-        if window?.isVisible == true, tool == .watermark { CaptureAnnotationPreferences.current.watermark = text }
-    }
 
-    func togglePointer() {
-        updateSelectedAnnotation { mark in
-            let layout = CaptureMarkLayout(mark, in: bounds)
-            mark.appearance.pointer = mark.appearance.pointer == nil
-                ? normalized(CGPoint(x: layout.frame.maxX + 28, y: layout.frame.maxY + 22)) : nil
-        }
-    }
 
-    func editNote() {
-        guard let selectedMark, let mark = selectedAnnotation else { return }
-        editText(mark, replacing: selectedMark, note: true)
-    }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
@@ -993,7 +740,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         }
     }
 
-    private func finishDrag() {
+    func finishDrag() {
         pending = nil
         copying = false
         freehandAnchor = nil
@@ -1177,144 +924,11 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         return true
     }
 
-    private func editText(_ mark: CaptureMark, replacing index: Int? = nil, note: Bool = false) {
-        guard let window, window.attachedSheet == nil else { return }
-        let editor = CaptureTextEditor(frame: .zero)
-        editor.markedTextChanged = { [weak self] in self?.layoutTextEditor() }
-        editor.setAccessibilityLabel("文字标注")
-        editor.isRichText = false
-        editor.allowsUndo = true
-        editor.drawsBackground = false
-        editor.textContainerInset = CGSize(width: 3, height: 2)
-        editor.textContainer?.lineFragmentPadding = 0
-        editor.textContainer?.widthTracksTextView = false
-        let unlimited = CGFloat.greatestFiniteMagnitude
-        editor.textContainer?.containerSize = CGSize(width: unlimited, height: unlimited)
-        editor.string = note ? mark.appearance.note ?? "" : mark.text
-        editor.textColor = mark.ink
-        editor.insertionPointColor = .controlAccentColor
-        editor.wantsLayer = true
-        editor.layer?.borderWidth = 1
-        editor.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
-        textEdit = (mark, index, editor, note)
-        editor.delegate = self
-        addSubview(editor)
-        layoutTextEditor()
-        if !window.makeFirstResponder(editor) { finishTextEditing(commit: false) }
-        toolChanged?()
-        needsDisplay = true
-    }
 
-    private func layoutTextEditor() {
-        guard let (original, _, editor, note) = textEdit else { return }
-        var mark = original
-        let originalLayout = CaptureMarkLayout(original, in: bounds)
-        if note {
-            mark.tool = .text
-            mark.rotation = nil
-            mark.points = [normalized(originalLayout.notePosition)]
-            mark.relativeSize = original.appearance.noteSize.map { $0 / 100 }
-        }
-        mark.text = editor.string.isEmpty ? " " : editor.string
-        let layout = CaptureMarkLayout(mark, in: bounds)
-        let inset = editor.textContainerInset
-        let width = min(layout.labelWidth, max(4, layout.labelSize.width + 4))
-        editor.textContainer?.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
-        if let font = layout.font, !editor.hasMarkedText() {
-            let style = original.appearance.textStyle
-            let alpha = original.ink.alphaComponent * original.appearance.inkAlpha
-            let color = (note ? original.appearance.foreground?.appKit ?? original.ink : original.ink).withAlphaComponent(alpha)
-            let attributes = MarkupDocument.labelAttributes(font: font, color: color, style: style, paragraph: layout.paragraph, unit: layout.unit)
-            let selection = editor.selectedRange()
-            editor.textStorage?.setAttributes(attributes, range: NSRange(location: 0, length: editor.string.utf16.count))
-            editor.typingAttributes = attributes
-            editor.setSelectedRange(selection)
-        }
-        editor.drawsBackground = note && original.appearance.textStyle.background != nil
-        if let background = original.appearance.textStyle.background {
-            editor.backgroundColor = background.appKit.withAlphaComponent(original.appearance.textStyle.backgroundAlpha ?? background.alpha)
-        }
-        let origin = CGPoint(x: layout.frame.minX - inset.width, y: layout.frame.minY - inset.height)
-        editor.frameRotation = 0
-        editor.frame = CGRect(origin: origin.applying(layout.transform),
-                              size: CGSize(width: max(24, ceil(width) + inset.width * 2),
-                                           height: ceil(layout.labelSize.height) + inset.height * 2 + 2))
-        editor.frameRotation = (mark.rotation ?? 0) * 180 / .pi
-        needsDisplay = true
-    }
 
-    func textDidChange(_ notification: Notification) {
-        layoutTextEditor()
-    }
 
-    func textDidEndEditing(_ notification: Notification) {
-        if !keepingTextFocus { finishTextEditing() }
-    }
 
-    func restoreTextFocus() {
-        if let draft = textEdit { window?.makeFirstResponder(draft.editor) }
-    }
 
-    func textView(_ textView: NSTextView, doCommandBy command: Selector) -> Bool {
-        guard !textView.hasMarkedText() else { return false }
-        guard command == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        finishTextEditing()
-        window?.makeFirstResponder(self)
-        return true
-    }
 
-    func finishTextEditing(commit shouldCommit: Bool = true) {
-        guard let (original, index, editor, note) = textEdit else { return }
-        textEdit = nil
-        editor.delegate = nil
-        editor.removeFromSuperview()
-        needsDisplay = true
-        guard shouldCommit else { return }
-        var marks = document.marks
-        var updated = original
-        if note { updated.appearance.note = editor.string.isEmpty ? nil : editor.string }
-        else { updated.text = editor.string }
-        if let index {
-            guard marks.indices.contains(index) else { return }
-            if !note, updated.text.isEmpty {
-                selectedMark = nil
-                marks.remove(at: index)
-            } else { marks[index] = updated }
-        } else {
-            guard !updated.text.isEmpty else { toolChanged?(); return }
-            marks.append(updated)
-        }
-        commit(marks)
-        if (directEditing || tool != nil), CaptureAnnotationPreferences.current.reediting != .disabled,
-           !updated.text.isEmpty { selectedMark = index ?? marks.count - 1 }
-        toolChanged?()
-    }
 
-}
-
-@MainActor
-func captureButton(_ title: String, symbol: String? = nil, action: @escaping () -> Void) -> NSButton {
-    let button = CaptureActionButton(title: title, action: action)
-    button.bezelStyle = .roundRect
-    if let symbol { button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title); button.imagePosition = .imageOnly }
-    button.setAccessibilityLabel(title)
-    button.toolTip = title
-    return button
-}
-
-@MainActor
-private final class CaptureActionButton: NSButton {
-    private let run: () -> Void
-
-    init(title: String, action: @escaping () -> Void) {
-        run = action
-        super.init(frame: .zero)
-        self.title = title
-        target = self
-        self.action = #selector(press)
-    }
-
-    required init?(coder: NSCoder) { nil }
-    @objc private func press() { run() }
 }

@@ -137,7 +137,7 @@ final class WebEnginesController: NSObject {
                 controller.openTranslationModelEditor(nil)
             case "editModel":
                 guard let entry = entry(for: try engineID(payload)), let configuration = entry.configuration else {
-                    throw WebLibraryActionError.missingRecord
+                    throw WebActionError.missingRecord
                 }
                 controller.openTranslationModelEditor(configuration)
             case "deleteModel":
@@ -147,7 +147,7 @@ final class WebEnginesController: NSObject {
             case "configureCredentials":
                 guard let entry = entry(for: try engineID(payload)),
                       entry.engine == .youdao || entry.engine == .deepL else {
-                    throw WebLibraryActionError.missingRecord
+                    throw WebActionError.missingRecord
                 }
                 controller.openTranslationCredentialEditor(entry.engine)
             case "closeEngines":
@@ -165,7 +165,7 @@ final class WebEnginesController: NSObject {
     private func moveEngine(_ payload: [String: Any]) throws {
         let id = try engineID(payload)
         guard let index = controller.settings.translationEnginePreferences.firstIndex(where: { $0.id == id }) else {
-            throw WebLibraryActionError.missingRecord
+            throw WebActionError.missingRecord
         }
         let up = payload["direction"] as? String == "up"
         let destination = up ? index - 1 : index + 2
@@ -177,7 +177,7 @@ final class WebEnginesController: NSObject {
         let id = try engineID(payload)
         guard case .model(let modelID) = id,
               let entry = entry(for: id) else {
-            throw WebLibraryActionError.missingRecord
+            throw WebActionError.missingRecord
         }
         let alert = NSAlert()
         alert.messageText = "删除「\(entry.title)」？"
@@ -190,7 +190,7 @@ final class WebEnginesController: NSObject {
 
     private func setOfficialAPI(_ payload: [String: Any]) throws {
         let id = try engineID(payload)
-        guard let entry = entry(for: id) else { throw WebLibraryActionError.missingRecord }
+        guard let entry = entry(for: id) else { throw WebActionError.missingRecord }
         let enabled = payload["enabled"] as? Bool == true
         switch entry.engine {
         case .youdao:
@@ -211,7 +211,7 @@ final class WebEnginesController: NSObject {
     private func engineID(_ payload: [String: Any]) throws -> TranslationEngineID {
         guard let value = payload["id"] as? String,
               let id = TranslationEngineID(webID: value) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         return id
     }

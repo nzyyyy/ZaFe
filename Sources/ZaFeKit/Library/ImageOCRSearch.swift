@@ -50,19 +50,19 @@ extension AppController {
         let filter = quick ? quickFilter : mainFilter ?? .all
         guard record.kind == .image,
               record.matches(query, filter: filter, options: quick ? .init() : mainOptions) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         if action == "indexImage" {
-            guard record.deletedAt == nil else { throw WebLibraryActionError.invalidRequest }
+            guard record.deletedAt == nil else { throw WebActionError.invalidRequest }
             store.imageOCR.enqueue(record.id, source: .manual)
             return nil
         }
         guard record.id == selection, let text = record.ocrText,
               payload["revision"] as? Int == store.revision, payload["query"] as? String == query,
-              let index = payload["index"] as? Int else { throw WebLibraryActionError.invalidRequest }
+              let index = payload["index"] as? Int else { throw WebActionError.invalidRequest }
         let ranges = ImageOCRHit.ranges(in: text, query: query)
         if action == "moveImageHit", ranges.indices.contains(index) { return index }
-        guard record.deletedAt == nil else { throw WebLibraryActionError.invalidRequest }
+        guard record.deletedAt == nil else { throw WebActionError.invalidRequest }
         if action == "copyImageLine", ranges.indices.contains(index) {
             let string = text as NSString
             let line = string.substring(with: string.lineRange(for: ranges[index])).trimmingCharacters(in: .newlines)
@@ -73,7 +73,7 @@ extension AppController {
         }
         guard action == "viewImageText", let url = store.imageURL(for: record),
               ranges.indices.contains(index) || (ranges.isEmpty && index == 0) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         let id = record.id
         let manager = store.imageOCR

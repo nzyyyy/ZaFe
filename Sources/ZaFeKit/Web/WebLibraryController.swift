@@ -230,7 +230,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "setFilter": try setFilter(payload)
             case "setQuery": try setQuery(payload)
             case "recordMenu":
-                return recordMenu.show(for: try record(payload))
+                return recordMenu.show(for: try WebRecordPayload.record(payload, store: controller.store))
             case "toggleFavorite": try toggleFavorite(payload)
             case "copy": try copy(payload)
             case "delete": try await delete(payload)
@@ -241,7 +241,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "chooseFiles": controller.chooseFiles(origin: .manager)
             case "preview": try preview(payload)
             case "indexImage", "viewImageText", "copyImageLine", "moveImageHit":
-                let image = try record(payload)
+                let image = try WebRecordPayload.record(payload, store: controller.store)
                 if let index = try await controller.imageOCRAction(action, record: image, payload: payload,
                                                                   quick: false, selection: selectedID) {
                     imageCursor = (image.id, controller.mainQuery, index)
@@ -249,8 +249,8 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "saveImage": try saveImage(payload)
             case "convertToNote": try convertToNote(payload)
             case "desktopNote":
-                let note = try record(payload)
-                guard note.kind == .note, note.deletedAt == nil else { throw WebLibraryActionError.invalidRequest }
+                let note = try WebRecordPayload.record(payload, store: controller.store)
+                guard note.kind == .note, note.deletedAt == nil else { throw WebActionError.invalidRequest }
                 controller.showDesktopNote(note)
             case "openNativeNoteEditor": try openNativeNoteEditor(payload)
             case "openFile": try openFile(payload)
@@ -262,10 +262,10 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "resumeClipboard": controller.clipboard.resumeByUser()
             case "openClipboardSettings": openClipboardSettings()
             case "prepareDrag":
-                let url = try prepareDrag(payload)
+                let url = try WebRecordPayload.prepareDrag(payload, controller: controller)
                 return ["ok": true, "url": url ?? ""]
             case "updateNoteTitle", "updateNoteBody":
-                try controller.store.applyWebNoteEdit(try record(payload), payload: payload, title: action == "updateNoteTitle")
+                try controller.store.applyWebNoteEdit(try WebRecordPayload.record(payload, store: controller.store), payload: payload, title: action == "updateNoteTitle")
             case "editorFocus":
                 isEditingText = payload["focused"] as? Bool == true
                 return ["ok": true]
@@ -281,7 +281,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     // MARK: - Actions
 
     private func selectRecord(_ payload: [String: Any]) throws {
-        let id = try recordIDs(payload)[0]
+        let id = try WebRecordPayload.recordIDs(payload)[0]
         if controller.mainFilter == .trash {
             trashSelection = id
         } else {
@@ -296,12 +296,12 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     private func setFilter(_ payload: [String: Any]) throws {
         guard let value = payload["filter"] as? String,
               let filter = LibraryFilter(webID: value) else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         var options = controller.mainOptions
         if payload["source"] != nil || payload["favoritesOnly"] != nil {
             guard let raw = payload["source"] as? String, let source = LibraryOptions.Source(rawValue: raw),
-                  let favorites = payload["favoritesOnly"] as? Bool else { throw WebLibraryActionError.invalidRequest }
+                  let favorites = payload["favoritesOnly"] as? Bool else { throw WebActionError.invalidRequest }
             options = LibraryOptions(source: source, favoritesOnly: favorites)
         }
         guard controller.store.flush() else { return }
@@ -318,7 +318,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     }
 
     private func setQuery(_ payload: [String: Any]) throws {
-        controller.mainQuery = try string(payload, key: "query", maxBytes: 2_000)
+        controller.mainQuery = try WebRecordPayload.string(payload, key: "query", maxBytes: 2_000)
         if controller.mainFilter == .trash {
             let visible = Set(controller.mainRecords.map(\.id))
             checkedTrashIDs.formIntersection(visible)
@@ -331,13 +331,13 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     }
 
     private func toggleFavorite(_ payload: [String: Any]) throws {
-        let ids = try recordIDs(payload)
+        let ids = try WebRecordPayload.recordIDs(payload)
         defer {
             if controller.mainFilter == .favorites || controller.mainOptions.favoritesOnly {
                 controller.reconcileMainSelection()
             }
         }
-        if ids.count == 1, let record = record(id: ids[0]), record.deletedAt == nil {
+        if ids.count == 1, let record = WebRecordPayload.record(id: ids[0], store: controller.store), record.deletedAt == nil {
             controller.store.setFavorite(record, !record.isFavorite)
             return
         }
@@ -347,12 +347,12 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     }
 
     private func copy(_ payload: [String: Any]) throws {
-        let record = try record(payload)
+        let record = try WebRecordPayload.record(payload, store: controller.store)
         _ = controller.copy(record, pathsOnly: payload["pathsOnly"] as? Bool == true)
     }
 
     private func delete(_ payload: [String: Any]) async throws {
-        let ids = Set(try recordIDs(payload))
+        let ids = Set(try WebRecordPayload.recordIDs(payload))
         let targets = controller.store.records.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return }
         if controller.mainFilter == .trash || targets.allSatisfy({ $0.deletedAt != nil }) {
@@ -422,7 +422,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     }
 
     private func restore(_ payload: [String: Any]) throws {
-        let ids = Set(try recordIDs(payload))
+        let ids = Set(try WebRecordPayload.recordIDs(payload))
         controller.store.restore(ids)
         checkedTrashIDs.subtract(ids)
         if let trashSelection, ids.contains(trashSelection) {
@@ -432,7 +432,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     }
 
     private func toggleTrashCheck(_ payload: [String: Any]) throws {
-        let id = try recordIDs(payload)[0]
+        let id = try WebRecordPayload.recordIDs(payload)[0]
         if payload["checked"] as? Bool == true {
             checkedTrashIDs.insert(id)
         } else {
@@ -450,32 +450,32 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     }
 
     private func preview(_ payload: [String: Any]) throws {
-        controller.preview(try record(payload), origin: .manager)
+        controller.preview(try WebRecordPayload.record(payload, store: controller.store), origin: .manager)
     }
 
     private func saveImage(_ payload: [String: Any]) throws {
-        controller.saveImage(try record(payload), origin: .manager)
+        controller.saveImage(try WebRecordPayload.record(payload, store: controller.store), origin: .manager)
     }
 
     private func convertToNote(_ payload: [String: Any]) throws {
-        controller.convertToNote(try record(payload), origin: .manager)
+        controller.convertToNote(try WebRecordPayload.record(payload, store: controller.store), origin: .manager)
     }
 
     private func openNativeNoteEditor(_ payload: [String: Any]) throws {
-        let record = try record(payload)
+        let record = try WebRecordPayload.record(payload, store: controller.store)
         guard record.kind == .note, record.deletedAt == nil else {
-            throw WebLibraryActionError.invalidRequest
+            throw WebActionError.invalidRequest
         }
         _ = controller.store.flush()
         controller.openNoteEditor(record)
     }
 
     private func openFile(_ payload: [String: Any]) throws {
-        controller.openFile(try record(payload))
+        controller.openFile(try WebRecordPayload.record(payload, store: controller.store))
     }
 
     private func revealFile(_ payload: [String: Any]) throws {
-        controller.revealFile(try record(payload))
+        controller.revealFile(try WebRecordPayload.record(payload, store: controller.store))
     }
 
     private func showAppearanceMenu() {
@@ -527,41 +527,6 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
     }
 
     // MARK: - Helpers
-
-    private func recordIDs(_ payload: [String: Any]) throws -> [UUID] {
-        if let values = payload["ids"] as? [String] {
-            let ids = values.compactMap(UUID.init(uuidString:))
-            guard !ids.isEmpty, ids.count <= 5_000 else { throw WebLibraryActionError.invalidRequest }
-            return ids
-        }
-        guard let value = payload["id"] as? String,
-              let id = UUID(uuidString: value) else {
-            throw WebLibraryActionError.invalidRequest
-        }
-        return [id]
-    }
-
-    private func string(_ payload: [String: Any], key: String, maxBytes: Int) throws -> String {
-        let value = payload[key] as? String ?? ""
-        guard value.utf8.count <= maxBytes else { throw WebLibraryActionError.invalidRequest }
-        return value
-    }
-
-    private func record(_ payload: [String: Any]) throws -> LibraryRecord {
-        let id = try recordIDs(payload)[0]
-        guard let record = record(id: id) else {
-            throw WebLibraryActionError.missingRecord
-        }
-        return record
-    }
-
-    private func record(id: UUID) -> LibraryRecord? {
-        controller.store.records.first { $0.id == id }
-    }
-
-    private func prepareDrag(_ payload: [String: Any]) throws -> String? {
-        controller.prepareDragURL(for: try record(payload))?.absoluteString
-    }
 }
 
 @MainActor
@@ -577,17 +542,5 @@ final class WebLibraryMessageBridge: NSObject, WKScriptMessageHandlerWithReply {
             return (["ok": false, "error": "closed"], nil)
         }
         return (await owner.handle(message.body), nil)
-    }
-}
-
-enum WebLibraryActionError: LocalizedError {
-    case invalidRequest
-    case missingRecord
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidRequest: "操作参数无效。"
-        case .missingRecord: "找不到对应的记录。"
-        }
     }
 }

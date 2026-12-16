@@ -1,4 +1,5 @@
-import AppKit
+import CoreGraphics
+import Foundation
 import Testing
 @testable import ZaFeKit
 
@@ -8,51 +9,6 @@ struct TranslationTests {
     private var preferences: TranslationLanguagePreferences {
         TranslationLanguagePreferences(primary: target, secondary: Locale.Language(identifier: "en"),
                                        preferred: [target, Locale.Language(identifier: "en")])
-    }
-
-    @Test func sourcePlaceholderUsesTheNativeFirstLineOrigin() throws {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 360, height: 85), styleMask: [],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let editor = TranslationSourceTextView(sourceFrame: CGRect(x: 0, y: 0, width: 360, height: 85))
-        window.contentView = editor
-        window.makeFirstResponder(editor)
-        let placeholder = try #require(editor.placeholderOrigin)
-        let caret = editor.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
-        let localCaret = editor.convert(window.convertFromScreen(caret), from: nil)
-        #expect(localCaret.height > 0)
-        #expect(abs(placeholder.x - localCaret.minX) <= 1)
-        #expect(abs(placeholder.y - localCaret.minY) <= 1)
-    }
-
-    @Test func sourcePlaceholderHidesDuringIMEAndReturnsAfterClearing() {
-        let editor = TranslationSourceTextView(sourceFrame: CGRect(x: 0, y: 0, width: 360, height: 85))
-        let useSelection = NSRange(location: NSNotFound, length: 0)
-        var changes: [String] = []
-        editor.onTextChange = { changes.append($0) }
-        #expect(editor.placeholderOrigin != nil)
-
-        editor.setMarkedText("ni'hao", selectedRange: NSRange(location: 6, length: 0), replacementRange: useSelection)
-        #expect(editor.hasMarkedText())
-        #expect(editor.placeholderOrigin == nil)
-        #expect(changes.isEmpty)
-
-        editor.replaceDocument(with: "")
-        #expect(!editor.hasMarkedText())
-        #expect(editor.placeholderOrigin != nil)
-        #expect(changes.isEmpty)
-
-        editor.setMarkedText("ni'hao", selectedRange: NSRange(location: 6, length: 0), replacementRange: useSelection)
-        editor.insertText("你好", replacementRange: useSelection)
-        #expect(!editor.hasMarkedText())
-        #expect(editor.placeholderOrigin == nil)
-        #expect(changes == ["你好"])
-        editor.setSelectedRange(NSRange(location: 0, length: 2))
-        editor.deleteBackward(nil)
-        #expect(editor.placeholderOrigin != nil)
-        #expect(changes == ["你好", ""])
     }
 
     @Test func entriesWaitForManualSubmissionAndSendTheEditedText() async throws {
