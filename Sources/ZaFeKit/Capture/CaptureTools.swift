@@ -1,23 +1,21 @@
 import AppKit
-import ScreenCaptureKit
-import UniformTypeIdentifiers
 
 @MainActor
 final class CaptureTools {
-    private let store: LibraryStore
-    private let clipboard: ClipboardMonitor
-    private let pasteboard: NSPasteboard
-    private let pins: PinShelf
+    let store: LibraryStore
+    let clipboard: ClipboardMonitor
+    let pasteboard: NSPasteboard
+    let pins: PinShelf
     private var panels: [CapturePanel] = []
-    private var windowPicker: WindowPinPicker?
+    var windowPicker: WindowPinPicker?
     private var captureTask: Task<Void, Never>?
     private var ocrWindow: CaptureOCRWindow?
     private var selected: CaptureSelection?
     private var returnApplication: NSRunningApplication?
-    private var recorder: CaptureRecording?
-    private var playbacks: [URL: RecordingPlayback] = [:]
-    private var annotationSettingsWindow: NSWindow?
-    private var annotationPreferencesWindow: CaptureAnnotationPreferencesWindow?
+    var recorder: CaptureRecording?
+    var playbacks: [URL: RecordingPlayback] = [:]
+    var annotationSettingsWindow: NSWindow?
+    var annotationPreferencesWindow: CaptureAnnotationPreferencesWindow?
     private var restoreFocusAfterCapture: (() -> Void)?
     weak var trackingMenu: NSMenu?
     var onCaptureActivityChanged: (() -> Void)?
@@ -183,47 +181,6 @@ final class CaptureTools {
         first.selection.updateHover(at: first.selection.convert(first.panel.mouseLocationOutsideOfEventStream, from: nil))
     }
 
-    private nonisolated static func captureWithScreenCaptureKit(
-        _ sizes: [(CGDirectDisplayID, Int, Int)]
-    ) async throws -> [CGDirectDisplayID: CGImage] {
-        try Task.checkCancellation()
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        var snapshots: [CGDirectDisplayID: CGImage] = [:]
-        for (id, width, height) in sizes {
-            try Task.checkCancellation()
-            guard let display = content.displays.first(where: { $0.displayID == id }) else { continue }
-            let config = SCStreamConfiguration()
-            config.width = width
-            config.height = height
-            config.showsCursor = false
-            let filter = SCContentFilter(display: display, excludingWindows: [])
-            snapshots[id] = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        }
-        guard !snapshots.isEmpty else { throw CaptureFailure.displayUnavailable }
-        return snapshots
-    }
-
-    private static func visibleWindows() -> [CaptureWindow] {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return selectionWindows(from: windows)
-    }
-
-    static func selectionWindows(from windows: [[String: Any]]) -> [CaptureWindow] {
-        windows.compactMap { window in
-            guard let layer = window[kCGWindowLayer as String] as? Int,
-                  let processID = window[kCGWindowOwnerPID as String] as? Int32,
-                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds), rect.width >= 20, rect.height >= 20,
-                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return nil }
-            let isMenuBar = layer == NSWindow.Level.mainMenu.rawValue
-            guard isMenuBar || layer == NSWindow.Level.normal.rawValue ||
-                    layer == NSWindow.Level.popUpMenu.rawValue ||
-                    (processID == ProcessInfo.processInfo.processIdentifier && layer == NSWindow.Level.floating.rawValue)
-            else { return nil }
-            return CaptureWindow(processID: processID, frame: rect, isMenuBar: isMenuBar)
-        }
-    }
-
     private func makePanel(frame: CGRect, selection: CaptureSelection) -> CapturePanel {
         let panel = CapturePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         store.settings.workspaceTheme.apply(to: panel)
@@ -276,7 +233,7 @@ final class CaptureTools {
         }
     }
 
-    private func endSelection(restoreFocus: Bool) {
+    func endSelection(restoreFocus: Bool) {
         let wasSelecting = isSelecting
         captureTask?.cancel()
         captureTask = nil
@@ -300,131 +257,6 @@ final class CaptureTools {
     func otherApplicationActivated(_ processID: pid_t) {
         guard isSelecting, processID != returnApplication?.processIdentifier else { return }
         endSelection(restoreFocus: false)
-    }
-
-    func pinClipboard() {
-        guard !isSelecting else { return }
-        do {
-            guard let payload = try ClipboardMonitor.read(from: pasteboard) else { throw CaptureFailure.emptyClipboard }
-            try pins.open(payload)
-        } catch { showError(error) }
-    }
-
-    func pinDrop(_ pasteboard: NSPasteboard) -> Bool {
-        guard !isCapturing else { return false }
-        do {
-            guard let payload = try ClipboardMonitor.read(from: pasteboard) else { return false }
-            if case .files(let urls) = payload, urls.count == 1,
-               let url = urls.first, let image = try Self.droppedImage(at: url) {
-                return try pins.open(.image(image))
-            }
-            return try pins.open(payload)
-        } catch {
-            Task { [weak self] in self?.showError(error) }
-            return false
-        }
-    }
-
-    static func droppedImage(at url: URL) throws -> Data? {
-        guard url.isFileURL else { return nil }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let file = url.resolvingSymlinksInPath()
-        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey])
-        guard values.isRegularFile == true, values.contentType?.conforms(to: .image) == true else { return nil }
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: HistoryLimits.maximumItemBytes + 1) ?? Data()
-        guard data.count <= HistoryLimits.maximumItemBytes else { throw LibraryError.tooLarge }
-        try LibraryStore.validateImage(data)
-        return data
-    }
-
-    func chooseWindowPin(replacing preview: WindowPinView? = nil) {
-        guard !isSelecting else { return }
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-            showError(CaptureFailure.screenPermission, settings: true)
-            return
-        }
-        windowPicker?.close()
-        let replacing = preview != nil
-        let picker = WindowPinPicker(theme: store.settings.workspaceTheme) { [weak self, weak preview] source in
-            guard let self, !isSelecting else { return }
-            if replacing {
-                guard let preview, preview.window?.isVisible == true else { return }
-                preview.replaceSource(source)
-            } else {
-                let view = WindowPinView(source: source)
-                view.changeSource = { [weak self, weak view] in
-                    guard let view else { return }
-                    self?.chooseWindowPin(replacing: view)
-                }
-                pins.openWindow(view)
-                view.start()
-            }
-        }
-        windowPicker = picker
-        picker.orderFrontRegardless()
-        picker.makeKey()
-    }
-
-    func restoreOpenPins() { pins.restoreOpen() }
-    var dockThumbnail: NSImage? { pins.dockThumbnail }
-    var hasMinimizedPreview: Bool { pins.hasMinimizedPreview }
-    var onPreviewDockChange: (() -> Void)? {
-        get { pins.onPreviewDockChange }
-        set { pins.onPreviewDockChange = newValue }
-    }
-    func restoreMinimizedPreview() -> Bool { pins.restoreMinimizedPreview() }
-    func restoreLastPin() { pins.restoreLast() }
-    func tilePins() { pins.tile() }
-    func restorePinLayout() { pins.restoreLayout() }
-    var canRestorePinLayout: Bool { pins.canRestoreLayout }
-    func beginPinPeek() { pins.beginPeek() }
-    func endPinPeek() { pins.endPeek() }
-    func setPinsVisible(_ visible: Bool) { pins.setPinsVisible(visible) }
-    func disablePinPassThrough() { pins.disablePassThrough() }
-
-    func openAnnotationSettings() {
-        if annotationPreferencesWindow == nil {
-            annotationPreferencesWindow = CaptureAnnotationPreferencesWindow { [weak self] in
-                self?.openAdvancedAnnotationSettings()
-            }
-        }
-        annotationPreferencesWindow?.present(theme: store.settings.workspaceTheme)
-    }
-
-    private func openAdvancedAnnotationSettings() {
-        if annotationSettingsWindow == nil {
-            let settings = CaptureAnnotationSettings()
-            let controller = CaptureOptions(build: settings.build)
-            controller.workspaceTheme = store.settings.workspaceTheme
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 335, height: 460),
-                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.title = "截图标注设置"
-            window.contentViewController = controller
-            store.settings.workspaceTheme.apply(to: window, opaque: true)
-            window.setContentSize(CGSize(width: 335, height: 460))
-            window.center()
-            annotationSettingsWindow = window
-        }
-        if let controller = annotationSettingsWindow?.contentViewController as? CaptureOptions, controller.isViewLoaded {
-            controller.rebuild()
-        }
-        NSApp.activate()
-        annotationSettingsWindow?.makeKeyAndOrderFront(nil)
-        annotationSettingsWindow?.makeFirstResponder(nil)
-    }
-
-    func openAccessibilitySettings() {
-        openPrivacySettings("Privacy_Accessibility")
-    }
-
-    private func openPrivacySettings(_ page: String) {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(page)") {
-            NSWorkspace.shared.open(url)
-        }
     }
 
     private func perform(_ command: CaptureCommand, canvas: CaptureCanvas, host: NSWindow) {
@@ -510,36 +342,7 @@ final class CaptureTools {
         window.present(on: screen)
     }
 
-    private func startRecording(from selection: CaptureSelection, host: NSWindow) {
-        guard recorder == nil, let rect = selection.sourceRect, let pixels = selection.pixelSize else { return }
-        let frame = host.convertToScreen(selection.convert(rect, to: nil))
-        let recorder = CaptureRecording(displayID: selection.displayID, rect: rect, pixelSize: pixels,
-                                        directory: store.directory.appendingPathComponent("Recording Work", isDirectory: true))
-        recorder.workspaceTheme = store.settings.workspaceTheme
-        recorder.canceled = { [weak self] in
-            self?.recorder = nil
-            self?.onCaptureActivityChanged?()
-        }
-        recorder.completed = { [weak self] in self?.showPlayback($0) }
-        self.recorder = recorder
-        endSelection(restoreFocus: true)
-        recorder.show(near: frame)
-    }
-
-    private func showPlayback(_ source: URL) {
-        recorder = nil
-        onCaptureActivityChanged?()
-        let playback = RecordingPlayback(source: source)
-        playback.workspaceTheme = store.settings.workspaceTheme
-        playback.onClose = { [weak self] in self?.playbacks.removeValue(forKey: source) }
-        playback.onFavorite = { [weak self] file in
-            _ = self?.store.addFiles([file], favorite: true)
-        }
-        playbacks[source] = playback
-        playback.show()
-    }
-
-    private func showError(_ error: Error, host: NSWindow? = nil, settings: Bool = false) {
+    func showError(_ error: Error, host: NSWindow? = nil, settings: Bool = false) {
         store.notify(error.localizedDescription)
         let alert = NSAlert()
         alert.messageText = error.localizedDescription
@@ -551,13 +354,6 @@ final class CaptureTools {
             NSApp.activate()
             if alert.runModal() == .alertFirstButtonReturn, settings { openPrivacySettings("Privacy_ScreenCapture") }
         }
-    }
-
-    func confirmQuit() -> Bool {
-        guard recorder?.hasUnsavedWork == true || playbacks.values.contains(where: { $0.lastExport == nil || $0.exporting }) else {
-            return true
-        }
-        return RecordingPlayback.confirmDiscard()
     }
 
     func stop() {

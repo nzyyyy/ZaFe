@@ -1,8 +1,6 @@
 import AppKit
 import Observation
 import Quartz
-import SwiftUI
-import UniformTypeIdentifiers
 
 enum OperationOrigin: Equatable {
     case quickPanel, manager, background
@@ -45,31 +43,44 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     let captureTools: CaptureTools
     let translation: TranslationController
     let temporaryContent: TemporaryContentStore
-    var mainFilter: LibraryFilter? = .all
-    private var mainPrimarySelection: UUID?
-    var mainSelectedIDs = Set<UUID>() {
-        didSet {
-            if let mainPrimarySelection, mainSelectedIDs.contains(mainPrimarySelection) { return }
-            if mainSelectedIDs.count < 2 {
-                mainPrimarySelection = mainSelectedIDs.first
-            } else {
-                mainPrimarySelection = mainRecords.first { mainSelectedIDs.contains($0.id) }?.id ?? mainSelectedIDs.first
-            }
-        }
+    let actions: RecordActionService
+    @ObservationIgnored let selection = LibrarySelectionModel()
+    var mainFilter: LibraryFilter? {
+        get { selection.mainFilter }
+        set { selection.mainFilter = newValue }
+    }
+    var mainSelectedIDs: Set<UUID> {
+        get { selection.mainSelectedIDs }
+        set { selection.setSelectedIDs(newValue, visible: mainRecords) }
     }
     var mainSelection: UUID? {
-        get { mainPrimarySelection }
-        set {
-            mainPrimarySelection = newValue
-            mainSelectedIDs = newValue.map { [$0] } ?? []
-        }
+        get { selection.mainSelection }
+        set { selection.mainSelection = newValue }
     }
-    var mainOptions = LibraryOptions()
-    var mainQuery = ""
-    var quickFilter: LibraryFilter = .all
-    var quickQuery = ""
-    var quickSelection: UUID?
-    var quickDetailID: UUID?
+    var mainOptions: LibraryOptions {
+        get { selection.mainOptions }
+        set { selection.mainOptions = newValue }
+    }
+    var mainQuery: String {
+        get { selection.mainQuery }
+        set { selection.mainQuery = newValue }
+    }
+    var quickFilter: LibraryFilter {
+        get { selection.quickFilter }
+        set { selection.quickFilter = newValue }
+    }
+    var quickQuery: String {
+        get { selection.quickQuery }
+        set { selection.quickQuery = newValue }
+    }
+    var quickSelection: UUID? {
+        get { selection.quickSelection }
+        set { selection.quickSelection = newValue }
+    }
+    var quickDetailID: UUID? {
+        get { selection.quickDetailID }
+        set { selection.quickDetailID = newValue }
+    }
     var isPinned = false
     var isAdjustingPanelAppearance = false
     var pendingDeletion: DeleteRequest?
@@ -80,25 +91,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private var quickWeb: WebQuickPanelController?
     @ObservationIgnored lazy var desktopNotes = DesktopNoteManager(controller: self)
-    @ObservationIgnored private var noteEditorID: UUID?
-    @ObservationIgnored private var noteEditorWindow: NSWindow?
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
-    @ObservationIgnored private var mainWindow: NSWindow?
-    @ObservationIgnored private var webManager: WebLibraryController?
-    @ObservationIgnored private var settingsWindow: NSWindow?
-    @ObservationIgnored private var settingsWeb: WebSettingsController?
-    @ObservationIgnored private var enginesWeb: WebEnginesController?
-    @ObservationIgnored private var translationModelWindow: NSWindow?
-    @ObservationIgnored private var translationCredentialWindow: NSWindow?
-    @ObservationIgnored var notePreviewWindow: NSWindow?
-    @ObservationIgnored var previewWeb: WebPreviewController?
-    @ObservationIgnored weak var notePreviewReturnWindow: NSWindow?
-    @ObservationIgnored weak var notePreviewReturnResponder: NSResponder?
+    @ObservationIgnored lazy var windows = WindowCoordinator(controller: self)
     @ObservationIgnored private var previousApplication: NSRunningApplication?
     @ObservationIgnored private var localKeyMonitor: Any?
     @ObservationIgnored private var cleanupTimer: Timer?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
-    @ObservationIgnored var previewURLs: [URL] = []
     @ObservationIgnored var statusItem: NSStatusItem?
     @ObservationIgnored var onSelectionStart: (() -> Void)?
 
@@ -107,7 +105,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         self.store = store
         self.settings = settings
         self.temporaryContent = temporaryContent
-        clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard)
+        let clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard)
+        self.clipboard = clipboard
+        actions = RecordActionService(store: store, clipboard: clipboard, temporaryContent: temporaryContent)
         captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
         translation = TranslationController(settings: settings, clipboard: clipboard)
         super.init()
@@ -115,7 +115,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             guard let self else { return }
             for id in ids {
                 desktopNotes.panels[id]?.close()
-                if noteEditorID == id { noteEditorWindow?.close() }
+                if windows.noteEditorID == id { windows.noteEditorWindow?.close() }
             }
         }
         nextResponder = NSApp
@@ -166,7 +166,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func flushNoteEditors() async -> Bool {
         guard await quickWeb?.flushWebNote() != false,
-              await webManager?.flushWebNote() != false else { return false }
+              await windows.webManager?.flushWebNote() != false else { return false }
         return store.flush()
     }
 
@@ -185,21 +185,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         copyFeedbackTask?.cancel()
         copyHighlightTask?.cancel()
         temporaryContent.cleanup()
-        notePreviewWindow?.close()
-        noteEditorWindow?.close()
-        noteEditorWindow = nil
-        enginesWeb?.close()
-        enginesWeb = nil
-        translationModelWindow?.close()
-        translationModelWindow = nil
-        translationCredentialWindow?.close()
-        translationCredentialWindow = nil
-        settingsWeb?.close()
-        settingsWeb = nil
+        windows.closeAll()
         quickWeb?.close()
         quickWeb = nil
-        webManager?.close()
-        webManager = nil
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
     }
@@ -215,7 +203,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             return event
         }
         let isEditingText = responder is NSTextView || responder is NSTextField
-        if NSApp.keyWindow === mainWindow, webManager?.isEditingText == true { return event }
+        if NSApp.keyWindow === windows.mainWindow, windows.webManager?.isEditingText == true { return event }
         if NSApp.keyWindow === panel, quickWeb?.isEditingText == true { return event }
         if NSApp.keyWindow === panel {
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -252,7 +240,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             default: return event
             }
         }
-        if NSApp.keyWindow === mainWindow, mainFilter != .trash, event.keyCode == 49, !isEditingText,
+        if NSApp.keyWindow === windows.mainWindow, mainFilter != .trash, event.keyCode == 49, !isEditingText,
            let record = store.records.first(where: { $0.id == mainSelection }), canPreview(record) {
             preview(record, origin: .manager)
             return nil
@@ -275,12 +263,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func changeWorkspaceLayout(_ layout: WorkspaceLayout) {
         guard layout != settings.workspaceLayout else { return }
-        if webManager != nil {
+        if windows.webManager != nil {
             guard store.flush() else { return }
             settings.workspaceLayout = layout
             return
         }
-        if let mainWindow, !mainWindow.makeFirstResponder(nil) { return }
+        if let mainWindow = windows.mainWindow, !mainWindow.makeFirstResponder(nil) { return }
         guard store.flush() else { return }
         settings.workspaceLayout = layout
     }
@@ -288,22 +276,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func changeWorkspaceTheme(_ theme: WorkspaceTheme) {
         guard theme != settings.workspaceTheme else { return }
         settings.workspaceTheme = theme
-        theme.apply(to: mainWindow, opaque: true)
-        theme.apply(to: settingsWindow, opaque: true)
-        theme.apply(to: notePreviewWindow)
-        previewWeb?.applyTheme()
-        theme.apply(to: noteEditorWindow, opaque: true)
+        windows.applyTheme(theme)
         for panel in desktopNotes.panels.values { theme.apply(to: panel) }
-        theme.apply(to: settingsWindow, opaque: true)
-        enginesWeb?.applyTheme()
-        theme.apply(to: translationModelWindow, opaque: true)
-        theme.apply(to: translationCredentialWindow, opaque: true)
         panel?.applyWorkspaceTheme(theme)
         translation.applyWorkspaceTheme()
         captureTools.applyWorkspaceTheme()
         floatingBall?.applyWorkspaceTheme(theme)
-        webManager?.applyTheme(theme)
-        settingsWeb?.applyTheme(theme)
     }
 
     func showQuickPanel() {
@@ -385,11 +363,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     @discardableResult
     func copy(_ record: LibraryRecord, pathsOnly: Bool = false) -> Bool {
-        store.clearNotice()
-        guard clipboard.copy(record, pathsOnly: pathsOnly) else { return false }
-        if store.notice?.level != .warning {
-            store.notify(pathsOnly ? "已复制路径" : "已复制", level: .success)
-        }
+        guard actions.copy(record, pathsOnly: pathsOnly) else { return false }
         markCopied(record)
         if panel?.isVisible != true { flashCopyConfirmation() }
         return true
@@ -406,7 +380,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             return
         }
         do {
-            try clipboard.copyTextWithoutHistory(record.body)
+            try actions.copyTextWithoutHistory(record.body)
             markCopied(record)
             store.notify("已复制正文", level: .success)
         } catch { store.report(error, record: record) }
@@ -437,7 +411,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func windowDidResignKey(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === panel {
-            if captureTools.isSelecting || notePreviewWindow?.isVisible == true { return }
+            if captureTools.isSelecting || windows.notePreviewWindow?.isVisible == true { return }
             quickWeb?.flushPendingNote()
             window.makeFirstResponder(nil)
             if !isPinned, store.flush() {
@@ -469,129 +443,38 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if sender === notePreviewWindow { return true }
+        if sender === windows.notePreviewWindow { return true }
         sender.makeFirstResponder(nil)
         return store.flush()
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
-        if window === noteEditorWindow {
-            noteEditorID = nil
-            noteEditorWindow = nil
-            return
-        }
-        if window === enginesWeb?.window {
-            enginesWeb = nil
-            return
-        }
-        if window === translationModelWindow {
-            translationModelWindow = nil
-            return
-        }
-        if window === translationCredentialWindow {
-            translationCredentialWindow = nil
-            return
-        }
-        guard window === notePreviewWindow else { return }
-        notePreviewWindow = nil
-        previewWeb = nil
-        if let returnWindow = notePreviewReturnWindow, returnWindow.isVisible {
-            returnWindow.makeKeyAndOrderFront(nil)
-            if let responder = notePreviewReturnResponder { returnWindow.makeFirstResponder(responder) }
-        }
-        notePreviewReturnWindow = nil
-        notePreviewReturnResponder = nil
+        windows.windowWillClose(window)
     }
 
     func showManager() {
         closeQuickPanel(returnFocus: false)
-        if webManager == nil {
-            let manager = WebLibraryController(controller: self)
-            webManager = manager
-            mainWindow = manager.window
-        }
-        NSApp.activate()
-        webManager?.show()
+        windows.showManager()
     }
 
     func showSettings(imageOCR: Bool = false) {
         closeQuickPanel(returnFocus: false)
         loginItems.refresh()
-        if settingsWeb == nil {
-            let web = WebSettingsController(controller: self)
-            settingsWeb = web
-            settingsWindow = web.window
-        }
-        NSApp.activate()
-        settingsWeb?.show(imageOCR: imageOCR)
+        windows.showSettings(imageOCR: imageOCR)
     }
 
     /// 翻译引擎管理使用网页列表；模型和凭据编辑仍打开原生安全表单。
     func openTranslationSettings() {
-        if enginesWeb == nil {
-            let web = WebEnginesController(controller: self)
-            web.window.delegate = self
-            enginesWeb = web
-        }
-        enginesWeb?.show()
+        windows.showTranslationEngines()
     }
 
     func openTranslationModelEditor(_ configuration: ModelTranslationConfiguration?) {
-        translationModelWindow?.close()
-        translationModelWindow = nil
-        let isNew = configuration == nil
-        let config = configuration ?? ModelTranslationConfiguration()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
-                              styleMask: [.titled, .closable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = isNew ? "添加翻译模型" : "编辑翻译模型"
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 460, height: 360)
-        window.delegate = self
-        let content = PanelHostingView(rootView: TranslationModelEditor(configuration: config, isNew: isNew) { [weak self] draft, key in
-            guard let self else { return }
-            try self.translation.saveModel(draft, key: key)
-            self.translationModelWindow?.close()
-            self.translationModelWindow = nil
-        } delete: { [weak self] in
-            guard let self else { return }
-            try self.translation.deleteModel(config.id)
-            self.translationModelWindow?.close()
-            self.translationModelWindow = nil
-        } cancelNew: { [weak self] in
-            self?.translationModelWindow?.close()
-            self?.translationModelWindow = nil
-        })
-        content.themeProvider = { [settings] in settings.workspaceTheme }
-        window.contentView = content
-        settings.workspaceTheme.apply(to: window, opaque: true)
-        window.center()
-        translationModelWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)
+        windows.openTranslationModelEditor(configuration)
     }
 
     func openTranslationCredentialEditor(_ engine: TranslationEngine) {
-        translationCredentialWindow?.close()
-        translationCredentialWindow = nil
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 420),
-                              styleMask: [.titled, .closable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = "\(engine.title) 凭据"
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 420, height: 320)
-        window.delegate = self
-        let content = PanelHostingView(rootView: TranslationEngineDetail(engine: engine, settings: settings))
-        content.themeProvider = { [settings] in settings.workspaceTheme }
-        window.contentView = content
-        settings.workspaceTheme.apply(to: window, opaque: true)
-        window.center()
-        translationCredentialWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)
+        windows.openTranslationCredentialEditor(engine)
     }
 
     func newNote(origin: OperationOrigin = .quickPanel) {
@@ -633,9 +516,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func showDesktopNote(_ record: LibraryRecord) {
         guard record.kind == .note, record.deletedAt == nil else { return }
-        if noteEditorID == record.id {
-            guard noteEditorWindow?.makeFirstResponder(nil) != false, store.flush() else { return }
-            noteEditorWindow?.close()
+        if windows.noteEditorID == record.id {
+            guard windows.noteEditorWindow?.makeFirstResponder(nil) != false, store.flush() else { return }
+            windows.noteEditorWindow?.close()
         }
         guard store.flush() else { return }
         desktopNotes.show(record)
@@ -648,63 +531,22 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             showDesktopNote(record)
             return
         }
-        guard noteEditorWindow?.makeFirstResponder(nil) != false, store.flush() else { return }
-        if let noteEditorWindow {
-            noteEditorWindow.close()
-        }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
-                              styleMask: [.titled, .closable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = record.displayTitle
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        let content = PanelHostingView(rootView: RecordDetailView(record: record, controller: self, origin: .manager))
-        content.themeProvider = { [settings] in settings.workspaceTheme }
-        window.contentView = content
-        settings.workspaceTheme.apply(to: window, opaque: true)
-        window.center()
-        noteEditorID = record.id
-        noteEditorWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)
+        windows.openNoteEditor(record)
     }
 
     func reconcileMainSelection() {
-        let visible = mainRecords
-        mainSelectedIDs.formIntersection(visible.map(\.id))
-        if mainSelectedIDs.isEmpty, let first = visible.first { mainSelection = first.id }
+        selection.reconcile(visible: mainRecords)
     }
 
     /// 网页内容库的单击/⌘/Shift 多选入口。
     func selectRecord(_ id: UUID, extending: Bool = false, toggling: Bool = false) {
-        if !extending && !toggling {
-            let filter = mainFilter ?? .all
-            guard store.records.contains(where: { $0.id == id && $0.matches(mainQuery, filter: filter, options: mainOptions) }) else { return }
-            mainSelection = id
-            return
-        }
-        let records = mainRecords
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
-        if extending, let anchor = mainSelection,
-           let anchorIndex = records.firstIndex(where: { $0.id == anchor }) {
-            let range = anchorIndex <= index ? anchorIndex...index : index...anchorIndex
-            mainSelectedIDs = Set(records[range].map(\.id))
-            mainPrimarySelection = id
-        } else if toggling {
-            if mainSelectedIDs.contains(id) {
-                mainSelectedIDs.remove(id)
-                if mainPrimarySelection == id { mainPrimarySelection = mainSelectedIDs.first }
-            } else {
-                mainSelectedIDs.insert(id)
-                mainPrimarySelection = id
-            }
-        } else {
-            mainSelection = id
+        let filter = mainFilter ?? .all
+        selection.select(id, extending: extending, toggling: toggling, visible: mainRecords) { id in
+            store.records.contains { $0.id == id && $0.matches(mainQuery, filter: filter, options: mainOptions) }
         }
     }
 
-    var isManagerKey: Bool { mainWindow?.isKeyWindow == true }
+    var isManagerKey: Bool { windows.mainWindow?.isKeyWindow == true }
 
     func newNoteFromMenu() {
         newNote(origin: isManagerKey ? .manager : .quickPanel)

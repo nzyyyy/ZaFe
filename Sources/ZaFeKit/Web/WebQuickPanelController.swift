@@ -5,6 +5,7 @@ import WebKit
 @MainActor
 final class WebQuickPanelController: NSObject {
     private let controller: AppController
+    private let recordActions: WebRecordActions
     private var imageCursor: (id: UUID, query: String, index: Int)?
     private let recordMenu = WebRecordMenu()
     private let bridge = WebQuickMessageBridge()
@@ -23,6 +24,7 @@ final class WebQuickPanelController: NSObject {
 
     init(controller: AppController, panel: QuickPanel) {
         self.controller = controller
+        recordActions = WebRecordActions(controller: controller)
         self.panel = panel
         schemeHandler = ZaFeResourceSchemeHandler(store: controller.store)
 
@@ -233,29 +235,26 @@ final class WebQuickPanelController: NSObject {
             case "quickBack": controller.closeQuickDetail()
             case "quickFilter": try quickFilter(payload)
             case "quickQuery": try quickQuery(payload)
-            case "copy": try copy(payload)
+            case "copy": try recordActions.copy(payload)
             case "recordMenu":
                 return recordMenu.show(for: try WebRecordPayload.record(payload, store: controller.store))
             case "toggleFavorite": try toggleFavorite(payload)
             case "delete": try delete(payload)
             case "newNote": newNote()
             case "chooseFiles": controller.chooseFiles(origin: .quickPanel)
-            case "preview": try preview(payload)
+            case "preview": try recordActions.preview(payload, origin: .quickPanel)
             case "indexImage", "viewImageText", "copyImageLine", "moveImageHit":
                 let image = try WebRecordPayload.record(payload, store: controller.store)
                 if let index = try await controller.imageOCRAction(action, record: image, payload: payload,
                                                                   quick: true, selection: controller.quickSelection) {
                     imageCursor = (image.id, controller.quickQuery, index)
                 }
-            case "saveImage": try saveImage(payload)
-            case "convertToNote": try convertToNote(payload)
-            case "desktopNote":
-                let note = try WebRecordPayload.record(payload, store: controller.store)
-                guard note.kind == .note, note.deletedAt == nil else { throw WebActionError.invalidRequest }
-                controller.showDesktopNote(note)
-            case "openNativeNoteEditor", "attach": try openNativeNoteEditor(payload)
-            case "openFile": try openFile(payload)
-            case "revealFile": try revealFile(payload)
+            case "saveImage": try recordActions.saveImage(payload, origin: .quickPanel)
+            case "convertToNote": try recordActions.convertToNote(payload, origin: .quickPanel)
+            case "desktopNote": try recordActions.showDesktopNote(payload)
+            case "openNativeNoteEditor", "attach": try recordActions.openNativeNoteEditor(payload)
+            case "openFile": try recordActions.openFile(payload)
+            case "revealFile": try recordActions.revealFile(payload)
             case "openManager": controller.showManager()
             case "openOCRSettings": controller.showSettings(imageOCR: true)
             case "openSettings": controller.showSettings()
@@ -269,7 +268,7 @@ final class WebQuickPanelController: NSObject {
             case "updateNoteTitle", "updateNoteBody":
                 try controller.store.applyWebNoteEdit(try WebRecordPayload.record(payload, store: controller.store), payload: payload, title: action == "updateNoteTitle")
             case "resumeClipboard": controller.clipboard.resumeByUser()
-            case "openClipboardSettings": openClipboardSettings()
+            case "openClipboardSettings": WebRecordActions.openClipboardSettings()
             case "performNoticeAction":
                 if controller.store.notice?.id.uuidString == payload["id"] as? String {
                     performNoticeAction()
@@ -325,10 +324,6 @@ final class WebQuickPanelController: NSObject {
         if controller.quickDetail == nil { controller.quickSelection = nil }
     }
 
-    private func copy(_ payload: [String: Any]) throws {
-        _ = controller.copy(try WebRecordPayload.record(payload, store: controller.store), pathsOnly: payload["pathsOnly"] as? Bool == true)
-    }
-
     private func toggleFavorite(_ payload: [String: Any]) throws {
         let record = try WebRecordPayload.record(payload, store: controller.store)
         controller.store.setFavorite(record, !record.isFavorite)
@@ -374,34 +369,6 @@ final class WebQuickPanelController: NSObject {
                   let record = controller.quickRecords.first(where: { $0.id.uuidString == id }) else { return }
             action(controller, record)
         }
-    }
-
-    private func preview(_ payload: [String: Any]) throws {
-        controller.preview(try WebRecordPayload.record(payload, store: controller.store), origin: .quickPanel)
-    }
-
-    private func saveImage(_ payload: [String: Any]) throws {
-        controller.saveImage(try WebRecordPayload.record(payload, store: controller.store), origin: .quickPanel)
-    }
-
-    private func convertToNote(_ payload: [String: Any]) throws {
-        controller.convertToNote(try WebRecordPayload.record(payload, store: controller.store), origin: .quickPanel)
-    }
-
-    private func openNativeNoteEditor(_ payload: [String: Any]) throws {
-        let record = try WebRecordPayload.record(payload, store: controller.store)
-        guard record.kind == .note, record.deletedAt == nil else {
-            throw WebActionError.invalidRequest
-        }
-        controller.openNoteEditor(record)
-    }
-
-    private func openFile(_ payload: [String: Any]) throws {
-        controller.openFile(try WebRecordPayload.record(payload, store: controller.store))
-    }
-
-    private func revealFile(_ payload: [String: Any]) throws {
-        controller.revealFile(try WebRecordPayload.record(payload, store: controller.store))
     }
 
     private func showThemeMenu(_ payload: [String: Any]) throws {
@@ -450,13 +417,6 @@ final class WebQuickPanelController: NSObject {
         controller.changeWorkspaceTheme(theme)
     }
 
-    private func openClipboardSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    // MARK: - Helpers
 }
 
 @MainActor

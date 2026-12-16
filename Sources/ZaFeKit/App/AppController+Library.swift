@@ -22,7 +22,7 @@ extension AppController {
 
     @discardableResult
     func addFiles(_ urls: [URL], origin: OperationOrigin = .background) -> Bool {
-        guard let record = store.addFiles(urls) else {
+        guard let record = actions.addFiles(urls) else {
             if origin == .quickPanel { showQuickPanel() }
             return false
         }
@@ -70,33 +70,24 @@ extension AppController {
         picker.message = reference.name
         picker.begin { [weak self] result in
             guard result == .OK, let url = picker.url else { return }
-            MainActor.assumeIsolated { self?.store.relocate(record, referenceID: reference.id, to: url) }
+            MainActor.assumeIsolated { self?.actions.relocate(record, referenceID: reference.id, to: url) }
         }
     }
 
     func openFile(_ record: LibraryRecord) {
-        do {
-            for url in try store.resolvedFiles(for: record) {
-                if !NSWorkspace.shared.open(url) { store.notify("无法打开 \(url.lastPathComponent)") }
-            }
-        } catch { store.report(error, record: record) }
+        actions.openFile(record)
     }
 
     func revealFile(_ record: LibraryRecord) {
-        do { NSWorkspace.shared.activateFileViewerSelecting(try store.resolvedFiles(for: record)) }
-        catch { store.report(error, record: record) }
+        actions.revealFile(record)
     }
 
     func canPreview(_ record: LibraryRecord) -> Bool {
-        record.deletedAt == nil && record.kind != .note
+        actions.canPreview(record)
     }
 
     func previewItemURLs(for record: LibraryRecord) throws -> [URL] {
-        switch record.kind {
-        case .files: try store.resolvedFiles(for: record)
-        case .text, .image: [try temporaryContent.url(for: record, store: store)]
-        case .note: []
-        }
+        try actions.previewItemURLs(for: record)
     }
 
     func preview(_ record: LibraryRecord, origin: OperationOrigin = .manager) {
@@ -116,22 +107,11 @@ extension AppController {
     }
 
     private func presentNotePreview(_ record: LibraryRecord, image: NoteImageMetadata) {
-        let returnWindow = NSApp.keyWindow
-        if returnWindow !== notePreviewWindow {
-            notePreviewReturnWindow = returnWindow
-            notePreviewReturnResponder = returnWindow?.firstResponder
-        }
-        if previewWeb == nil || notePreviewWindow == nil {
-            let web = WebPreviewController(store: store, settings: settings)
-            web.window.delegate = self
-            previewWeb = web
-            notePreviewWindow = web.window
-        }
-        previewWeb?.show(record: record, image: image)
+        windows.presentNotePreview(record, image: image)
     }
 
     private func presentPreview(_ urls: [URL], origin: OperationOrigin) {
-        previewURLs = urls
+        windows.previewURLs = urls
         NSApp.activate()
         guard let previewPanel = QLPreviewPanel.shared() else { return }
         // Keep the originating window in the responder chain until Quick Look takes control.
@@ -159,7 +139,7 @@ extension AppController {
                     guard let self else { return }
                     if result == .OK, let url = picker.url {
                         do {
-                            _ = try self.temporaryContent.exportImage(record, to: url, store: self.store)
+                            try self.actions.exportImage(record, to: url)
                             self.store.notify("图片已导出", level: .success)
                         } catch { self.store.notify("图片导出失败：\(error.localizedDescription)") }
                     }
@@ -171,27 +151,11 @@ extension AppController {
 
     /// 网页列表拖出图片前由桥接调用，准备带正确扩展名的临时文件。
     func prepareDragURL(for record: LibraryRecord) -> URL? {
-        guard record.deletedAt == nil, record.kind == .image else { return nil }
-        return try? temporaryContent.url(for: record, store: store)
+        actions.prepareDragURL(for: record)
     }
 
-    func draggingWriters(for record: LibraryRecord) throws -> [NSPasteboardWriting] {        guard record.deletedAt == nil else { return [] }
-        switch record.kind {
-        case .text:
-            return [record.body as NSString]
-        case .image:
-            let data = try store.imageData(for: record)
-            let metadata = try ImageContent.metadata(for: data)
-            let url = try temporaryContent.url(for: record, store: store)
-            let item = NSPasteboardItem()
-            item.setString(url.absoluteString, forType: .fileURL)
-            item.setData(data, forType: NSPasteboard.PasteboardType(metadata.typeIdentifier))
-            return [item]
-        case .files:
-            return try store.readableFiles(for: record).map { $0 as NSURL }
-        case .note:
-            return []
-        }
+    func draggingWriters(for record: LibraryRecord) throws -> [NSPasteboardWriting] {
+        try actions.draggingWriters(for: record)
     }
 
     func requestDeletion(of records: [LibraryRecord], origin: OperationOrigin) {
@@ -218,11 +182,11 @@ extension AppController {
         }
     }
 
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURLs.count }
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { previewURLs[index] as NSURL }
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { windows.previewURLs.count }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { windows.previewURLs[index] as NSURL }
 
     nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
-        MainActor.assumeIsolated { !previewURLs.isEmpty }
+        MainActor.assumeIsolated { !windows.previewURLs.isEmpty }
     }
 
     nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
@@ -230,6 +194,6 @@ extension AppController {
     }
 
     nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        MainActor.assumeIsolated { panel.dataSource = nil; panel.delegate = nil; previewURLs = [] }
+        MainActor.assumeIsolated { panel.dataSource = nil; panel.delegate = nil; windows.previewURLs = [] }
     }
 }

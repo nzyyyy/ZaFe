@@ -1,6 +1,6 @@
 import Foundation
 
-/// Swift → 网页的内容库快照。字段形状与 `web/scripts/views.js` 的产品态约定一致。
+/// Swift → 网页的内容库快照。字段形状与 `web/scripts/library.js` 的产品态约定一致。
 struct WebLibrarySnapshot: Encodable, Equatable {
     let records: [WebSnapshotSupport.Record]
     let ocrPending: Int

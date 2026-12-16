@@ -5,6 +5,7 @@ import WebKit
 @MainActor
 final class WebLibraryController: NSObject, NSWindowDelegate {
     private let controller: AppController
+    private let recordActions: WebRecordActions
     private var imageCursor: (id: UUID, query: String, index: Int)?
     private let recordMenu = WebRecordMenu()
     private let bridge = WebLibraryMessageBridge()
@@ -27,6 +28,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
 
     init(controller: AppController) {
         self.controller = controller
+        recordActions = WebRecordActions(controller: controller)
         schemeHandler = ZaFeResourceSchemeHandler(store: controller.store)
 
         let configuration = WKWebViewConfiguration()
@@ -232,35 +234,32 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
             case "recordMenu":
                 return recordMenu.show(for: try WebRecordPayload.record(payload, store: controller.store))
             case "toggleFavorite": try toggleFavorite(payload)
-            case "copy": try copy(payload)
+            case "copy": try recordActions.copy(payload)
             case "delete": try await delete(payload)
             case "restore": try restore(payload)
             case "toggleTrashCheck": try toggleTrashCheck(payload)
             case "setTrashSelection": setTrashSelection(payload)
             case "newNote": newNote()
             case "chooseFiles": controller.chooseFiles(origin: .manager)
-            case "preview": try preview(payload)
+            case "preview": try recordActions.preview(payload, origin: .manager)
             case "indexImage", "viewImageText", "copyImageLine", "moveImageHit":
                 let image = try WebRecordPayload.record(payload, store: controller.store)
                 if let index = try await controller.imageOCRAction(action, record: image, payload: payload,
                                                                   quick: false, selection: selectedID) {
                     imageCursor = (image.id, controller.mainQuery, index)
                 }
-            case "saveImage": try saveImage(payload)
-            case "convertToNote": try convertToNote(payload)
-            case "desktopNote":
-                let note = try WebRecordPayload.record(payload, store: controller.store)
-                guard note.kind == .note, note.deletedAt == nil else { throw WebActionError.invalidRequest }
-                controller.showDesktopNote(note)
-            case "openNativeNoteEditor": try openNativeNoteEditor(payload)
-            case "openFile": try openFile(payload)
-            case "revealFile": try revealFile(payload)
+            case "saveImage": try recordActions.saveImage(payload, origin: .manager)
+            case "convertToNote": try recordActions.convertToNote(payload, origin: .manager)
+            case "desktopNote": try recordActions.showDesktopNote(payload)
+            case "openNativeNoteEditor": try recordActions.openNativeNoteEditor(payload, flushBeforeOpen: true)
+            case "openFile": try recordActions.openFile(payload)
+            case "revealFile": try recordActions.revealFile(payload)
             case "openOCRSettings": controller.showSettings(imageOCR: true)
             case "openSettings": controller.showSettings()
             case "openQuickPanel": controller.toggleQuickPanel()
             case "showAppearance": showAppearanceMenu()
             case "resumeClipboard": controller.clipboard.resumeByUser()
-            case "openClipboardSettings": openClipboardSettings()
+            case "openClipboardSettings": WebRecordActions.openClipboardSettings()
             case "prepareDrag":
                 let url = try WebRecordPayload.prepareDrag(payload, controller: controller)
                 return ["ok": true, "url": url ?? ""]
@@ -344,11 +343,6 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
         let targets = controller.store.records.filter { ids.contains($0.id) && $0.deletedAt == nil }
         guard !targets.isEmpty else { return }
         controller.store.setFavorite(Set(ids), !targets.allSatisfy(\.isFavorite))
-    }
-
-    private func copy(_ payload: [String: Any]) throws {
-        let record = try WebRecordPayload.record(payload, store: controller.store)
-        _ = controller.copy(record, pathsOnly: payload["pathsOnly"] as? Bool == true)
     }
 
     private func delete(_ payload: [String: Any]) async throws {
@@ -449,35 +443,6 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
         controller.newNote(origin: .manager)
     }
 
-    private func preview(_ payload: [String: Any]) throws {
-        controller.preview(try WebRecordPayload.record(payload, store: controller.store), origin: .manager)
-    }
-
-    private func saveImage(_ payload: [String: Any]) throws {
-        controller.saveImage(try WebRecordPayload.record(payload, store: controller.store), origin: .manager)
-    }
-
-    private func convertToNote(_ payload: [String: Any]) throws {
-        controller.convertToNote(try WebRecordPayload.record(payload, store: controller.store), origin: .manager)
-    }
-
-    private func openNativeNoteEditor(_ payload: [String: Any]) throws {
-        let record = try WebRecordPayload.record(payload, store: controller.store)
-        guard record.kind == .note, record.deletedAt == nil else {
-            throw WebActionError.invalidRequest
-        }
-        _ = controller.store.flush()
-        controller.openNoteEditor(record)
-    }
-
-    private func openFile(_ payload: [String: Any]) throws {
-        controller.openFile(try WebRecordPayload.record(payload, store: controller.store))
-    }
-
-    private func revealFile(_ payload: [String: Any]) throws {
-        controller.revealFile(try WebRecordPayload.record(payload, store: controller.store))
-    }
-
     private func showAppearanceMenu() {
         let menu = NSMenu()
         let themeItem = NSMenuItem(title: "窗口主题", action: nil, keyEquivalent: "")
@@ -520,13 +485,6 @@ final class WebLibraryController: NSObject, NSWindowDelegate {
         scheduleSnapshot()
     }
 
-    private func openClipboardSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    // MARK: - Helpers
 }
 
 @MainActor

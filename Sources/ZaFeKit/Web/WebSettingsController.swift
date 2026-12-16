@@ -214,7 +214,7 @@ final class WebSettingsController: NSObject {
             case "openTranslationSettings": controller.openTranslationSettings()
             case "closeSettings": window.close()
             case "resumeClipboard": controller.clipboard.resumeByUser()
-            case "openClipboardSettings": openClipboardSettings()
+            case "openClipboardSettings": WebRecordActions.openClipboardSettings()
             default: return ["ok": false, "error": "未知操作：\(action)"]
             }
             scheduleSnapshot()
@@ -274,12 +274,6 @@ final class WebSettingsController: NSObject {
             throw WebActionError.invalidRequest
         }
         controller.changeWorkspaceTheme(theme)
-    }
-
-    private func openClipboardSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
-            NSWorkspace.shared.open(url)
-        }
     }
 }
 
