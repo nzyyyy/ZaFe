@@ -14,8 +14,6 @@ final class CaptureTools {
     private var returnApplication: NSRunningApplication?
     var recorder: CaptureRecording?
     var playbacks: [URL: RecordingPlayback] = [:]
-    var annotationSettingsWindow: NSWindow?
-    var annotationPreferencesWindow: CaptureAnnotationPreferencesWindow?
     private var restoreFocusAfterCapture: (() -> Void)?
     weak var trackingMenu: NSMenu?
     var onCaptureActivityChanged: (() -> Void)?
@@ -50,9 +48,6 @@ final class CaptureTools {
         ocrWindow?.applyWorkspaceTheme(theme)
         recorder?.workspaceTheme = theme
         for playback in playbacks.values { playback.workspaceTheme = theme }
-        theme.apply(to: annotationSettingsWindow, opaque: true)
-        (annotationSettingsWindow?.contentViewController as? CaptureOptions)?.workspaceTheme = theme
-        annotationPreferencesWindow?.applyTheme(theme)
     }
 
     func prepareSelection() {
@@ -357,10 +352,6 @@ final class CaptureTools {
     }
 
     func stop() {
-        annotationPreferencesWindow?.close()
-        annotationPreferencesWindow = nil
-        annotationSettingsWindow?.close()
-        annotationSettingsWindow = nil
         ocrWindow?.onClose = nil
         ocrWindow?.close()
         endSelection(restoreFocus: false)

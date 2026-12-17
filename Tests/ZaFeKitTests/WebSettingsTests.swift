@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import WebKit
 import Testing
 @testable import ZaFeKit
@@ -66,7 +67,7 @@ struct WebSettingsTests {
         layout.value = 'dual';
         layout.dispatchEvent(new Event('change', { bubbles: true }));
         """)
-        for _ in 0..<100 where environment.controller.settings.workspaceTheme != .paper {
+        for _ in 0..<100 where environment.controller.settings.workspaceTheme != .paper || environment.controller.settings.workspaceLayout != .dual {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(environment.controller.settings.workspaceTheme == .paper)
@@ -102,6 +103,40 @@ struct WebSettingsTests {
         #expect(environment.controller.settings.historyMegabytes == 500)
     }
 
+    @Test func settingsRoutesScreenshotBeforeWebKitAndTracksPopupMenus() async throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let controller = environment.controller
+        let keys = controller.hotKey
+        let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        for key in [kVK_F18, kVK_F19, kVK_F20, kVK_F17] {
+            let combo = HotKeyCombination(code: UInt32(key), modifiers: modifiers, label: "Test")
+            if (try? keys.register(.screenshot, shortcut: combo)) != nil { break }
+        }
+        let combo = try #require(keys.registeredShortcut(for: .screenshot))
+        var received: [HotKeyAction] = []
+        keys.onPress = { received.append($0) }
+        controller.showSettings()
+        let window = try #require(controller.windows.settingsWindow)
+        let web = try #require(findWebView(in: window.contentView))
+        try #require(try await waitForBool(web, script: "window.ZaFeViews?.state.settingsInitialized"))
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(web)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.flags,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "x",
+            charactersIgnoringModifiers: "x", isARepeat: false, keyCode: UInt16(combo.code)))
+        window.sendEvent(key)
+        #expect(received == [.screenshot])
+        let menu = NSMenu()
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(controller.captureTools.trackingMenu === menu)
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        #expect(controller.captureTools.trackingMenu == nil)
+        window.orderOut(nil)
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(controller.captureTools.trackingMenu == nil)
+    }
+
     @Test func recordsAWebHotKey() async throws {
         let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
@@ -124,19 +159,130 @@ struct WebSettingsTests {
         #expect(environment.controller.settings.hotKeyLabel == "⌃⌥⇧F12")
     }
 
-    @Test func opensWebTranslationEnginesWindow() async throws {
+    @Test func opensEnginesInSettings() async throws {
         let environment = try WebTestEnvironment()
         defer { environment.cleanUp() }
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         environment.controller.openTranslationSettings()
         let window = try #require(NSApp.windows.first {
-            $0.title == "翻译引擎管理" && !existing.contains(ObjectIdentifier($0))
+            $0.title == "设置" && !existing.contains(ObjectIdentifier($0))
         })
         #expect(window.isVisible)
         let webView = try #require(findWebView(in: window.contentView))
-        let rendered = try await waitForBool(webView, script: "document.querySelector('.engine-window') !== null")
+        let rendered = try await waitForBool(webView, script: "document.querySelector('.settings-engines') !== null")
         #expect(rendered)
         window.close()
+    }
+
+    @Test func annotationNavigationStaysInOneWindow() async throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let controller = environment.controller
+        controller.showSettings()
+        let window = try #require(controller.windows.settingsWindow)
+        window.setContentSize(window.contentMinSize)
+        let view = try #require(findWebView(in: window.contentView))
+        try #require(try await waitForBool(view, script: "window.ZaFeViews?.state.settingsInitialized"))
+        func visit(_ page: String) async throws {
+            _ = try await view.evaluateJavaScript("document.querySelector('[data-act=settings-tab][data-value=\(page)]').click()")
+            try #require(try await waitForBool(view, script: "window.ZaFeViews.state.settingsTab === '\(page)'"))
+        }
+        try await visit("capture")
+        try await visit("annotation")
+        for page in ["tools", "style", "annotationGeneral", "behavior", "palette", "shortcuts"] {
+            try await visit(page)
+            #expect(try await waitForBool(view, script: """
+            document.querySelectorAll('.rail').length===1 &&
+            document.querySelector('.form-area').clientWidth>=450 &&
+            !!document.querySelector('.form-area [data-field]') &&
+            [...document.querySelectorAll('.form-area,.form-row,.settings-detail nav')].every(el=>el.scrollWidth<=el.clientWidth+1)
+            """))
+            if page == "tools" {
+                _ = try await view.evaluateJavaScript("document.getAnimations().forEach(animation=>animation.finish())")
+                await writeDebugSnapshot(view, name: "zafe-settings-tools")
+                for theme in WorkspaceTheme.allCases {
+                    controller.settings.workspaceTheme = theme
+                    try #require(try await waitForBool(view, script: """
+                    document.documentElement.dataset.theme === '\(theme.rawValue)' &&
+                    [...document.querySelectorAll('.form-row strong')].every(el => el.offsetHeight < 30)
+                    """))
+                }
+                _ = try await view.evaluateJavaScript("document.querySelector('.form-area').scrollTop=110")
+                window.orderOut(nil)
+                controller.showSettings()
+                #expect(controller.windows.settingsWindow === window && window.isVisible)
+                #expect(try await waitForBool(view, script: "document.querySelector('.form-area').scrollTop===110"))
+            }
+            try await visit("annotation")
+        }
+        try await visit("tools")
+        #expect(try await waitForBool(view, script: "document.querySelector('.form-area').scrollTop===110"))
+        #expect(window.contentView?.bounds.size == window.contentMinSize)
+        let back = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "[",
+            charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33))
+        #expect(window.performKeyEquivalent(with: back))
+        try #require(try await waitForBool(view, script: "window.ZaFeViews.state.settingsTab === 'annotation'"))
+        try await visit("translate")
+        try await visit("engines")
+        #expect(try await waitForBool(view, script: "!!document.querySelector('.settings-engines')"))
+        #expect(controller.windows.settingsWindow === window)
+        window.performClose(nil)
+        #expect(controller.windows.mainWindow == nil)
+    }
+
+    @Test func oneSettingsRequestRestoresWindowOrderAfterMenuDismissal() async throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let controller = environment.controller
+        controller.showSettings()
+        let window = try #require(controller.windows.settingsWindow)
+        let view = try #require(findWebView(in: window.contentView))
+        try #require(try await waitForBool(view, script: "window.ZaFeViews?.state.settingsInitialized"))
+        let other = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        defer { other.close() }
+        func isInFront() -> Bool {
+            let numbers = NSWindow.windowNumbers(options: [])?.map(\.intValue) ?? []
+            guard let settingsIndex = numbers.firstIndex(of: window.windowNumber),
+                  let otherIndex = numbers.firstIndex(of: other.windowNumber) else { return false }
+            return settingsIndex < otherIndex
+        }
+        other.orderFrontRegardless()
+        controller.showSettings()
+        #expect(isInFront())
+        // Simulate the competing window becoming frontmost as menu tracking unwinds.
+        other.makeKeyAndOrderFront(nil)
+        other.orderFrontRegardless()
+        #expect(!isInFront())
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(isInFront())
+        #expect(controller.windows.settingsWindow === window)
+        controller.showSettings()
+        window.close()
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(!window.isVisible)
+    }
+
+    @Test func returningFromSettingsOpensOrReusesLibrary() async throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let controller = environment.controller
+        controller.mainQuery = "保留搜索"
+        for _ in 0..<2 {
+            let previous = controller.windows.mainWindow
+            previous?.orderOut(nil)
+            controller.showSettings()
+            let settings = try #require(controller.windows.settingsWindow)
+            let view = try #require(findWebView(in: settings.contentView))
+            try #require(try await waitForBool(view, script: "window.ZaFeViews?.state.settingsInitialized"))
+            _ = try await view.evaluateJavaScript("document.querySelector('[data-act=close-settings]').click()")
+            for _ in 0..<200 where settings.isVisible { try await Task.sleep(for: .milliseconds(25)) }
+            let library = try #require(controller.windows.mainWindow)
+            #expect(library.isVisible && library.alphaValue == 1 && !settings.isVisible)
+            if let previous { #expect(library === previous) }
+            #expect(controller.mainQuery == "保留搜索")
+        }
     }
 
     private func waitForWindow(existing: Set<ObjectIdentifier>) async throws -> NSWindow {

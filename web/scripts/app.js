@@ -268,8 +268,10 @@ const actions = {
   'quick-notice-action': id => post('performNoticeAction', { id }),
   'dismiss-quick-notice': id => post('dismissNotice', { id }),
   'settings-tab': value => post('setSettingsTab', { tab: value }),
-  'close-settings': () => post('closeSettings'),
+  'close-settings': () => post('returnToLibrary'),
+  'annotation-command': title => changeAnnotation(title, ''),
   'record-hotkey': value => {
+    post("recordingShortcut", {active:true});
     recordingHotKey = Number(value);
     view.state.recordingHotKey = recordingHotKey;
   },
@@ -283,7 +285,7 @@ const actions = {
   'login-approval': () => post('openLoginSettings'),
   'annotation-settings': () => post('openAnnotationSettings'),
   'accessibility-settings': () => post('openAccessibilitySettings'),
-  'translation-settings': () => post('openTranslationSettings'),
+  'open-engine': id => post('openEngine', {id}),
   'engine-select': value => {
     view.setState({ enginesSelected: value });
     view.updateEngines();
@@ -413,9 +415,24 @@ document.addEventListener('input', event => {
   }
 });
 
+async function changeAnnotation(title,value) {
+  const result=await post('annotationChange',{page:view.state.settingsTab,title,value});
+  if(!result?.ok){
+    const field=document.querySelector('[data-field="'+CSS.escape('annotation:'+title)+'"]');
+    field?.setCustomValidity(result?.error||'无法保存设置');
+    field?.reportValidity();
+  }
+}
 document.addEventListener('change', event => {
   const field = event.target.dataset.field;
-  if (!field) return;  if (field === 'theme') { post('setTheme', { theme: event.target.value }); return; }
+  if (!field) return;
+  if (field.startsWith('annotation:')) {
+    event.target.setCustomValidity('');
+    if (!event.target.reportValidity()) return;
+    changeAnnotation(field.slice(11),event.target.type==='checkbox'?String(event.target.checked):event.target.value);
+    return;
+  }
+  if (field === 'theme') { post('setTheme', { theme: event.target.value }); return; }
   if (field === 'layout') { post('setLayout', { layout: event.target.value }); return; }
   if (field === 'login') { post('setLogin', { enabled: event.target.checked }); return; }
   if (field === 'automaticImageOCR') { post('setAutomaticImageOCR', { enabled: event.target.checked }); return; }
@@ -489,6 +506,7 @@ function handleHotKeyRecording(event) {
   event.preventDefault();
   event.stopPropagation();
   if (event.key === 'Escape') {
+    post('recordingShortcut', {active:false});
     recordingHotKey = null;
     view.state.recordingHotKey = null;
     return;
@@ -642,7 +660,10 @@ window.ZaFeApp = {
   },
   applyPreviewSnapshot(snapshot) { view.applyPreviewSnapshot(snapshot); },
   applyEnginesSnapshot(snapshot) { view.applyEnginesSnapshot(snapshot); },
-  applySettingsSnapshot(snapshot) { view.applySettingsSnapshot(snapshot); },
+  applySettingsSnapshot(snapshot) {
+    if(snapshot.tab!==view.state.settingsTab)recordingHotKey=view.state.recordingHotKey=null;
+    view.applySettingsSnapshot(snapshot);
+  },
   applyTranslationSnapshot(snapshot) { view.applyTranslationSnapshot(snapshot); observePanelTitlebar(); },
   setNativeWindow(enabled) { document.documentElement.classList.toggle('native-window', Boolean(enabled)); },
   flushPendingNote() { return flushNote(); },

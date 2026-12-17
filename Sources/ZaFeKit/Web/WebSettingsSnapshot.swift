@@ -3,6 +3,9 @@ import Foundation
 /// 设置页的 Swift → 网页快照。
 struct WebSettingsSnapshot: Encodable, Equatable {
     let tab: String
+    var selectedEngine: String?
+    var engines: [WebEnginesSnapshot.Engine]?
+    var annotation: [CaptureAnnotationSettings.Row]?
     let theme: String
     let layout: String
     let loginEnabled: Bool

@@ -119,6 +119,7 @@ struct TranslationModelEditor: View {
     let save: (ModelTranslationConfiguration, String) throws -> Void
     let delete: () throws -> Void
     let cancelNew: () -> Void
+    let changed: (Bool) -> Void
     @State private var draft: ModelTranslationConfiguration
     @State private var key = ""
     @State private var error: String?
@@ -127,7 +128,8 @@ struct TranslationModelEditor: View {
 
     init(configuration: ModelTranslationConfiguration, isNew: Bool,
          save: @escaping (ModelTranslationConfiguration, String) throws -> Void,
-         delete: @escaping () throws -> Void, cancelNew: @escaping () -> Void) {
+         delete: @escaping () throws -> Void, cancelNew: @escaping () -> Void, changed: @escaping (Bool) -> Void) {
+        self.changed = changed
         self.configuration = configuration
         self.isNew = isNew
         self.save = save
@@ -195,8 +197,8 @@ struct TranslationModelEditor: View {
             .textFieldStyle(.roundedBorder)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onChange(of: draft) { error = nil; saved = false }
-        .onChange(of: key) { _, value in if !value.isEmpty { error = nil; saved = false } }
+        .onChange(of: draft) { error = nil; saved = false; changed(draft != configuration || !key.isEmpty) }
+        .onChange(of: key) { changed(draft != configuration || !key.isEmpty); if !key.isEmpty { error = nil; saved = false } }
         .alert("删除「\(configuration.title)」？", isPresented: $confirmsDeletion) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { perform(delete) }
@@ -229,7 +231,18 @@ struct TranslationEngineDetail: View {
     @State private var error: String?
     @State private var saved = false
 
-    init(engine: TranslationEngine, settings: AppSettings) {
+    private let changed: (Bool) -> Void
+
+    private func tracked<T>(_ binding: Binding<T>) -> Binding<T> {
+        Binding(get: { binding.wrappedValue }, set: {
+            binding.wrappedValue = $0
+            saved = false
+            changed(true)
+        })
+    }
+
+    init(engine: TranslationEngine, settings: AppSettings, changed: @escaping (Bool) -> Void) {
+        self.changed = changed
         self.engine = engine
         self.settings = settings
         _deepLOfficial = State(initialValue: settings.deepLUsesOfficialAPI)
@@ -277,10 +290,10 @@ struct TranslationEngineDetail: View {
 
     private var deepLForm: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("使用 DeepL 官方 API", isOn: $deepLOfficial)
+            Toggle("使用 DeepL 官方 API", isOn: tracked($deepLOfficial))
             if deepLOfficial {
                 LabeledContent("API Key") {
-                    SecureField("", text: $deepLKey, prompt: secretPrompt(settings.deepLTranslationConfigured))
+                    SecureField("", text: tracked($deepLKey), prompt: secretPrompt(settings.deepLTranslationConfigured))
                         .labelsHidden().textFieldStyle(.roundedBorder)
                 }
             } else {
@@ -292,22 +305,22 @@ struct TranslationEngineDetail: View {
 
     private var youdaoForm: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("使用有道官方 API", isOn: $youdaoOfficial)
+            Toggle("使用有道官方 API", isOn: tracked($youdaoOfficial))
             if youdaoOfficial {
                 LabeledContent("应用 ID") {
-                    TextField("", text: $youdaoID).labelsHidden().textFieldStyle(.roundedBorder)
+                    TextField("", text: tracked($youdaoID)).labelsHidden().textFieldStyle(.roundedBorder)
                 }
                 LabeledContent("应用密钥") {
-                    SecureField("", text: $youdaoSecret, prompt: secretPrompt(settings.youdaoTranslationConfigured))
+                    SecureField("", text: tracked($youdaoSecret), prompt: secretPrompt(settings.youdaoTranslationConfigured))
                         .labelsHidden().textFieldStyle(.roundedBorder)
                 }
                 Divider()
                 Text("有道词典（可选）").font(.subheadline.weight(.semibold))
                 LabeledContent("词典应用 ID") {
-                    TextField("", text: $dictionaryID).labelsHidden().textFieldStyle(.roundedBorder)
+                    TextField("", text: tracked($dictionaryID)).labelsHidden().textFieldStyle(.roundedBorder)
                 }
                 LabeledContent("词典应用密钥") {
-                    SecureField("", text: $dictionarySecret, prompt: secretPrompt(savedDictionaryID == dictionaryID))
+                    SecureField("", text: tracked($dictionarySecret), prompt: secretPrompt(savedDictionaryID == dictionaryID))
                         .labelsHidden().textFieldStyle(.roundedBorder)
                 }
                 Text("需要单独开通词典 API。配置后，单词和短语会优先查词。")
@@ -342,6 +355,7 @@ struct TranslationEngineDetail: View {
             }
             error = nil
             saved = true
+            changed(false)
         } catch {
             self.error = error.localizedDescription
         }

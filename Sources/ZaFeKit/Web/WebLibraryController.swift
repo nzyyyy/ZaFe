@@ -55,6 +55,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.minSize = NSSize(width: 900, height: 520)
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -65,15 +66,24 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
         startObserving()
     }
 
-    func show() {
+    private var onPresented: ((Bool) -> Void)?
+
+    private func present() {
+        window.alphaValue = 1
+        window.ignoresMouseEvents = false
+        let completion = onPresented
+        onPresented = nil
+        guard !controller.captureTools.isSelecting else { completion?(false); return }
+        WindowCoordinator.bringForward(window, focus: host.webView)
+        completion?(window.isVisible)
+    }
+
+    func show(onPresented: ((Bool) -> Void)? = nil) {
+        if let onPresented { self.onPresented = onPresented }
         isClosingAfterFlush = false
-        NSApp.activate()
         guard !isLoading else { return }
         if isLoaded {
-            window.alphaValue = 1
-            window.ignoresMouseEvents = false
-            window.makeKeyAndOrderFront(nil)
-            window.makeFirstResponder(host.webView)
+            present()
             scheduleSnapshot()
             return
         }
@@ -87,15 +97,13 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
             do {
                 try await host.loadProduct()
                 isLoaded = true
+                guard await pushSnapshot() else { throw WebActionError.invalidRequest }
                 isLoading = false
-                await pushSnapshot()
-                window.alphaValue = 1
-                window.ignoresMouseEvents = false
-                if !controller.captureTools.isSelecting {
-                    window.makeKeyAndOrderFront(nil)
-                    window.makeFirstResponder(host.webView)
-                }
+                present()
             } catch {
+                self.onPresented?(false)
+                self.onPresented = nil
+                isLoaded = false
                 isLoading = false
                 window.orderOut(nil)
                 window.alphaValue = 1
@@ -153,8 +161,8 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
         }
     }
 
-    private func pushSnapshot() async {
-        guard isLoaded else { return }
+    @discardableResult private func pushSnapshot() async -> Bool {
+        guard isLoaded else { return false }
         if imageCursor?.id != selectedID || imageCursor?.query != controller.mainQuery {
             imageCursor = nil
         }
@@ -173,8 +181,10 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
                 )
                 try await host.applySnapshot(snapshot, method: "applySnapshot", force: focus != nil)
             }
+            return true
         } catch {
             pendingFocus = pendingFocus ?? focus
+            return false
         }
     }
 

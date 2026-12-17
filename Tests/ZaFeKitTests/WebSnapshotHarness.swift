@@ -82,9 +82,13 @@ final class WebSnapshotHarness {
             window = product.window
             closeWindow = { product.close() }
         case .engines:
-            let product = WebEnginesController(controller: controller)
-            product.show()
-            window = product.window
+            // Retain the standalone reference fixture for the shared engine controls.
+            let configuration = WebPanelSupport.configuration(mode: "engines", window: "native", bridge: WebMessageBridge())
+            let product = WebWorkspaceHost(frame: NSRect(x: 0, y: 0, width: 760, height: 520),
+                                           attachesWindow: true, configuration: configuration)
+            try await product.loadProduct()
+            try await product.applySnapshot(WebEnginesSnapshotBuilder.make(settings: settings), method: "applyEnginesSnapshot")
+            window = try #require(product.webView.window)
             closeWindow = { product.close() }
         case .preview:
             let graphics = try #require(MarkupDocument.bitmap(width: 96, height: 64))
@@ -270,6 +274,16 @@ final class WebSnapshotHarness {
         window.ZaFeApp[method](snapshot);
         if (method === 'applyEnginesSnapshot') document.querySelector('[data-act="engine-select"][data-value="model"]')?.click();
         """, arguments: ["method": page.snapshotMethod, "snapshot": snapshot, "targetZoom": previewZoom], contentWorld: .page)
+        // These two rows now navigate in place. Compare the surrounding layout, including row height.
+        if page == .settings, ["capture", "translate"].contains(settingsTab) {
+            let index = settingsTab == "capture" ? 7 : 1
+            for view in [reference.webView, product] {
+                _ = try await view.evaluateJavaScript("""
+                document.querySelectorAll('.set-window .setting-group .form-row:nth-child(\(index)) > *')
+                  .forEach(child => child.style.visibility = 'hidden');
+                """)
+            }
+        }
         let images = try await [capture(reference.webView, region: region), capture(product, region: region)]
         return (images[0], images[1])
     }

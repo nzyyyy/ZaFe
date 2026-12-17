@@ -11,9 +11,6 @@ final class WindowCoordinator {
     var webManager: WebLibraryController?
     var settingsWindow: NSWindow?
     var settingsWeb: WebSettingsController?
-    var enginesWeb: WebEnginesController?
-    var translationModelWindow: NSWindow?
-    var translationCredentialWindow: NSWindow?
     var noteEditorID: UUID?
     var noteEditorWindow: NSWindow?
     var notePreviewWindow: NSWindow?
@@ -26,95 +23,34 @@ final class WindowCoordinator {
         self.controller = controller
     }
 
-    func showManager() {
+    func showManager(onPresented: ((Bool) -> Void)? = nil) {
         guard let controller else { return }
+        settingsWeb?.cancelFrontRequest()
         if webManager == nil {
             let manager = WebLibraryController(controller: controller)
             webManager = manager
             mainWindow = manager.window
         }
-        NSApp.activate()
-        webManager?.show()
+        webManager?.show(onPresented: onPresented)
     }
 
-    func showSettings(imageOCR: Bool = false) {
+    func showSettings(page: SettingsPage? = nil) {
         guard let controller else { return }
         if settingsWeb == nil {
             let web = WebSettingsController(controller: controller)
             settingsWeb = web
             settingsWindow = web.window
         }
-        NSApp.activate()
-        settingsWeb?.show(imageOCR: imageOCR)
+        settingsWeb?.show(page: page)
     }
 
-    func showTranslationEngines() {
-        guard let controller else { return }
-        if enginesWeb == nil {
-            let web = WebEnginesController(controller: controller)
-            web.window.delegate = controller
-            enginesWeb = web
-        }
-        enginesWeb?.show()
-    }
-
-    func openTranslationModelEditor(_ configuration: ModelTranslationConfiguration?) {
-        guard let controller else { return }
-        translationModelWindow?.close()
-        translationModelWindow = nil
-        let isNew = configuration == nil
-        let config = configuration ?? ModelTranslationConfiguration()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
-                              styleMask: [.titled, .closable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = isNew ? "添加翻译模型" : "编辑翻译模型"
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 460, height: 360)
-        window.delegate = controller
-        let content = PanelHostingView(rootView: TranslationModelEditor(configuration: config, isNew: isNew) { [weak self] draft, key in
-            guard let self, let controller = self.controller else { return }
-            try controller.translation.saveModel(draft, key: key)
-            self.translationModelWindow?.close()
-            self.translationModelWindow = nil
-        } delete: { [weak self] in
-            guard let self, let controller = self.controller else { return }
-            try controller.translation.deleteModel(config.id)
-            self.translationModelWindow?.close()
-            self.translationModelWindow = nil
-        } cancelNew: { [weak self] in
-            self?.translationModelWindow?.close()
-            self?.translationModelWindow = nil
-        })
-        content.themeProvider = { [settings = controller.settings] in settings.workspaceTheme }
-        window.contentView = content
-        controller.settings.workspaceTheme.apply(to: window, opaque: true)
-        window.center()
-        translationModelWindow = window
+    static func bringForward(_ window: NSWindow, focus: NSView? = nil) {
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)
-    }
-
-    func openTranslationCredentialEditor(_ engine: TranslationEngine) {
-        guard let controller else { return }
-        translationCredentialWindow?.close()
-        translationCredentialWindow = nil
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 420),
-                              styleMask: [.titled, .closable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = "\(engine.title) 凭据"
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 420, height: 320)
-        window.delegate = controller
-        let content = PanelHostingView(rootView: TranslationEngineDetail(engine: engine, settings: controller.settings))
-        content.themeProvider = { [settings = controller.settings] in settings.workspaceTheme }
-        window.contentView = content
-        controller.settings.workspaceTheme.apply(to: window, opaque: true)
-        window.center()
-        translationCredentialWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)
+        window.orderFrontRegardless()
+        if let focus, window.firstResponder === window { window.makeFirstResponder(focus) }
     }
 
     func openNoteEditor(_ record: LibraryRecord) {
@@ -163,9 +99,6 @@ final class WindowCoordinator {
         theme.apply(to: notePreviewWindow)
         previewWeb?.applyTheme()
         theme.apply(to: noteEditorWindow, opaque: true)
-        theme.apply(to: translationModelWindow, opaque: true)
-        theme.apply(to: translationCredentialWindow, opaque: true)
-        enginesWeb?.applyTheme()
         webManager?.applyTheme(theme)
         settingsWeb?.applyTheme(theme)
     }
@@ -174,18 +107,6 @@ final class WindowCoordinator {
         if window === noteEditorWindow {
             noteEditorID = nil
             noteEditorWindow = nil
-            return
-        }
-        if window === enginesWeb?.window {
-            enginesWeb = nil
-            return
-        }
-        if window === translationModelWindow {
-            translationModelWindow = nil
-            return
-        }
-        if window === translationCredentialWindow {
-            translationCredentialWindow = nil
             return
         }
         guard window === notePreviewWindow else { return }
@@ -203,12 +124,6 @@ final class WindowCoordinator {
         notePreviewWindow?.close()
         noteEditorWindow?.close()
         noteEditorWindow = nil
-        enginesWeb?.close()
-        enginesWeb = nil
-        translationModelWindow?.close()
-        translationModelWindow = nil
-        translationCredentialWindow?.close()
-        translationCredentialWindow = nil
         settingsWeb?.close()
         settingsWeb = nil
         webManager?.close()

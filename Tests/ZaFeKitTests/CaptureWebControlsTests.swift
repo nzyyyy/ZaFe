@@ -91,20 +91,6 @@ struct CaptureWebControlsTests {
         }
     }
 
-    @Test func annotationPreferencesOpenTheRealSettingsTabs() async throws {
-        let window = CaptureAnnotationPreferencesWindow {}
-        defer { window.close() }
-        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        window.present(theme: .paper)
-        let view = try #require(webView(in: window.contentView))
-        try await wait(view, for: "!!document.querySelector('[data-field=\"tool:rectangle\"]')")
-        _ = try await view.evaluateJavaScript("document.querySelector('[data-act=\"tab\"][data-value=\"style\"]').click()")
-        try await wait(view, for: """
-        document.documentElement.dataset.theme === 'paper' &&
-          !!document.querySelector('[data-field="width"]')
-        """)
-    }
-
     @Test func ocrFooterCopiesTheNativeTextSelection() async throws {
         var copied: String?
         let result = CaptureOCRResult(words: [

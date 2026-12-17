@@ -29,11 +29,16 @@ struct WebEnginesTests {
         let window = try await waitForEnginesWindow(existing: existing)
         let webView = try #require(findWebView(in: window.contentView))
 
-        let rendered = try await waitForBool(webView, attempts: 240, script: "document.querySelectorAll('.rail button').length >= 3")
+        let rendered = try await waitForBool(webView, attempts: 240, script: "document.querySelectorAll('.engine-entry').length >= 3")
         #expect(rendered)
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        _ = try await webView.evaluateJavaScript("document.getAnimations().forEach(animation=>animation.finish())")
         await writeDebugSnapshot(webView, name: "zafe-web-engines")
 
+        _ = try await webView.evaluateJavaScript("""
+        document.querySelector('.engine-entry').click();
+        """)
+        try #require(try await waitForBool(webView, script: "!!document.querySelector('[data-field=engine-enabled]')"))
         _ = try await webView.evaluateJavaScript("""
         const toggle = document.querySelector('[data-field="engine-enabled"]');
         toggle.checked = false;
@@ -52,6 +57,9 @@ struct WebEnginesTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(settings.translationEnginePreferences.first?.id != firstID)
+        try #require(try await waitForBool(webView, script: "document.querySelector('[data-act=engine-up]')?.disabled === false"))
+        _ = try await webView.evaluateJavaScript("document.querySelector('nav button').click()")
+        #expect(try await waitForBool(webView, script: "document.querySelectorAll('.engine-entry')[1]?.textContent.includes('未启用')"))
         window.close()
     }
 
@@ -63,15 +71,26 @@ struct WebEnginesTests {
         let window = try await waitForEnginesWindow(existing: existing)
         let webView = try #require(findWebView(in: window.contentView))
         let rendered = try await waitForBool(webView, attempts: 240, script: """
-        window.ZAFE_READY === true && !!document.querySelector('.engine-grid') &&
+        window.ZAFE_READY === true && !!document.querySelector('.settings-engines') &&
           !!document.querySelector('[data-act="model-add"]')
         """)
         try #require(rendered)
 
         _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"model-add\"]')?.click();")
-        let editor = try await waitForWindow(title: "添加翻译模型", existing: existing)
-        #expect(editor.isVisible)
-        editor.close()
+        try #require(try await waitForBool(webView, script: "!!document.querySelector('[data-page=addModel]')"))
+        #expect(window.contentView?.subviews.contains { $0 is PanelHostingView<TranslationModelEditor> } == true)
+        #expect(!NSApp.windows.contains { $0.title == "添加翻译模型" && $0.isVisible })
+        let settings = try #require(environment.controller.windows.settingsWeb)
+        settings.editorChanged(true)
+        window.performClose(nil)
+        let sheet = try #require(window.attachedSheet)
+        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        #expect(window.isVisible)
+        #expect(window.contentView?.subviews.contains { $0 is PanelHostingView<TranslationModelEditor> } == true)
+        settings.editorChanged(false)
+        _ = try await webView.evaluateJavaScript("document.querySelector('nav button').click()")
+        #expect(try await waitForBool(webView, script: "!!document.querySelector('.settings-engines')"))
+        #expect(window.contentView?.subviews.contains { $0 is PanelHostingView<TranslationModelEditor> } == false)
         window.close()
     }
 
@@ -82,36 +101,24 @@ struct WebEnginesTests {
         environment.controller.openTranslationSettings()
         let window = try await waitForEnginesWindow(existing: existing)
         let webView = try #require(findWebView(in: window.contentView))
-        let rendered = try await waitForBool(webView, attempts: 240, script: "window.ZAFE_READY === true && document.querySelectorAll('.rail button').length >= 3")
+        let rendered = try await waitForBool(webView, attempts: 240, script: "window.ZAFE_READY === true && document.querySelectorAll('.engine-entry').length >= 3")
         try #require(rendered)
         _ = try await webView.evaluateJavaScript("""
-        [...document.querySelectorAll('.rail button')].find(button => button.textContent.includes('DeepL'))?.click();
+        [...document.querySelectorAll('.engine-entry')].find(item=>item.textContent.includes('DeepL')).click();
         """)
         let hasCredentials = try await waitForBool(webView, attempts: 240, script: "document.querySelector('[data-act=\"engine-credentials\"]') !== null")
         try #require(hasCredentials)
         _ = try await webView.evaluateJavaScript("document.querySelector('[data-act=\"engine-credentials\"]')?.click();")
-        let editor = try await waitForWindow(title: "DeepL 凭据", existing: existing)
-        #expect(editor.isVisible)
-        editor.close()
+        try #require(try await waitForBool(webView, script: "!!document.querySelector('[data-page=credentials]')"))
+        #expect(window.contentView?.subviews.contains { $0 is PanelHostingView<TranslationEngineDetail> } == true)
+        #expect(!NSApp.windows.contains { $0.title == "DeepL 凭据" && $0.isVisible })
         window.close()
     }
 
     private func waitForEnginesWindow(existing: Set<ObjectIdentifier>) async throws -> NSWindow {
         for _ in 0..<120 {
             if let window = NSApp.windows.first(where: {
-                $0.title == "翻译引擎管理" && !existing.contains(ObjectIdentifier($0))
-            }) {
-                return window
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        throw TestError.windowNotFound
-    }
-
-    private func waitForWindow(title: String, existing: Set<ObjectIdentifier>) async throws -> NSWindow {
-        for _ in 0..<120 {
-            if let window = NSApp.windows.first(where: {
-                $0.title == title && !existing.contains(ObjectIdentifier($0))
+                $0.title == "设置" && !existing.contains(ObjectIdentifier($0))
             }) {
                 return window
             }

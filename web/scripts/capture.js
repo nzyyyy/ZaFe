@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const { i, esc, button, toggleInput, status, select, windowBar, formRow, sliderInput } = window.ZaFeViews.controls;
+const { i, esc, button, toggleInput, status, select } = window.ZaFeViews.controls;
 
 function drop(snapshot) {
   return `<div class="drop-pop" data-active="${snapshot.targeted}" role="status">
@@ -75,33 +75,6 @@ function playback(snapshot) {
   </div>`;
 }
 
-function annotation(snapshot) {
-  const tabs = [['tools','工具栏','grid'],['style','默认样式','sliders'],['behavior','行为','settings']];
-  const icons = { rectangle:'rect',ellipse:'ellipse',arrow:'arrow',line:'arrow',pencil:'pen',highlight:'pen',
-    text:'text',number:'file',mosaic:'focus',autoMosaic:'spark',eraser:'refresh',spotlight:'focus',magnifier:'search',watermark:'shield' };
-  let rows;
-  if (snapshot.tab === 'tools') {
-    rows = snapshot.tools.map(tool => formRow(`${i(icons[tool.id])} ${esc(tool.label)}`,
-      toggleInput('tool:' + tool.id, tool.enabled, tool.label))).join('');
-  } else if (snapshot.tab === 'style') {
-    rows = formRow('矩形线宽', `<label class="actions">${sliderInput('width',snapshot.width,'矩形线宽',1,120)}<output>${snapshot.width}</output></label>`)
-      + formRow('矩形线型', select('矩形线型','line',snapshot.lineStyles.map(style => [style.id,style.label]),String(snapshot.line)));
-  } else {
-    rows = [['scrollAdjusts','用滚轮调整标注'],['allowOutside','标注可以延伸至选区外'],
-      ['rememberScreenshotTool','截图记住上次工具'],['rememberPinTool','贴图记住上次工具']]
-      .map(([key,label]) => formRow(label,toggleInput(key,snapshot[key],label))).join('');
-  }
-  return `<div class="window set-window">
-    ${windowBar('截图标注设置','sliders',button('高级设置…','settings','advanced','','mini-btn'))}
-    <div class="settings-grid"><aside class="rail">${tabs.map(([id,label,icon]) =>
-      `<button data-act="tab" data-value="${id}" aria-pressed="${snapshot.tab === id}">${i(icon)}${label}</button>`).join('')}</aside>
-      <section class="form-area"><h3>${tabs.find(([id]) => snapshot.tab === id)[1]}</h3>
-      <div class="setting-group">${rows}</div><div class="actions">
-      ${button('恢复默认','refresh','reset','','mini-btn')}${button('完成','check','done','','mini-btn primary')}</div></section>
-    </div>
-  </div>`;
-}
-
 function pin(snapshot) {
   const title = snapshot.passesMouse ? '鼠标穿透已开启 · 从菜单栏解除' : '桌面贴图';
   const heading = snapshot.live && !snapshot.passesMouse ? '' :
@@ -118,13 +91,12 @@ function pin(snapshot) {
   </div>`;
 }
 
-const renderers = { drop, recording, ball, ocr, playback, annotation, pin };
+const renderers = { drop, recording, ball, ocr, playback, pin };
 
 window.ZaFeCapture = {
   boot(name) {
     surface = name;
     document.documentElement.classList.add('capture-runtime', 'capture-' + name);
-    if (name === 'annotation') document.documentElement.classList.add('native-window', 'settings-mode');
     const bridge = window.webkit?.messageHandlers?.zafeCapture;
     if (!bridge) return;
     document.addEventListener('click', event => {

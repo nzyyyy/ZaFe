@@ -460,21 +460,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func showSettings(imageOCR: Bool = false) {
         closeQuickPanel(returnFocus: false)
-        loginItems.refresh()
-        windows.showSettings(imageOCR: imageOCR)
+        windows.showSettings(page: imageOCR ? .history : nil)
     }
 
     /// 翻译引擎管理使用网页列表；模型和凭据编辑仍打开原生安全表单。
     func openTranslationSettings() {
-        windows.showTranslationEngines()
-    }
-
-    func openTranslationModelEditor(_ configuration: ModelTranslationConfiguration?) {
-        windows.openTranslationModelEditor(configuration)
-    }
-
-    func openTranslationCredentialEditor(_ engine: TranslationEngine) {
-        windows.openTranslationCredentialEditor(engine)
+        closeQuickPanel(returnFocus: false)
+        windows.showSettings(page: .engines)
     }
 
     func newNote(origin: OperationOrigin = .quickPanel) {

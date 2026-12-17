@@ -9,6 +9,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var statusDragMonitor: Any?
     private var statusDragTracking: Task<Void, Never>?
     private var statusMenuSource: NSRunningApplication?
+    private enum StatusMenuState { case idle, tracking, openSettings }
+    private var statusMenuState = StatusMenuState.idle
 
     public override init() { super.init() }
 
@@ -241,6 +243,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func statusClicked() {
         if NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem?.button,
            let menu = NSApp.mainMenu?.items.first?.submenu {
+            statusMenuState = .tracking
             statusMenuSource = NSWorkspace.shared.frontmostApplication
             controller?.captureTools.trackingMenu = menu
             let timer = controller?.hotKey.trackScreenshotDuringMenu()
@@ -248,6 +251,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 timer?.invalidate()
                 controller?.captureTools.trackingMenu = nil
                 statusMenuSource = nil
+                if statusMenuState == .openSettings { enqueueSettings() }
+                statusMenuState = .idle
             }
             NSMenu.popUpContextMenu(menu, with: NSApp.currentEvent!, for: button)
         } else { controller?.toggleQuickPanel() }
@@ -275,10 +280,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         controller?.changeWorkspaceTheme(theme)
     }
     @objc private func showSettings() {
-        // Wait for the status menu's event tracking to finish before activating ZaFe.
-        RunLoop.main.perform(inModes: [.default]) { [weak self] in
-            MainActor.assumeIsolated { self?.controller?.showSettings() }
+        if statusMenuState != .idle {
+            statusMenuState = .openSettings
+        } else {
+            enqueueSettings()
         }
+    }
+
+    private func enqueueSettings() {
+        // Dispatch wakes the main loop even if the user sends no further input.
+        DispatchQueue.main.async { [weak self] in self?.controller?.showSettings() }
     }
     @objc private func newDesktopNote() {
         if let controller, let note = controller.store.newNote() { controller.showDesktopNote(note) }
