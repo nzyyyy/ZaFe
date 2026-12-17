@@ -26,6 +26,13 @@
   display: none;
 }
 
+/* Leave window presentation to AppKit. */
+html.native-window .window,
+html.quick-mode .window,
+html.translation-mode .window {
+  animation: none;
+}
+
 /* Native window mode: the macOS title bar provides the frame and traffic lights. */
 html.native-window,
 html.native-window body,
