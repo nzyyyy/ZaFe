@@ -349,6 +349,7 @@ const actions = {
   settings: () => { flushNote(); post('openSettings'); },
   go: value => { flushNote(); if (value === 'quick') post('openQuickPanel'); else if (value === 'library') post('openManager'); else if (value === 'settings') post('openSettings'); },
   'open-preview': value => post('preview', { id: value }),
+  'pin-record': value => post('pinRecord', { id: value }),
   'save-image': value => post('saveImage', { id: value }),
   convert: value => post('convertToNote', { id: value }),
   'desktop-note': async value => { if (await flushNote()) post('desktopNote', { id: value }); },

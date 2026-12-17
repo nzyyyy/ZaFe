@@ -238,6 +238,7 @@ final class WebQuickPanelController: NSObject, WebMessageHandling {
                                                                   quick: true, selection: controller.quickSelection) {
                     imageCursor = (image.id, controller.quickQuery, index)
                 }
+            case "pinRecord": try recordActions.pinRecord(payload)
             case "saveImage": try recordActions.saveImage(payload, origin: .quickPanel)
             case "convertToNote": try recordActions.convertToNote(payload, origin: .quickPanel)
             case "desktopNote": try recordActions.showDesktopNote(payload)

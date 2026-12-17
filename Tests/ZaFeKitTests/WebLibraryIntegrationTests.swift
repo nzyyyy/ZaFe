@@ -11,12 +11,38 @@ struct WebLibraryIntegrationTests {
         let text = try environment.store.capture(.text("菜单测试"), favorite: true)
         let menu = WebRecordMenu()
         let items = menu.makeMenu(for: text).items
-        #expect(items.compactMap { $0.representedObject as? String } == ["copy", "open-preview", "convert", "star", "delete"])
+        #expect(items.compactMap { $0.representedObject as? String } == ["copy", "open-preview", "pin-record", "convert", "star", "delete"])
         #expect(items.contains { $0.title == "取消收藏" })
         try #require(environment.store.delete(text))
         #expect(menu.makeMenu(for: text).items.map(\.title) == ["恢复", "彻底删除…"])
         let note = try #require(environment.store.newNote())
         #expect(menu.makeMenu(for: note).items.compactMap { $0.representedObject as? String } == ["open-native-note", "desktop-note", "star", "delete"])
+    }
+
+    @Test func pinRecordsWithoutCopying() throws {
+        let environment = try WebTestEnvironment()
+        defer { environment.cleanUp() }
+        let actions = WebRecordActions(controller: environment.controller)
+        let store = environment.store
+        let file = environment.root.appendingPathComponent("reference.txt")
+        try Data("file".utf8).write(to: file)
+        let text = try store.capture(.text("原文"))
+        let image = try store.capture(.image(samplePNG()))
+        let files = try store.capture(.files([file]))
+        let changeCount = environment.pasteboard.changeCount
+        for record in [text, image, files] {
+            try actions.pinRecord(["id": record.id.uuidString])
+        }
+        #expect(environment.pasteboard.changeCount == changeCount)
+        try #require(store.delete(text))
+        #expect(throws: WebActionError.self) { try actions.pinRecord(["id": text.id.uuidString]) }
+        let pins = try PinArchive(directory: environment.root.appendingPathComponent("Pins")).load()
+        try #require(pins.count == 3)
+        guard case .text("原文") = pins[0].content, case .image = pins[1].content,
+              case .file = pins[2].content else {
+            Issue.record("贴图内容与原记录不符")
+            return
+        }
     }
 
     @Test func filtersBySourceAndFavoriteAndSearchesAcrossTypes() async throws {

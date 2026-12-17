@@ -245,6 +245,7 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
                                                                   quick: false, selection: selectedID) {
                     imageCursor = (image.id, controller.mainQuery, index)
                 }
+            case "pinRecord": try recordActions.pinRecord(payload)
             case "saveImage": try recordActions.saveImage(payload, origin: .manager)
             case "convertToNote": try recordActions.convertToNote(payload, origin: .manager)
             case "desktopNote": try recordActions.showDesktopNote(payload)

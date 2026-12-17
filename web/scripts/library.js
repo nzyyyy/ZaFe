@@ -149,6 +149,7 @@ function detail(record,quick=false) {
  const actions=record.trash?button('恢复','refresh','restore',record.id)+button('彻底删除','trash','delete',record.id,'danger'):
  button(record.star?'取消收藏':'收藏','star','star',record.id,'icon-btn',Boolean(record.star))+
  (record.type==='note'?button('放到桌面','desktop','desktop-note',record.id,'icon-btn')+button('插入附件','image','attach',record.id,'icon-btn'):
+   button('贴到桌面','desktop','pin-record',record.id,'icon-btn')+
    button('快速查看','eye','open-preview',record.id,'icon-btn')+button(copied?'已复制':'复制',copied?'check':'copy','copy',record.id,'icon-btn'))+
  (record.type==='text'?button('转为便签','note','convert',record.id,'icon-btn'):'')+
  (record.type==='image'?button('图片另存为','drop','save-image',record.id,'icon-btn'):'')+

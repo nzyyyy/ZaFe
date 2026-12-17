@@ -26,6 +26,7 @@ final class WebRecordMenu: NSObject {
         if record.kind != .note {
             add("复制", "copy")
             add("快速查看", "open-preview")
+            add("贴到桌面", "pin-record")
         }
         switch record.kind {
         case .text: add("转为便签", "convert")
