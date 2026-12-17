@@ -59,7 +59,7 @@ extension CaptureCanvas {
         }
         if (styledAnnotation == nil || tool == .watermark || tool == .autoMosaic), let tool {
             styleOverrides[tool] = toolStyle
-            if window?.isVisible == true { CaptureAnnotationPreferences.current.styles[tool] = toolStyle }
+            if window?.isVisible == true { CaptureAnnotationPreferences.current.styles[tool] = toolStyle.preferenceStyle }
         }
         toolChanged?()
     }
@@ -92,18 +92,16 @@ extension CaptureCanvas {
             needsDisplay = true
         } else if !updateSelectedAnnotation({ $0.color = index; $0.appearance.color = custom }) {
             color = index
-            updateAppearance { $0.color = custom }
-            if window?.isVisible == true, let tool {
-                CaptureAnnotationPreferences.current.colors[tool] = index
-                if CaptureAnnotationPreferences.current.commonColor, tool != .highlight {
-                    for other in MarkupTool.allCases where other != .highlight {
-                        CaptureAnnotationPreferences.current.colors[other] = index
-                        var style = defaultStyle(for: other)
-                        style.color = custom
-                        styleOverrides[other] = style
-                        CaptureAnnotationPreferences.current.styles[other] = style
-                    }
-                }
+            toolStyle.color = custom
+            if tool == .watermark, let index = document.marks.lastIndex(where: { $0.tool == .watermark }) {
+                var marks = document.marks
+                marks[index].color = color
+                marks[index].appearance.color = custom
+                commit(marks)
+            } else if !vertices.isEmpty {
+                pending?.color = index
+                pending?.appearance.color = custom
+                needsDisplay = true
             }
         }
         toolChanged?()
@@ -129,8 +127,10 @@ extension CaptureCanvas {
             marks[index].text = text
         } else {
             var mark = newMark(.watermark, points: [.zero])
-            mark.style = defaultStyle(for: .watermark)
-            mark.color = CaptureAnnotationPreferences.current.colors[.watermark] ?? color
+            if tool != .watermark {
+                mark.style = defaultStyle(for: .watermark)
+                mark.color = colorOverrides[.watermark] ?? 0
+            }
             mark.relativeSize = CGFloat(CaptureAnnotationPreferences.current.sizes[.watermark] ?? 18) / max(1, min(bounds.width, bounds.height))
             mark.text = text
             mark.appearance.timestamp = date ?? captureDate

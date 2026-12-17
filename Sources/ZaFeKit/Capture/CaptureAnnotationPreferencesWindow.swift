@@ -47,12 +47,10 @@ final class CaptureAnnotationPreferencesWindow: NSWindow, NSWindowDelegate {
     private func pushPreferences() {
         let preferences = CaptureAnnotationPreferences.current
         let visible = Set((preferences.groups ?? CaptureToolbar.defaultGroups).flatMap { $0 })
-        let colors = preferences.palette ?? MarkupDocument.colors.map(CaptureColor.init)
         let style = preferences.styles[.rectangle]
         (contentView as? CaptureWebControls)?.update([
             "theme": theme.rawValue, "tab": selectedTab,
             "tools": MarkupTool.allCases.map { ["id": $0.rawValue, "label": $0.title, "enabled": visible.contains($0)] },
-            "colors": colors.map(\.hex), "color": preferences.colors[.rectangle] ?? 0,
             "width": preferences.sizes[.rectangle] ?? 3, "line": (style?.line ?? .solid).rawValue,
             "lineStyles": CaptureLineStyle.allCases.map { ["id": String($0.rawValue), "label": $0.title] },
             "scrollAdjusts": preferences.scrollAdjusts, "allowOutside": preferences.allowOutside,
@@ -67,10 +65,6 @@ final class CaptureAnnotationPreferencesWindow: NSWindow, NSWindowDelegate {
             selectedTab = value
         case "done": close()
         case "advanced": advanced()
-        case "color":
-            let count = CaptureAnnotationPreferences.current.palette?.count ?? MarkupDocument.colors.count
-            guard let index = Int(value), (0..<count).contains(index) else { return }
-            CaptureAnnotationPreferences.current.colors[.rectangle] = index
         case "width":
             guard let width = Int(value), (1...120).contains(width) else { return }
             CaptureAnnotationPreferences.current.sizes[.rectangle] = width
@@ -84,7 +78,6 @@ final class CaptureAnnotationPreferencesWindow: NSWindow, NSWindowDelegate {
         case "reset":
             if selectedTab == "tools" { CaptureAnnotationPreferences.current.groups = nil }
             if selectedTab == "style" {
-                CaptureAnnotationPreferences.current.colors[.rectangle] = nil
                 CaptureAnnotationPreferences.current.sizes[.rectangle] = nil
                 CaptureAnnotationPreferences.current.styles[.rectangle]?.line = nil
             }

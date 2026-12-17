@@ -84,10 +84,7 @@ function annotation(snapshot) {
     rows = snapshot.tools.map(tool => formRow(`${i(icons[tool.id])} ${esc(tool.label)}`,
       toggleInput('tool:' + tool.id, tool.enabled, tool.label))).join('');
   } else if (snapshot.tab === 'style') {
-    const palette = snapshot.colors.map((color, index) =>
-      `<button class="swatch" type="button" style="background:${esc(color)}" data-act="color" data-value="${index}" aria-label="颜色 ${esc(color)}" aria-pressed="${snapshot.color === index}"></button>`).join('');
-    rows = formRow('矩形颜色', `<div class="actions">${palette}</div>`)
-      + formRow('矩形线宽', `<label class="actions">${sliderInput('width',snapshot.width,'矩形线宽',1,120)}<output>${snapshot.width}</output></label>`)
+    rows = formRow('矩形线宽', `<label class="actions">${sliderInput('width',snapshot.width,'矩形线宽',1,120)}<output>${snapshot.width}</output></label>`)
       + formRow('矩形线型', select('矩形线型','line',snapshot.lineStyles.map(style => [style.id,style.label]),String(snapshot.line)));
   } else {
     rows = [['scrollAdjusts','用滚轮调整标注'],['allowOutside','标注可以延伸至选区外'],

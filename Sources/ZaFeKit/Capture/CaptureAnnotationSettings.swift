@@ -19,7 +19,6 @@ final class CaptureAnnotationSettings {
             preference(options, "截图记住上次工具", \.rememberScreenshotTool)
             preference(options, "贴图记住上次工具", \.rememberPinTool)
             preference(options, "记住组内最后使用的工具", \.rememberGroupTool)
-            preference(options, "共用工具颜色", \.commonColor)
             preference(options, "用滚轮调整标注", \.scrollAdjusts)
             preference(options, "标注可以延伸至选区外", \.allowOutside)
             options.choices("二次编辑", preferences.reediting) { CaptureAnnotationPreferences.current.reediting = $0 }

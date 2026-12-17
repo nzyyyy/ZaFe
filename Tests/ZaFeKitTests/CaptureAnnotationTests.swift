@@ -9,6 +9,33 @@ import WebKit
 
 @Suite(.serialized)
 struct CaptureAnnotationTests {
+    @Test @MainActor func inkIsLocalToEachToolAndCanvas() throws {
+        let image = try CaptureTestSupport.image(width: 100, height: 100)
+        let canvas = CaptureCanvas(document: MarkupDocument(image: image), directEditing: true)
+        canvas.tool = .rectangle
+        let custom = CaptureColor(.purple)
+        canvas.updateInk(3, custom: custom)
+        canvas.updateAppearance { $0.line = .dash }
+        #expect(canvas.toolStyle.preferenceStyle.color == nil)
+        #expect(canvas.toolStyle.preferenceStyle.line == .dash)
+        canvas.tool = .arrow
+        #expect(canvas.color == 0 && canvas.toolStyle.color == nil)
+        canvas.updateInk(2, custom: nil)
+        canvas.tool = .rectangle
+        #expect(canvas.color == 3 && canvas.toolStyle.color == custom)
+        canvas.tool = .arrow
+        #expect(canvas.color == 2 && canvas.toolStyle.color == nil)
+        canvas.tool = .highlight
+        #expect(canvas.color == 1)
+        canvas.updateInk(4, custom: nil)
+
+        let next = CaptureCanvas(document: MarkupDocument(image: image), directEditing: true)
+        next.tool = .rectangle
+        #expect(next.color == 0 && next.toolStyle.color == nil)
+        next.tool = .highlight
+        #expect(next.color == 1 && next.toolStyle.color == nil)
+    }
+
     @Test @MainActor func matchingToolsSelectAndTransformAnnotationsInPlace() throws {
         let image = try CaptureTestSupport.image(width: 400, height: 300)
         let document = MarkupDocument(image: image)

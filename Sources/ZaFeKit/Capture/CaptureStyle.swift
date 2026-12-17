@@ -186,6 +186,18 @@ struct CaptureStyle: Codable, Equatable {
     var timestamp: Date?
     var targetID: String?
 
+    // Keep the chosen colors on the canvas and archived marks only.
+    var preferenceStyle: Self {
+        var style = self
+        style.color = nil
+        style.foreground = nil
+        style.text?.outlineColor = nil
+        if let background = style.text?.background {
+            style.text?.background = CaptureColor(.black.withAlphaComponent(background.alpha))
+        }
+        return style
+    }
+
     // Archived highlights without an explicit alpha were drawn at 35%.
     var highlightAlpha: CGFloat { alpha == nil ? 0.35 : inkAlpha }
     var inkAlpha: CGFloat { min(1, max(0, alpha ?? 1)) }
@@ -215,14 +227,12 @@ enum CaptureReediting: Int, CaptureStyleOption {
 struct CaptureAnnotationPreferences: Codable {
     var styles: [MarkupTool: CaptureStyle] = [:]
     var sizes: [MarkupTool: Int] = [:]
-    var colors: [MarkupTool: Int] = [:]
     var palette: [CaptureColor]?
     var highlighterPalette: [CaptureColor]?
     var highlightBlendVersion: Int? = 1
     var groups: [[MarkupTool]]?
     var shortcuts: [MarkupTool: UInt16]?
     var lastTool: MarkupTool?
-    var commonColor = true
     var rememberScreenshotTool = false
     var rememberPinTool = false
     var rememberGroupTool = false
@@ -265,6 +275,7 @@ struct CaptureAnnotationPreferences: Codable {
     @MainActor static var current: Self = {
         guard let data = UserDefaults.standard.data(forKey: "CaptureAnnotationPreferences"),
               var value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        value.styles = value.styles.mapValues(\.preferenceStyle)
         value.migrateHighlightBlend()
         return value
     }() {

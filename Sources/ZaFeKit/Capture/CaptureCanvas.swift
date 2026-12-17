@@ -18,8 +18,8 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
                     CaptureAnnotationPreferences.current.lastTool = tool
                 }
                 toolStyle = tool.map(defaultStyle) ?? CaptureStyle()
-                if let tool, oldValue == nil || !CaptureAnnotationPreferences.current.commonColor || tool == .highlight || oldValue == .highlight {
-                    color = colorOverrides[tool] ?? CaptureAnnotationPreferences.current.colors[tool] ?? (tool == .highlight ? 1 : 0)
+                if let tool {
+                    color = colorOverrides[tool] ?? (tool == .highlight ? 1 : 0)
                 }
                 if tool == .watermark, window?.isVisible == true,
                    !document.marks.contains(where: { $0.tool == .watermark }) {
@@ -48,7 +48,7 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
     var toolSize: CGFloat?
     var toolStyle = CaptureStyle()
     var styleOverrides: [MarkupTool: CaptureStyle] = [:]
-    private var colorOverrides: [MarkupTool: Int] = [:]
+    var colorOverrides: [MarkupTool: Int] = [:]
     var quickRegion: ((CGPoint) -> CGRect?)?
     var captureDate = Date()
     var toolChanged: (() -> Void)?
