@@ -9,7 +9,7 @@ extension AppController {
         picker.canChooseFiles = true
         picker.allowsMultipleSelection = true
         picker.prompt = "添加"
-        if origin == .quickPanel { closeQuickPanel(returnFocus: false) }
+        if origin == .quickPanel, !closeQuickPanel(returnFocus: false) { return }
         NSApp.activate()
         picker.begin { [weak self] result in
             MainActor.assumeIsolated {
@@ -22,6 +22,7 @@ extension AppController {
 
     @discardableResult
     func addFiles(_ urls: [URL], origin: OperationOrigin = .background) -> Bool {
+        guard origin != .quickPanel || finishQuickEditing() else { return false }
         guard let record = actions.addFiles(urls) else {
             if origin == .quickPanel { showQuickPanel() }
             return false
@@ -123,6 +124,23 @@ extension AppController {
         if origin == .quickPanel, !isPinned { closeQuickPanel(returnFocus: false) }
     }
 
+    func pinRecord(_ record: LibraryRecord) throws {
+        guard store.records.contains(where: { $0 === record }), record.deletedAt == nil, !captureTools.isSelecting else {
+            throw WebActionError.invalidRequest
+        }
+        do {
+            let content: ClipboardPayload
+            switch record.kind {
+            case .text: content = .text(record.body)
+            case .image: content = .image(try store.imageData(for: record))
+            case .files: content = .files(try store.readableFiles(for: record))
+            case .note: throw WebActionError.invalidRequest
+            }
+            try captureTools.pins.open(content)
+        } catch let error as WebActionError { throw error }
+        catch { store.report(error, record: record) }
+    }
+
     func saveImage(_ record: LibraryRecord, origin: OperationOrigin) {
         guard record.kind == .image, record.deletedAt == nil else { return }
         do {
@@ -132,7 +150,7 @@ extension AppController {
             picker.nameFieldStringValue = "图片." + metadata.fileExtension
             if let type = UTType(metadata.typeIdentifier) { picker.allowedContentTypes = [type] }
             picker.prompt = "导出"
-            if origin == .quickPanel { closeQuickPanel(returnFocus: false) }
+            if origin == .quickPanel, !closeQuickPanel(returnFocus: false) { return }
             NSApp.activate()
             picker.begin { [weak self] result in
                 MainActor.assumeIsolated {

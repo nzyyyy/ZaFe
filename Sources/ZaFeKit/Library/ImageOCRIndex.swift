@@ -73,6 +73,8 @@ final class ImageOCRIndex {
 
     init(store: LibraryStore) { self.store = store }
 
+    func isPending(_ id: UUID) -> Bool { active?.id == id || manual.contains(id) || automatic.contains(id) || history.contains(id) }
+
     var pending: Int { manual.count + automatic.count + history.count + (active == nil ? 0 : 1) }
 
     struct Stats: Encodable, Equatable {

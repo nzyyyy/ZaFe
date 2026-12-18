@@ -46,6 +46,13 @@ struct ImageOCRHit: Encodable, Equatable {
 extension AppController {
     func imageOCRAction(_ action: String, record: LibraryRecord, payload: [String: Any], quick: Bool,
                         selection: UUID?) async throws -> Int? {
+        try await imageOCRAction(action, record: record, revision: payload["revision"] as? Int,
+                                 requestedQuery: payload["query"] as? String, index: payload["index"] as? Int,
+                                 quick: quick, selection: selection)
+    }
+
+    func imageOCRAction(_ action: String, record: LibraryRecord, revision: Int?, requestedQuery: String?,
+                        index: Int?, quick: Bool, selection: UUID?) async throws -> Int? {
         let query = quick ? quickQuery : mainQuery
         let filter = quick ? quickFilter : mainFilter ?? .all
         guard record.kind == .image,
@@ -58,8 +65,7 @@ extension AppController {
             return nil
         }
         guard record.id == selection, let text = record.ocrText,
-              payload["revision"] as? Int == store.revision, payload["query"] as? String == query,
-              let index = payload["index"] as? Int else { throw WebActionError.invalidRequest }
+              revision == store.revision, requestedQuery == query, let index else { throw WebActionError.invalidRequest }
         let ranges = ImageOCRHit.ranges(in: text, query: query)
         if action == "moveImageHit", ranges.indices.contains(index) { return index }
         guard record.deletedAt == nil else { throw WebActionError.invalidRequest }
@@ -82,7 +88,9 @@ extension AppController {
         let image: CGImage
         do { image = try await ImageOCR.image(url) }
         catch { store.notify(error.localizedDescription); return nil }
-        guard manager.opening == id, store.records.contains(where: { $0 === record }),
+        guard manager.opening == id, revision == store.revision,
+              !quick || (quickDetailID == id && quickQuery == query),
+              store.records.contains(where: { $0 === record }),
               record.deletedAt == nil, record.ocrText == text else { return nil }
         let result = CaptureOCRResult(text: text, layout: record.ocrLayout)
             ?? CaptureOCRResult(words: [CaptureWord(text: text, box: .zero, line: 0)])

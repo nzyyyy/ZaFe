@@ -11,21 +11,35 @@ private struct DividerLine: Shape {
 
 @MainActor
 extension WorkspacePanelStyle {
-    func tool(_ name: String, label: String, action: @escaping () -> Void) -> some View {
+    func tool(_ name: String, label: String, selected: Bool = false, plain: Bool = false, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: [.native, .geometry].contains(theme) ? 17 : theme.buttonRadius)
         return Button(action: action) { Image(systemName: name).frame(width: 34, height: 34).contentShape(Rectangle()) }
             .buttonStyle(.plain).accessibilityLabel(label).help(label)
-            .foregroundStyle(theme == .geometry ? ink : theme.chromeInk)
-            .background(toolFill, in: shape)
-            .overlay(shape.strokeBorder(theme == .comic ? ink : line))
-            .shadow(color: .black.opacity(theme == .comic ? 1 : 0.12), radius: theme == .native ? 2 : 0, x: theme == .comic ? 2 : 0, y: 1)
+            .foregroundStyle(plain || theme == .geometry ? ink : theme.chromeInk)
+            .background {
+                if !plain {
+                    shape.fill(selected ? theme.selection : toolFill)
+                        .overlay(shape.strokeBorder(selected ? accent : theme == .comic ? ink : line))
+                        .shadow(color: .black.opacity(theme == .comic ? 1 : 0.12), radius: theme == .native ? 2 : 0,
+                                x: theme == .comic ? 2 : 0, y: 1)
+                }
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    func search(_ prompt: String, query: Binding<String>) -> some View {
+    func search(_ prompt: String, query: Binding<String>, host: NativeQuickPanelController? = nil) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-            TextField(prompt, text: query).textFieldStyle(.plain).foregroundStyle(ink)
-            Spacer()
+            if let host {
+                QuickInput(host: host, note: nil)
+                if !query.wrappedValue.isEmpty {
+                    Button("清空搜索", systemImage: "xmark.circle.fill") { query.wrappedValue = "" }
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                }
+            } else {
+                TextField(prompt, text: query).textFieldStyle(.plain).foregroundStyle(ink)
+                Spacer()
+            }
         }
         .foregroundStyle(muted).padding(.horizontal, 9)
         .frame(height: theme == .graphite ? 31 : theme == .paper ? 35 : 36)
@@ -112,9 +126,13 @@ extension WorkspacePanelStyle {
     }
 
     func recordRow(_ record: LibraryRecord, summary: String, hit: ImageOCRHit?, selected: Bool, hovered: Bool,
-                   copyHovered: Bool, onCopyHover: @escaping (Bool) -> Void) -> some View {
+                   copyHovered: Bool, copied: Bool = false, thumbnail: CGImage? = nil, onCopyHover: @escaping (Bool) -> Void) -> some View {
         HStack(spacing: 8) {
-            mark(record.kind).accessibilityLabel(record.kind.label)
+            if let thumbnail {
+                let side: CGFloat = theme == .graphite ? 28 : 33
+                Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
+                    .frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
+            } else { mark(record.kind).accessibilityLabel(record.kind.label) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.displayTitle).font(titleFont).frame(height: 18)
                 if let hit {
@@ -127,12 +145,13 @@ extension WorkspacePanelStyle {
             Spacer(minLength: 0)
             if record.isFavorite { Text("★").foregroundStyle(accent).accessibilityLabel("已收藏") }
             Group {
-                if copyHovered { Image(systemName: "doc.on.doc") }
+                if copied { Image(systemName: "checkmark").accessibilityLabel("已复制") }
+                else if copyHovered { Image(systemName: "doc.on.doc") }
                 else { Text(LibraryTime.string(for: record.touchedAt)).font(.system(size: 10, design: .monospaced)) }
             }
             .lineLimit(1).minimumScaleFactor(0.8)
             .foregroundStyle(muted).frame(width: 40, height: 30)
-            .onHover(perform: onCopyHover)
+            .contentShape(Rectangle()).onHover(perform: onCopyHover)
         }
         .padding(.horizontal, metrics.height == 50 ? 7 : 8)
         .frame(height: metrics.height)

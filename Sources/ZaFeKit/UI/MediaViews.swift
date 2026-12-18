@@ -4,6 +4,7 @@ struct ZoomableImageView: View {
     let image: RecordImage
     let detail: String
     @Binding var zoom: CGFloat
+    var boxes: [CGRect] = []
     @Environment(\.workspaceTheme) private var theme
 
     var body: some View {
@@ -13,6 +14,15 @@ struct ZoomableImageView: View {
                 Image(decorative: image.image, scale: 1)
                     .resizable()
                     .frame(width: fit.width * zoom, height: fit.height * zoom)
+                    .overlay {
+                        Canvas { context, size in
+                            for box in boxes {
+                                let rect = box.applying(CGAffineTransform(scaleX: size.width, y: size.height))
+                                context.fill(Path(rect), with: .color(.yellow.opacity(0.35)))
+                                context.stroke(Path(rect), with: .color(.orange), lineWidth: 1)
+                            }
+                        }.allowsHitTesting(false)
+                    }
                     .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .center)
                     .accessibilityLabel("已保存的图片，\(image.pixelWidth) 乘 \(image.pixelHeight) 像素")
             }
@@ -58,6 +68,7 @@ struct ZoomableImageView: View {
 struct ZoomableRecordImageView: View {
     let record: LibraryRecord
     let store: LibraryStore
+    var boxes: [CGRect] = []
     @State private var loaded: RecordImage?
     @State private var zoom: CGFloat = 1
     @State private var failed = false
@@ -73,7 +84,7 @@ struct ZoomableRecordImageView: View {
     var body: some View {
         Group {
             if let loaded {
-                ZoomableImageView(image: loaded, detail: record.subtitle, zoom: $zoom)
+                ZoomableImageView(image: loaded, detail: record.subtitle, zoom: $zoom, boxes: boxes)
             } else if failed {
                 ContentUnavailableView("找不到图片", systemImage: "photo.badge.exclamationmark")
             } else {
@@ -97,6 +108,62 @@ struct ZoomableRecordImageView: View {
             failed = false
         } else {
             failed = true
+        }
+    }
+}
+
+struct QuickImageDetail: View {
+    let record: LibraryRecord
+    let controller: AppController
+    @State private var index = 0
+
+    var body: some View {
+        let query = controller.quickQuery
+        let revision = controller.store.revision
+        let hit = ImageOCRHit.make(record, query: query, selected: true, index: index)
+        VStack(spacing: 4) {
+            HStack {
+                if let hit {
+                    Button("上一处", systemImage: "chevron.up") { index = (hit.index + hit.count - 1) % hit.count }
+                        .labelStyle(.iconOnly)
+                    Text("\(hit.index + 1) / \(hit.count)").monospacedDigit()
+                    Button("下一处", systemImage: "chevron.down") { index = (hit.index + 1) % hit.count }
+                        .labelStyle(.iconOnly)
+                    Button("复制匹配行") { run("copyImageLine", query, revision, hit.index) }
+                }
+                if record.ocrText?.isEmpty == false {
+                    Button("查看文字") { run("viewImageText", query, revision, hit?.index ?? 0) }
+                } else {
+                    Text(status).lineLimit(1)
+                }
+                if controller.store.imageOCR.isPending(record.id) {
+                    ProgressView().controlSize(.small).accessibilityLabel("正在识别")
+                } else {
+                    Button(record.ocrStateRaw == nil ? "识别文字" : "重新识别") {
+                        (controller.quickHost as? NativeQuickPanelController)?.perform(.index, id: record.id)
+                    }
+                }
+            }.font(.caption).controlSize(.small).padding(.top, 6)
+            ZoomableRecordImageView(record: record, store: controller.store, boxes: hit?.boxes ?? [])
+        }.onChange(of: record.ocrText) { index = 0 }
+    }
+
+    private var status: String {
+        switch record.ocrStateRaw {
+        case "empty": "未识别到文字"
+        case "failed": "识别失败"
+        case "missing": "找不到图片"
+        default: controller.store.imageOCR.isPending(record.id) ? "正在识别" : "尚未识别"
+        }
+    }
+
+    private func run(_ action: String, _ query: String, _ revision: Int, _ index: Int) {
+        Task { @MainActor in
+            guard controller.quickDetail === record else { return }
+            do {
+                _ = try await controller.imageOCRAction(action, record: record, revision: revision, requestedQuery: query,
+                                                        index: index, quick: true, selection: controller.quickSelection)
+            } catch { controller.store.notify(error.localizedDescription) }
         }
     }
 }

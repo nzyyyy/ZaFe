@@ -21,20 +21,7 @@ final class WebRecordActions {
     func pinRecord(_ payload: [String: Any]) throws {
         let store = controller.store
         let record = try WebRecordPayload.record(payload, store: store)
-        guard record.deletedAt == nil, !controller.captureTools.isSelecting else {
-            throw WebActionError.invalidRequest
-        }
-        do {
-            let content: ClipboardPayload
-            switch record.kind {
-            case .text: content = .text(record.body)
-            case .image: content = .image(try store.imageData(for: record))
-            case .files: content = .files(try store.readableFiles(for: record))
-            case .note: throw WebActionError.invalidRequest
-            }
-            try controller.captureTools.pins.open(content)
-        } catch let error as WebActionError { throw error }
-        catch { store.report(error, record: record) }
+        try controller.pinRecord(record)
     }
 
     func saveImage(_ payload: [String: Any], origin: OperationOrigin) throws {

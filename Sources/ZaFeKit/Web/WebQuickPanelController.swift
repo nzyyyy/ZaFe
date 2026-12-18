@@ -3,7 +3,7 @@ import WebKit
 
 /// 快捷面板的 Web 宿主：透明 NSPanel 内承载原型 quick 页面，接真实资料库。
 @MainActor
-final class WebQuickPanelController: NSObject, WebMessageHandling {
+final class WebQuickPanelController: NSObject, QuickPanelHost, WebMessageHandling {
     private let controller: AppController
     private let recordActions: WebRecordActions
     private var imageCursor: (id: UUID, query: String, index: Int)?
@@ -136,11 +136,11 @@ final class WebQuickPanelController: NSObject, WebMessageHandling {
     func flushPendingNote() {
         guard isLoaded else { return }
         Task { @MainActor in
-            _ = await flushWebNote()
+            _ = await flushForTermination()
         }
     }
 
-    func flushWebNote() async -> Bool {
+    func flushForTermination() async -> Bool {
         guard isLoaded else { return true }
         guard await host.flushNoteEdits() else {
             controller.store.notify("快捷面板便签未保存，请检查编辑内容。")

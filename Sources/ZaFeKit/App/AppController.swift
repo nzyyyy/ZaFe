@@ -89,7 +89,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var copyFeedbackTask: Task<Void, Never>?
     @ObservationIgnored private var copyHighlightTask: Task<Void, Never>?
     @ObservationIgnored private var panel: QuickPanel?
-    @ObservationIgnored private var quickWeb: WebQuickPanelController?
+    @ObservationIgnored private(set) var quickHost: (any QuickPanelHost)?
+    private let nativeQuick: Bool
     @ObservationIgnored lazy var desktopNotes = DesktopNoteManager(controller: self)
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored lazy var windows = WindowCoordinator(controller: self)
@@ -101,7 +102,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored var onSelectionStart: (() -> Void)?
 
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
-         temporaryContent: TemporaryContentStore = TemporaryContentStore()) {
+         temporaryContent: TemporaryContentStore = TemporaryContentStore(), nativeQuick: Bool = false) {
+        self.nativeQuick = nativeQuick
         self.store = store
         self.settings = settings
         self.temporaryContent = temporaryContent
@@ -165,7 +167,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     required init?(coder: NSCoder) { return nil }
 
     func flushNoteEditors() async -> Bool {
-        guard await quickWeb?.flushWebNote() != false,
+        guard await quickHost?.flushForTermination() != false,
               await windows.webManager?.flushWebNote() != false else { return false }
         return store.flush()
     }
@@ -186,8 +188,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         copyHighlightTask?.cancel()
         temporaryContent.cleanup()
         windows.closeAll()
-        quickWeb?.close()
-        quickWeb = nil
+        quickHost?.close()
+        quickHost = nil
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
     }
@@ -204,15 +206,20 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         }
         let isEditingText = responder is NSTextView || responder is NSTextField
         if NSApp.keyWindow === windows.mainWindow, windows.webManager?.isEditingText == true { return event }
-        if NSApp.keyWindow === panel, quickWeb?.isEditingText == true { return event }
+        if NSApp.keyWindow === panel, quickHost?.isEditingText == true { return event }
         if NSApp.keyWindow === panel {
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
             if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
-               !isEditingText, !isAdjustingPanelAppearance, quickDetail == nil, let quickWeb {
-                if !event.isARepeat { quickWeb.withHoveredRecord { $0.copyQuickRecord($1) } }
+               !isEditingText, !isAdjustingPanelAppearance, quickDetail == nil, let quickHost {
+                if !event.isARepeat { quickHost.withHoveredRecord { $0.copyQuickRecord($1) } }
                 return nil
             }
             guard modifiers.subtracting(.shift).isEmpty else { return event }
+            if nativeQuick, isEditingText, event.keyCode == 53 {
+                if let text = responder as? NoteTextView, text.isResizingImage || text.hasSelectedImage { return event }
+                panel?.makeFirstResponder(nil)
+                return nil
+            }
             if isAdjustingPanelAppearance {
                 if event.keyCode == 53 { toggleQuickPanelAppearance(); return nil }
                 return event
@@ -229,11 +236,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 }
                 return event
             }
+            if !isEditingText, modifiers.isEmpty, let native = quickHost as? NativeQuickPanelController,
+               native.navigate(event.keyCode) { return nil }
             switch event.keyCode {
             case 53: closeQuickPanel(); return nil
             case 49:
-                if !isEditingText, let quickWeb {
-                    if !event.isARepeat { quickWeb.withHoveredRecord { $0.preview($1, origin: .quickPanel) } }
+                if !isEditingText, let quickHost {
+                    if !event.isARepeat { quickHost.withHoveredRecord { $0.preview($1, origin: .quickPanel) } }
                     return nil
                 }
                 return event
@@ -297,8 +306,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             let window = QuickPanel.makeWindow()
             window.delegate = self
             window.nextResponder = self
-            let web = WebQuickPanelController(controller: self, panel: window)
-            quickWeb = web
+            if nativeQuick {
+                let native = NativeQuickPanelController(controller: self, panel: window)
+                quickHost = native
+                native.install()
+            } else {
+                quickHost = WebQuickPanelController(controller: self, panel: window)
+            }
             window.applyWorkspaceTheme(settings.workspaceTheme)
             panel = window
             if savedFrame == nil { positionPanel() }
@@ -309,7 +323,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             panel.setFrame(QuickPanel.constrainedFrame(savedFrame ?? panel.frame, visibleFrames: NSScreen.screens.map(\.visibleFrame), fallback: fallback), display: false)
         }
-        quickWeb?.show()
+        quickHost?.show()
         savePanelFrame()
     }
 
@@ -324,16 +338,23 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         } else { panel.center() }
     }
 
-    func closeQuickPanel(returnFocus: Bool = true) {
+    func finishQuickEditing() -> Bool {
+        (quickHost as? NativeQuickPanelController)?.finishEditing() ?? true
+    }
+
+    @discardableResult
+    func closeQuickPanel(returnFocus: Bool = true) -> Bool {
+        guard finishQuickEditing() else { return false }
         panel?.makeFirstResponder(nil)
-        quickWeb?.flushPendingNote()
-        guard store.flush() else { return }
+        quickHost?.flushPendingNote()
+        guard store.flush() else { return false }
         savePanelFrame()
         isAdjustingPanelAppearance = false
-        quickWeb?.hide()
+        quickHost?.hide()
         if returnFocus, let previousApplication, previousApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previousApplication.activate()
         }
+        return true
     }
 
     func activateFromQuick(_ record: LibraryRecord) {
@@ -396,12 +417,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func windowDidResignKey(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === panel {
             if captureTools.isSelecting || windows.notePreviewWindow?.isVisible == true { return }
-            quickWeb?.flushPendingNote()
+            guard window.attachedSheet == nil, finishQuickEditing() else { return }
+            quickHost?.flushPendingNote()
             window.makeFirstResponder(nil)
             if !isPinned, store.flush() {
                 savePanelFrame()
                 isAdjustingPanelAppearance = false
-                quickWeb?.hide()
+                quickHost?.hide()
             }
         }
     }
@@ -427,6 +449,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === panel, !finishQuickEditing() { return false }
         if sender === windows.notePreviewWindow { return true }
         sender.makeFirstResponder(nil)
         return store.flush()
@@ -438,23 +461,23 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func showManager() {
-        closeQuickPanel(returnFocus: false)
+        guard closeQuickPanel(returnFocus: false) else { return }
         windows.showManager()
     }
 
     func showSettings(imageOCR: Bool = false) {
-        closeQuickPanel(returnFocus: false)
+        guard closeQuickPanel(returnFocus: false) else { return }
         windows.showSettings(page: imageOCR ? .history : nil)
     }
 
     /// 翻译引擎管理使用网页列表；模型和凭据编辑仍打开原生安全表单。
     func openTranslationSettings() {
-        closeQuickPanel(returnFocus: false)
+        guard closeQuickPanel(returnFocus: false) else { return }
         windows.showSettings(page: .engines)
     }
 
     func newNote(origin: OperationOrigin = .quickPanel) {
-        guard let record = store.newNote() else { return }
+        guard origin == .manager || finishQuickEditing(), let record = store.newNote() else { return }
         revealNote(record, origin: origin)
     }
 
@@ -524,7 +547,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     var isManagerKey: Bool { windows.mainWindow?.isKeyWindow == true }
     var isQuickPanelPresented: Bool {
-        panel?.isVisible == true && panel?.ignoresMouseEvents == false && quickWeb?.isPresented == true
+        panel?.isVisible == true && panel?.ignoresMouseEvents == false && quickHost?.isPresented == true
     }
 
     func newNoteFromMenu() {
@@ -536,10 +559,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func showQuickDetail(_ record: LibraryRecord) {
-        guard record.deletedAt == nil, record.kind == .note || record.kind == .files || record.isClipboard else { return }
+        guard finishQuickEditing(), record.deletedAt == nil, record.kind == .note || record.kind == .files || record.isClipboard else { return }
         panel?.makeFirstResponder(nil)
         guard store.flush() else { return }
         if record.kind == .note, settings.autoPinNotes { isPinned = true }
+        (quickHost as? NativeQuickPanelController)?.rememberPosition()
         quickSelection = record.id
         quickDetailID = record.id
         showQuickPanel()
@@ -548,6 +572,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func closeQuickDetail() {
         guard quickDetailID != nil else { return }
         if quickDetail != nil {
+            guard finishQuickEditing() else { return }
             panel?.makeFirstResponder(nil)
             guard store.flush() else { return }
         }
@@ -578,7 +603,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             let frontmost = sourceApplication ?? NSWorkspace.shared.frontmostApplication
             let source = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
             let origin: TranslationOrigin = action == .translateInput ? .input : (action == .translateClipboard ? .clipboard : .selection)
-            if panel?.isVisible == true { closeQuickPanel(returnFocus: false) }
+            if panel?.isVisible == true, !closeQuickPanel(returnFocus: false) { return }
             let anchor = statusItem?.button.flatMap { button in button.window?.convertToScreen(button.convert(button.bounds, to: nil)) }
             translation.open(origin, from: source, menuAnchor: anchor)
         }

@@ -13,7 +13,7 @@ struct RecordDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: origin == .quickPanel ? 4 : 12) {
                 Label(record.kind.label, systemImage: record.kind.symbol)
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
@@ -47,6 +47,17 @@ struct RecordDetailView: View {
                         Button { controller.saveImage(record, origin: origin) } label: { Image(systemName: "square.and.arrow.down") }
                             .help("图片另存为").accessibilityLabel("图片另存为")
                     }
+                    if origin == .quickPanel, let host = controller.quickHost as? NativeQuickPanelController {
+                        if record.kind == .note {
+                            Button { host.perform(.desktop, id: record.id) } label: { Image(systemName: "macwindow") }
+                                .help("放到桌面").accessibilityLabel("放到桌面")
+                            Button { host.perform(.edit, id: record.id) } label: { Image(systemName: "square.and.pencil") }
+                                .help("独立编辑").accessibilityLabel("独立编辑")
+                        } else {
+                            Button { host.perform(.pin, id: record.id) } label: { Image(systemName: "pin") }
+                                .help("贴到桌面").accessibilityLabel("贴到桌面")
+                        }
+                    }
                     Button(role: .destructive) { controller.requestDeletion(of: [record], origin: origin) } label: { Image(systemName: "trash") }
                         .help(record.deletionTitle).accessibilityLabel(record.deletionTitle)
                 }
@@ -79,7 +90,13 @@ struct RecordDetailView: View {
         case .note:
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    TextField("标题", text: Binding(get: { record.title }, set: { controller.store.updateNote(record, title: $0) }))
+                    Group {
+                        if origin == .quickPanel, let host = controller.quickHost as? NativeQuickPanelController {
+                            QuickInput(host: host, note: record).frame(height: 34)
+                        } else {
+                            TextField("标题", text: Binding(get: { record.title }, set: { controller.store.updateNote(record, title: $0) }))
+                        }
+                    }
                         .font(theme.titleFont(25)).foregroundStyle(theme.ink).textFieldStyle(.plain).disabled(record.deletedAt != nil)
                         .accessibilityLabel("便签标题")
                     if theme == .geometry || theme == .deco {
@@ -98,7 +115,11 @@ struct RecordDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
             }
         case .image:
-            ZoomableRecordImageView(record: record, store: controller.store)
+            if origin == .quickPanel {
+                QuickImageDetail(record: record, controller: controller)
+            } else {
+                ZoomableRecordImageView(record: record, store: controller.store)
+            }
         case .files:
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -220,6 +241,7 @@ struct RichNoteEditor: NSViewRepresentable {
         textView.setAccessibilityLabel("便签正文")
         textView.registerForDraggedTypes([.fileURL, .png, .tiff, .rtfd, .rtf, .string])
         editor.attach(textView)
+        if origin == .quickPanel { (controller.quickHost as? NativeQuickPanelController)?.editor = textView }
         context.coordinator.load(textView)
         return textView
     }
@@ -237,7 +259,7 @@ struct RichNoteEditor: NSViewRepresentable {
         if textView.record !== record {
             textView.record = record
             context.coordinator.load(textView)
-        } else if signature != context.coordinator.lastSignature {
+        } else if signature != context.coordinator.lastSignature, !textView.hasPendingQuickEdit, !textView.hasMarkedText() {
             if textView.isResizingImage { textView.cancelImageResize() }
             if let data = record.noteDocumentData, let document = try? NoteDocument.decode(data),
                let current = try? NoteDocument(attributedString: textView.content), document.hasSameStructure(as: current) {
@@ -483,16 +505,33 @@ final class NoteTextView: NSTextView {
         isLayingOut = false
     }
 
+    private(set) var hasPendingQuickEdit = false
+
     func commitDocument() {
         guard !documentLoadFailed, record.deletedAt == nil else { return }
         do {
+            if origin == .quickPanel {
+                hasPendingQuickEdit = true
+                guard !hasMarkedText() else { return }
+            }
             let document = try NoteDocument(attributedString: content)
+            if origin == .quickPanel, let base = noteCoordinator?.lastSignature, base != RichNoteEditor.Signature(record) {
+                try store.saveQuickConflict(record, title: record.displayTitle, document: document)
+                hasPendingQuickEdit = false
+                noteCoordinator?.load(self)
+                return
+            }
             if store.updateNote(record, document: document) {
+                hasPendingQuickEdit = false
                 noteCoordinator?.lastSignature = RichNoteEditor.Signature(record)
             }
         } catch {
-            store.notify(error.localizedDescription)
-            noteCoordinator?.load(self)
+            if origin == .quickPanel {
+                store.notify(error.localizedDescription, action: .retrySave)
+            } else {
+                store.notify(error.localizedDescription)
+                noteCoordinator?.load(self)
+            }
         }
     }
 

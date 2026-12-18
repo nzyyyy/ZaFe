@@ -30,6 +30,7 @@ final class LibraryStore {
     private(set) var notice: LibraryNotice?
     /// 任意记录内容变化都会递增，供网页宿主等非 SwiftUI 观察者刷新。
     private(set) var revision = 0 { didSet { lastSearch = nil } }
+    @ObservationIgnored var beforeNotesDeleted: ((Set<UUID>) -> Bool)?
     @ObservationIgnored var onNotesDeleted: ((Set<UUID>) -> Void)?
     @ObservationIgnored lazy var imageOCR = ImageOCRIndex(store: self)
     let settings: AppSettings
@@ -256,6 +257,30 @@ final class LibraryStore {
         } catch { notify(error.localizedDescription); return nil }
     }
 
+    // A note owns its attachment directory. A conflict copy must survive deletion of the original.
+    func saveQuickConflict(_ source: LibraryRecord, title: String, document: NoteDocument) throws {
+        guard source.kind == .note, source.deletedAt == nil else { throw LibraryError.invalidRequest }
+        let draft = try LibraryRecord(kind: .note, isClipboard: false, title: "冲突副本 · " + title,
+                                      body: document.plainText)
+        draft.noteDocumentData = try document.encoded()
+        draft.byteCount = draft.body.utf8.count + document.images.reduce(0) { $0 + $1.byteCount }
+        var saved = false
+        defer { if !saved { removeNoteAttachmentDirectories(for: [draft.id]) } }
+        if !document.images.isEmpty {
+            try FileManager.default.createDirectory(at: noteAttachmentDirectory(for: draft.id),
+                withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            for image in document.images {
+                let target = try noteAttachmentURL(for: draft, image: image)
+                if !FileManager.default.fileExists(atPath: target.path) {
+                    try FileManager.default.copyItem(at: noteAttachmentURL(for: source, image: image), to: target)
+                }
+            }
+        }
+        guard change({ context.insert(draft) }) else { throw LibraryError.invalidRequest }
+        saved = true
+        notify("便签已在其他窗口修改，快捷面板草稿已另存为冲突副本。", level: .warning)
+    }
+
     // WebKit may deliver a debounced edit after another window has already changed the note.
     func applyWebNoteEdit(_ record: LibraryRecord, payload: [String: Any], title: Bool) throws {
         let limit = title ? 10_000 : HistoryLimits.maximumItemBytes
@@ -428,6 +453,7 @@ final class LibraryStore {
 
     @discardableResult
     func delete(_ ids: Set<UUID>, now: Date = .now) -> Bool {
+        guard beforeNotesDeleted?(ids) != false else { return false }
         let targets = records.filter { $0.deletedAt == nil && ids.contains($0.id) }
         guard !targets.isEmpty else { return false }
         let protected = targets.filter(\.isProtected)

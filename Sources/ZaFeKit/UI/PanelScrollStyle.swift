@@ -30,7 +30,7 @@ enum PanelScrollStyling {
 }
 
 /// 使用面板滚动条样式的宿主视图，每次布局时校正 SwiftUI 可能重建的滚动视图。
-final class PanelHostingView<Content: View>: NSHostingView<Content> {
+class PanelHostingView<Content: View>: NSHostingView<Content> {
     var themeProvider: () -> WorkspaceTheme = { .native }
 
     override func layout() {
