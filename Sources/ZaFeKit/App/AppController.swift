@@ -48,7 +48,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     let store: LibraryStore
     let clipboard: ClipboardMonitor
     let settings: AppSettings
-    let loginItems = LoginItemSettings()
+    let loginItems: LoginItemSettings
     let hotKey = GlobalHotKey()
     let captureTools: CaptureTools
     let translation: TranslationController
@@ -102,6 +102,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private(set) var quickHost: (any QuickPanelHost)?
     private let nativeQuick: Bool
     let nativeLibrary: Bool
+    let nativeSettings: Bool
     @ObservationIgnored lazy var desktopNotes = DesktopNoteManager(controller: self)
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored lazy var windows = WindowCoordinator(controller: self)
@@ -114,9 +115,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
          temporaryContent: TemporaryContentStore = TemporaryContentStore(), nativeQuick: Bool = false,
-         nativeLibrary: Bool = false) {
+         nativeLibrary: Bool = false, nativeSettings: Bool = false, loginItems: LoginItemSettings = LoginItemSettings()) {
+        self.loginItems = loginItems
         self.nativeQuick = nativeQuick
         self.nativeLibrary = nativeLibrary
+        self.nativeSettings = nativeSettings
         self.store = store
         self.settings = settings
         self.temporaryContent = temporaryContent

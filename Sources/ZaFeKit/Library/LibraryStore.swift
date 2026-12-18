@@ -505,14 +505,16 @@ final class LibraryStore {
         records.filter { $0.deletedAt != nil && ids.contains($0.id) }
     }
 
-    func permanentlyDelete(_ records: [LibraryRecord]) {
+    @discardableResult
+    func permanentlyDelete(_ records: [LibraryRecord]) -> Bool {
         let ids = Set(records.map(\.id))
         let names = records.compactMap(\.imageName)
         let noteIDs = records.filter { $0.kind == .note }.map(\.id)
-        guard change({ for record in records { context.delete(record) } }) else { return }
+        guard change({ for record in records { context.delete(record) } }) else { return false }
         imageOCR.invalidate(ids)
         removeImageAttachments(named: names)
         removeNoteAttachmentDirectories(for: noteIDs)
+        return true
     }
 
     private func removeImageAttachments(named names: [String]) {

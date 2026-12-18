@@ -94,6 +94,31 @@ struct TranslationTests {
         #expect(model.runs.count == 3)
     }
 
+    @Test func connectionFailureCanRetrySameInput() async throws {
+        actor Service {
+            var attempts = 0
+            func request() throws -> TranslationOutput {
+                attempts += 1
+                if attempts == 1 { throw OnlineTranslationError.server }
+                return TranslationOutput(text: "已恢复")
+            }
+        }
+        let service = Service()
+        let model = TranslationModel { _, _ in try await service.request() }
+        let id = TranslationEngineID.builtIn(.deepL)
+        model.begin(.input, text: "Retry", target: .language(target), preferences: preferences)
+        for attempt in 1...2 {
+            model.translate(id, service: .deepL(useOfficialAPI: false))
+            for _ in 0..<100 where model.run(for: id)?.isRunning == true {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            if attempt == 1 { #expect(model.run(for: id)?.failure != nil) }
+        }
+        #expect(model.run(for: id)?.failure == nil)
+        #expect(model.output(for: id) == TranslationOutput(text: "已恢复"))
+        #expect(model.text == "Retry")
+    }
+
     @Test func automaticTargetFollowsTheSourceLanguage() {
         let zh = Locale.Language(identifier: "zh-Hans")
         let en = Locale.Language(identifier: "en")

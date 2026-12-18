@@ -48,7 +48,7 @@ final class CaptureAnnotationSettings {
     private var actions: [String: (String) throws -> Void] = [:]
 
     func apply(title: String, value: String) throws {
-        guard let action = actions[title] else { throw WebActionError.invalidRequest }
+        guard let action = actions[title] else { throw AppActionError.invalidRequest }
         try action(value)
     }
 
@@ -133,7 +133,7 @@ final class CaptureAnnotationSettings {
         field(highlighter ? "荧光笔色板" : "常用色板", colors.map(\.hex).joined(separator: " ")) { text in
             let parts = text.split { $0.isWhitespace || $0 == "," || $0 == "，" }.map(String.init)
             let values = parts.compactMap { CaptureColor(hex: $0) }
-            guard !values.isEmpty, values.count == parts.count, values.count <= 10 else { throw WebActionError.invalidRequest }
+            guard !values.isEmpty, values.count == parts.count, values.count <= 10 else { throw AppActionError.invalidRequest }
             CaptureAnnotationPreferences.current[keyPath: key] = values
         }
         button(highlighter ? "恢复荧光笔色板" : "恢复常用色板") {
@@ -242,7 +242,7 @@ final class CaptureAnnotationSettings {
     private func toggle(_ title: String, _ value: Bool, tool: MarkupTool? = nil, action: @escaping (Bool) -> Void) {
         rows.append(Row(title: title, kind: "toggle", value: String(value), tool: tool))
         actions[title] = {
-            guard let enabled = Bool($0) else { throw WebActionError.invalidRequest }
+            guard let enabled = Bool($0) else { throw AppActionError.invalidRequest }
             action(enabled)
         }
     }
@@ -250,7 +250,7 @@ final class CaptureAnnotationSettings {
     private func menu(_ title: String, items: [String], selected: Int, action: @escaping (Int) -> Void) {
         rows.append(Row(title: title, kind: "menu", value: String(selected), items: items))
         actions[title] = {
-            guard let i = Int($0), items.indices.contains(i) else { throw WebActionError.invalidRequest }
+            guard let i = Int($0), items.indices.contains(i) else { throw AppActionError.invalidRequest }
             action(i)
         }
     }
@@ -263,7 +263,7 @@ final class CaptureAnnotationSettings {
     private func slider(_ title: String, _ value: CGFloat, _ range: ClosedRange<CGFloat>, action: @escaping (CGFloat) -> Void) {
         rows.append(Row(title: title, kind: "number", value: String(Int(value)), minimum: Int(range.lowerBound), maximum: Int(range.upperBound)))
         actions[title] = {
-            guard let i = Int($0), range.contains(CGFloat(i)) else { throw WebActionError.invalidRequest }
+            guard let i = Int($0), range.contains(CGFloat(i)) else { throw AppActionError.invalidRequest }
             action(CGFloat(i))
         }
     }

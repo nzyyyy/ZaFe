@@ -1,44 +1,9 @@
 import AppKit
 import WebKit
 
-enum SettingsPage: String {
-    case general, history, capture, translate, appearance
-    case annotation, annotationGeneral, tools, style, behavior, palette, shortcuts
-    case engines, engineDetail, addModel, editModel, credentials
-
-    var parent: Self? {
-        switch self {
-        case .annotation: .capture
-        case .annotationGeneral, .tools, .style, .behavior, .palette, .shortcuts: .annotation
-        case .engines: .translate
-        case .addModel, .engineDetail: .engines
-        case .editModel, .credentials: .engineDetail
-        default: nil
-        }
-    }
-}
-
-private final class SettingsWindow: NSWindow {
-    var goBack: (() -> Bool)?
-    var handleScreenshot: ((NSEvent) -> Bool)?
-
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, handleScreenshot?(event) == true { return }
-        super.sendEvent(event)
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
-            if event.charactersIgnoringModifiers == "[", goBack?() == true { return true }
-            if event.charactersIgnoringModifiers == "w" { performClose(nil); return true }
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-}
-
 /// 设置页的 Web 宿主：系统标题栏 + 网页设置表单。
 @MainActor
-final class WebSettingsController: NSObject, WebMessageHandling, NSWindowDelegate {
+final class WebSettingsController: NSObject, WebMessageHandling, NSWindowDelegate, SettingsWindowHost {
     let controller: AppController
     private let bridge = WebMessageBridge()
     private let host: WebWorkspaceHost
@@ -156,6 +121,7 @@ final class WebSettingsController: NSObject, WebMessageHandling, NSWindowDelegat
     }
 
     @objc private func applicationActivated() {
+        if window.isVisible { controller.loginItems.refresh() }
         guard pendingFront != nil, canRestoreFront, !window.isKeyWindow else { return }
         window.makeKeyAndOrderFront(nil)
     }
@@ -378,7 +344,20 @@ final class WebSettingsController: NSObject, WebMessageHandling, NSWindowDelegat
             case "setHotKey":
                 recordingShortcut = false
                 try setHotKey(payload)
-            case "applyHistory": try applyHistory(payload)
+            case "applyHistory":
+                func integer(_ key: String) -> Int? {
+                    guard let number = payload[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID()
+                    else { return nil }
+                    return number as? Int
+                }
+                do {
+                    guard try await controller.applyHistory(days: integer("days"), count: integer("count"),
+                                                            megabytes: integer("mb"), in: window)
+                    else { return ["ok": false] }
+                } catch {
+                    controller.store.notify(error.localizedDescription)
+                    throw error
+                }
             case "setLogin": controller.loginItems.setEnabled(payload["enabled"] as? Bool == true)
             case "setAutomaticImageOCR":
                 guard let enabled = payload["enabled"] as? Bool else { throw WebActionError.invalidRequest }
@@ -466,16 +445,6 @@ final class WebSettingsController: NSObject, WebMessageHandling, NSWindowDelegat
             label: label
         )
         _ = controller.changeHotKey(combination, for: action)
-    }
-
-    private func applyHistory(_ payload: [String: Any]) throws {
-        let days = min(3_650, max(1, payload["days"] as? Int ?? controller.settings.historyDays))
-        let count = min(100_000, max(1, payload["count"] as? Int ?? controller.settings.historyCount))
-        let megabytes = min(100_000, max(1, payload["mb"] as? Int ?? controller.settings.historyMegabytes))
-        controller.settings.historyDays = days
-        controller.settings.historyCount = count
-        controller.settings.historyMegabytes = megabytes
-        controller.store.cleanup()
     }
 
     private func setLayout(_ payload: [String: Any]) throws {

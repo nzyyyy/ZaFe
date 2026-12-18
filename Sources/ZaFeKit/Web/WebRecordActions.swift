@@ -55,9 +55,5 @@ final class WebRecordActions {
         controller.showDesktopNote(note)
     }
 
-    static func openClipboardSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
-            NSWorkspace.shared.open(url)
-        }
-    }
+    static func openClipboardSettings() { ClipboardMonitor.openClipboardSettings() }
 }

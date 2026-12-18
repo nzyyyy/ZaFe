@@ -17,6 +17,12 @@ struct ClipboardChangeTracker {
 
 @MainActor @Observable
 final class ClipboardMonitor {
+    static func openClipboardSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     enum State: Equatable { case running, needsConsent, denied }
     enum AccessPolicy { case allowed, ask, denied }
     private(set) var state: State = .running

@@ -12,6 +12,15 @@ protocol LibraryWindowHost: AnyObject {
 }
 
 @MainActor
+protocol SettingsWindowHost: AnyObject {
+    var window: NSWindow { get }
+    func show(page: SettingsPage?)
+    func cancelFrontRequest()
+    func close()
+    func applyTheme(_ theme: WorkspaceTheme)
+}
+
+@MainActor
 final class NoteWindowHost: NoteDetailHost {
     weak var controller: AppController?
     weak var titleField: QuickInput.Field?
@@ -63,6 +72,7 @@ final class WindowCoordinator {
     var mainWindow: NSWindow?
     var libraryHost: (any LibraryWindowHost)?
     var settingsWindow: NSWindow?
+    var settingsHost: (any SettingsWindowHost)?
     var settingsWeb: WebSettingsController?
     var noteEditorID: UUID?
     var noteEditorWindow: NSWindow?
@@ -79,7 +89,7 @@ final class WindowCoordinator {
 
     func showManager(onPresented: ((Bool) -> Void)? = nil) {
         guard let controller else { return }
-        settingsWeb?.cancelFrontRequest()
+        settingsHost?.cancelFrontRequest()
         if libraryHost == nil {
             let host: any LibraryWindowHost = controller.nativeLibrary
                 ? NativeLibraryController(controller: controller)
@@ -92,12 +102,15 @@ final class WindowCoordinator {
 
     func showSettings(page: SettingsPage? = nil) {
         guard let controller else { return }
-        if settingsWeb == nil {
-            let web = WebSettingsController(controller: controller)
-            settingsWeb = web
-            settingsWindow = web.window
+        if settingsHost == nil {
+            let host: any SettingsWindowHost = controller.nativeSettings
+                ? NativeSettingsController(controller: controller)
+                : WebSettingsController(controller: controller)
+            settingsHost = host
+            settingsWindow = host.window
+            settingsWeb = host as? WebSettingsController
         }
-        settingsWeb?.show(page: page)
+        settingsHost?.show(page: page)
     }
 
     static func bringForward(_ window: NSWindow, focus: NSView? = nil) {
@@ -165,7 +178,7 @@ final class WindowCoordinator {
         previewHost?.applyTheme()
         theme.apply(to: noteEditorWindow, opaque: true)
         libraryHost?.applyTheme(theme)
-        settingsWeb?.applyTheme(theme)
+        settingsHost?.applyTheme(theme)
     }
 
     func windowWillClose(_ window: NSWindow) {
@@ -191,8 +204,10 @@ final class WindowCoordinator {
         noteEditorWindow?.close()
         noteEditorWindow = nil
         noteEditorHost = nil
-        settingsWeb?.close()
+        settingsHost?.close()
+        settingsHost = nil
         settingsWeb = nil
+        settingsWindow = nil
         libraryHost?.close()
         libraryHost = nil
         mainWindow = nil

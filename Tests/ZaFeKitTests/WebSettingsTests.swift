@@ -231,14 +231,17 @@ struct WebSettingsTests {
         #expect(controller.windows.mainWindow == nil)
     }
 
-    @Test func oneSettingsRequestRestoresWindowOrderAfterMenuDismissal() async throws {
-        let environment = try WebTestEnvironment()
+    @Test(arguments: [false, true])
+    func oneSettingsRequestRestoresWindowOrderAfterMenuDismissal(native: Bool) async throws {
+        let environment = try WebTestEnvironment(nativeSettings: native)
         defer { environment.cleanUp() }
         let controller = environment.controller
         controller.showSettings()
         let window = try #require(controller.windows.settingsWindow)
-        let view = try #require(findWebView(in: window.contentView))
-        try #require(try await waitForBool(view, script: "window.ZaFeViews?.state.settingsInitialized"))
+        if !native {
+            let view = try #require(findWebView(in: window.contentView))
+            try #require(try await waitForBool(view, script: "window.ZaFeViews?.state.settingsInitialized"))
+        }
         let other = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
         defer { other.close() }

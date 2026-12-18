@@ -149,16 +149,27 @@ final class LoginItemSettings {
     private(set) var needsApproval = false
     var error: String?
 
-    init() { refresh() }
+    private let readStatus: () -> SMAppService.Status
+    private let update: (Bool) throws -> Void
+
+    init(readStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
+         update: @escaping (Bool) throws -> Void = { enabled in
+             if enabled { try SMAppService.mainApp.register() }
+             else { try SMAppService.mainApp.unregister() }
+         }) {
+        self.readStatus = readStatus
+        self.update = update
+        refresh()
+    }
+
     func refresh() {
-        let status = SMAppService.mainApp.status
+        let status = readStatus()
         enabled = status == .enabled || status == .requiresApproval
         needsApproval = status == .requiresApproval
     }
     func setEnabled(_ value: Bool) {
         do {
-            if value { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
+            try update(value)
             error = nil
         } catch { self.error = "登录启动未更改：\(error.localizedDescription)" }
         refresh()

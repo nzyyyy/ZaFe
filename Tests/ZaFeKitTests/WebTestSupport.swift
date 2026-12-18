@@ -19,7 +19,8 @@ struct WebTestEnvironment {
         try? FileManager.default.removeItem(at: root)
     }
 
-    init(nativeQuick: Bool = false, nativeLibrary: Bool = false) throws {
+    init(nativeQuick: Bool = false, nativeLibrary: Bool = false, nativeSettings: Bool = false,
+         loginItems: LoginItemSettings = LoginItemSettings()) throws {
         _ = NSApplication.shared
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ZaFeWebTest-" + UUID().uuidString, isDirectory: true)
@@ -30,7 +31,8 @@ struct WebTestEnvironment {
         store = try LibraryStore(directory: root, settings: settings, inMemory: true)
         pasteboard = NSPasteboard(name: .init("ZaFeWebTest-\(UUID().uuidString)"))
         controller = AppController(store: store, settings: settings, pasteboard: pasteboard,
-                                   nativeQuick: nativeQuick, nativeLibrary: nativeLibrary)
+                                   nativeQuick: nativeQuick, nativeLibrary: nativeLibrary,
+                                   nativeSettings: nativeSettings, loginItems: loginItems)
         controller.clipboard.stop()
         store.clearNotice()
     }

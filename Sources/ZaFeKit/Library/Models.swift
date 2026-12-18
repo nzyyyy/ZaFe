@@ -428,7 +428,8 @@ final class AppSettings {
         translationEnginePreferences[index].enabled = enabled
     }
 
-    func saveTranslationModel(_ draft: ModelTranslationConfiguration, key: String) throws -> Bool {
+    func saveTranslationModel(_ draft: ModelTranslationConfiguration, key: String,
+                              saveKey: (String, String) throws -> Void = TranslationKeychain.save(_:account:)) throws -> Bool {
         let index = translationEnginePreferences.firstIndex { $0.id == .model(draft.id) }
         let previous = index.flatMap { translationEnginePreferences[$0].configuration?.service }
         var configuration = draft
@@ -446,7 +447,7 @@ final class AppSettings {
             _ = try previous.readKey()
             configuration.legacyEndpoint = previous.legacyEndpoint
         } else {
-            try TranslationKeychain.save(key, account: account)
+            try saveKey(key, account)
         }
 
         if let index {

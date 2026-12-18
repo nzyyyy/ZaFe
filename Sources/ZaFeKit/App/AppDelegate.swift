@@ -20,7 +20,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             let store = try LibraryStore(directory: LibraryStore.applicationDirectory(), settings: settings)
             let controller = AppController(store: store, settings: settings,
                                            nativeQuick: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeQuick") as? Bool == true,
-                                           nativeLibrary: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeLibrary") as? Bool == true)
+                                           nativeLibrary: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeLibrary") as? Bool == true,
+                                           nativeSettings: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeSettings") as? Bool == true)
             self.controller = controller
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             item.button?.image = AppController.statusIcon
