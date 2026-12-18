@@ -3,7 +3,7 @@ import WebKit
 
 /// 便签附件预览窗的 Web 宿主：系统标题栏 + 原型 preview 页面。
 @MainActor
-final class WebPreviewController: NSObject, WebMessageHandling {
+final class WebPreviewController: NSObject, WebMessageHandling, NotePreviewHost {
     private let store: LibraryStore
     private let settings: AppSettings
     private let bridge = WebMessageBridge()

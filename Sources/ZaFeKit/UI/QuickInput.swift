@@ -1,47 +1,88 @@
 import SwiftUI
 
+@MainActor protocol NoteDetailHost: AnyObject {
+    var titleField: QuickInput.Field? { get set }
+    var editor: NoteTextView? { get set }
+}
+
+extension NoteDetailHost {
+    var hasDraft: Bool {
+        titleField?.dirty == true || titleField?.composing == true ||
+        editor?.hasPendingEdit == true || editor?.hasMarkedText() == true
+    }
+
+    func commitDraft(in window: NSWindow) -> Bool {
+        if let input = window.firstResponder as? NSTextView, input.hasMarkedText() { input.unmarkText() }
+        guard window.makeFirstResponder(nil) else { return false }
+        if let titleField, titleField.dirty, !titleField.commit() { return false }
+        if let editor, editor.hasPendingEdit { editor.commitDocument() }
+        return !hasDraft
+    }
+}
+
+@MainActor protocol QuickSearchHost: AnyObject {
+    var controller: AppController { get }
+    var currentQuery: String { get }
+    func performSearch(_ query: String)
+}
+
 /// Keep AppKit's marked text separate from the committed search or note title.
 struct QuickInput: NSViewRepresentable {
-    let host: NativeQuickPanelController
+    let controller: AppController
     let note: LibraryRecord?
+    var prompt: String = "搜索全部记录"
+    var origin: OperationOrigin = .quickPanel
+    var titleFont: NSFont = .boldSystemFont(ofSize: 25)
+    var focusWhenEmpty: Bool = true
+    var getSearchValue: () -> String = { "" }
+    var onSearch: (String) -> Void = { _ in }
+    var onField: (Field) -> Void = { _ in }
 
     func makeNSView(context: Context) -> Field {
         let field = Field()
-        field.host = host
+        field.controller = controller
         field.note = note
         field.delegate = field
+        field.origin = origin
+        field.getSearchValue = getSearchValue
+        field.onSearch = onSearch
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingTail
-        field.placeholderString = note == nil ? "搜索全部记录" : "标题"
-        field.setAccessibilityLabel(note == nil ? "搜索全部记录" : "便签标题")
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(prompt)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.font = note == nil ? .systemFont(ofSize: 13) : .boldSystemFont(ofSize: 25)
-        if let note {
-            host.titleField = field
-            if note.title.isEmpty && note.body.isEmpty {
-                DispatchQueue.main.async { [weak field] in field?.window?.makeFirstResponder(field) }
-            }
+        field.font = note == nil ? .systemFont(ofSize: 13) : titleFont
+        onField(field)
+        if focusWhenEmpty, let note, note.title.isEmpty && note.body.isEmpty {
+            DispatchQueue.main.async { [weak field] in field?.window?.makeFirstResponder(field) }
         }
         return field
     }
 
     func updateNSView(_ field: Field, context: Context) {
-        let theme = host.controller.settings.workspaceTheme
+        field.note = note
+        field.origin = origin
+        field.getSearchValue = getSearchValue
+        field.onSearch = onSearch
+        let theme = controller.settings.workspaceTheme
         field.textColor = NSColor(theme.ink)
-        field.placeholderAttributedString = NSAttributedString(string: note == nil ? "搜索全部记录" : "标题",
+        field.placeholderAttributedString = NSAttributedString(string: prompt,
                                                                attributes: [.foregroundColor: NSColor(theme.muted)])
-        let value = note?.title ?? host.controller.quickQuery
+        let value = note?.title ?? getSearchValue()
         guard !field.dirty, !field.composing, field.base != value else { return }
         field.base = value
         field.stringValue = value
     }
 
     final class Field: NSTextField, NSTextFieldDelegate {
-        weak var host: NativeQuickPanelController?
+        weak var controller: AppController?
         var note: LibraryRecord?
+        var origin: OperationOrigin = .quickPanel
+        var getSearchValue: () -> String = { "" }
+        var onSearch: (String) -> Void = { _ in }
         var base = ""
         var dirty = false
         var composing: Bool { (currentEditor() as? NSTextView)?.hasMarkedText() == true }
@@ -56,9 +97,9 @@ struct QuickInput: NSViewRepresentable {
         }
 
         func commit() -> Bool {
-            guard let host, !composing else { return false }
+            guard let controller, !composing else { return false }
             let value = stringValue
-            let store = host.controller.store
+            let store = controller.store
             if let note {
                 guard note.deletedAt == nil, value.utf8.count <= 10_000 else {
                     store.notify("便签标题无法保存，请检查长度或记录状态。", action: .retrySave)
@@ -67,7 +108,7 @@ struct QuickInput: NSViewRepresentable {
                 if base != note.title && value != note.title {
                     do {
                         let document = try note.noteDocumentData.map(NoteDocument.decode) ?? NoteDocument(blocks: [.text(note.body)])
-                        try store.saveQuickConflict(note, title: value, document: document)
+                        try store.saveQuickConflict(note, title: value, document: document, origin: origin)
                         stringValue = note.title
                     } catch {
                         store.notify(error.localizedDescription, action: .retrySave)
@@ -75,8 +116,9 @@ struct QuickInput: NSViewRepresentable {
                     }
                 } else if value != note.title { store.updateNote(note, title: value) }
             } else {
-                host.search(value)
-                if value != host.controller.quickQuery { stringValue = host.controller.quickQuery }
+                onSearch(value)
+                let current = getSearchValue()
+                if value != current { stringValue = current }
             }
             base = stringValue
             dirty = false

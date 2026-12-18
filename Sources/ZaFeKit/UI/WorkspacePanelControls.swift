@@ -27,11 +27,14 @@ extension WorkspacePanelStyle {
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    func search(_ prompt: String, query: Binding<String>, host: NativeQuickPanelController? = nil) -> some View {
+    func search(_ prompt: String, query: Binding<String>, host: (any QuickSearchHost)? = nil,
+                origin: OperationOrigin = .quickPanel) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
             if let host {
-                QuickInput(host: host, note: nil)
+                QuickInput(controller: host.controller, note: nil, prompt: prompt, origin: origin,
+                           getSearchValue: { [weak host] in host?.currentQuery ?? "" },
+                           onSearch: { [weak host] query in host?.performSearch(query) })
                 if !query.wrappedValue.isEmpty {
                     Button("清空搜索", systemImage: "xmark.circle.fill") { query.wrappedValue = "" }
                         .labelStyle(.iconOnly).buttonStyle(.plain)
@@ -126,7 +129,8 @@ extension WorkspacePanelStyle {
     }
 
     func recordRow(_ record: LibraryRecord, summary: String, hit: ImageOCRHit?, selected: Bool, hovered: Bool,
-                   copyHovered: Bool, copied: Bool = false, thumbnail: CGImage? = nil, onCopyHover: @escaping (Bool) -> Void) -> some View {
+                   copyHovered: Bool, copied: Bool = false, thumbnail: CGImage? = nil, multi: Bool = false,
+                   onCopyHover: @escaping (Bool) -> Void) -> some View {
         HStack(spacing: 8) {
             if let thumbnail {
                 let side: CGFloat = theme == .graphite ? 28 : 33

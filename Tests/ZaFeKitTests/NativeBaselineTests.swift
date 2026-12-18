@@ -5,12 +5,12 @@ import Testing
 extension WebTestEnvironment {
     /// 所有附件都在临时目录。只移除本函数刚创建的文件来模拟失效书签。
     @MainActor
-    func seedNativeBaseline() throws -> [LibraryRecord] {
+    func seedNativeBaseline(imageData: Data? = nil) throws -> [LibraryRecord] {
         store.settings.automaticImageOCR = false
         let date = Calendar.current.startOfDay(for: .now).addingTimeInterval(54000)
         let text = try store.capture(.text("周五设计评审"), now: date, favorite: true)
         let long = try store.capture(.text(String(repeating: "长文本与换行\n", count: 512)), now: date)
-        let png = try samplePNG()
+        let png = try imageData ?? samplePNG()
         let image = try store.capture(.image(png), now: date)
         let result = ImageOCRTests.sample
         store.saveOCR(image, result: result, layout: try result.encodedLayout())

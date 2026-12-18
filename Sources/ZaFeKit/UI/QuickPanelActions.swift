@@ -20,7 +20,7 @@ extension NativeQuickPanelController {
         guard controller.store.notice?.id == notice.id else { return }
         switch notice.action {
         case .retrySave:
-            if finishEditing(), controller.store.notice?.id == notice.id { controller.store.clearNotice() }
+            if controller.retryNativeDrafts(), controller.store.notice?.id == notice.id { controller.store.clearNotice() }
         case let .relocate(id, referenceID):
             guard let record = active(id), let reference = record.references.first(where: { $0.id == referenceID }) else { return }
             controller.relocate(record, reference: reference)
@@ -36,7 +36,7 @@ extension NativeQuickPanelController {
         case .pin:
             do { try controller.pinRecord(record) }
             catch { controller.store.report(error, record: record) }
-        case .star: controller.store.setFavorite(record, !record.isFavorite)
+        case .star: if controller.finishLibraryDraft() { controller.store.setFavorite(record, !record.isFavorite) }
         case .convert: controller.convertToNote(record, origin: .quickPanel)
         case .save: controller.saveImage(record, origin: .quickPanel)
         case .index:

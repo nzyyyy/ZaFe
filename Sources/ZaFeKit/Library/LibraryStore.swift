@@ -38,6 +38,7 @@ final class LibraryStore {
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored let directory: URL
     @ObservationIgnored private let writeImage: (Data, URL) throws -> Void
+    @ObservationIgnored private let saveNoteChanges: (ModelContext) throws -> Void
     @ObservationIgnored private let noteSaveDelay: Duration
     @ObservationIgnored private let noticeSuccessDuration: Duration
     @ObservationIgnored private var noteSaveTask: Task<Void, Never>?
@@ -45,9 +46,11 @@ final class LibraryStore {
 
     init(directory: URL, settings: AppSettings, inMemory: Bool = false,
          noteSaveDelay: Duration = .milliseconds(350), noticeSuccessDuration: Duration = .seconds(2),
-         writeImage: @escaping (Data, URL) throws -> Void = { data, url in try data.write(to: url, options: .atomic) }) throws {
+         writeImage: @escaping (Data, URL) throws -> Void = { data, url in try data.write(to: url, options: .atomic) },
+         saveNoteChanges: @escaping (ModelContext) throws -> Void = { try $0.save() }) throws {
         self.settings = settings
         self.directory = directory
+        self.saveNoteChanges = saveNoteChanges
         self.noteSaveDelay = noteSaveDelay
         self.noticeSuccessDuration = noticeSuccessDuration
         self.writeImage = writeImage
@@ -114,11 +117,16 @@ final class LibraryStore {
     }
 
     func visibleRecords(query: String, filter: LibraryFilter, options: LibraryOptions = .init()) -> [LibraryRecord] {
-        searchCandidates(query).filter { $0.matches("", filter: filter, options: options) }.sorted {
-            let lhs = filter == .trash ? $0.deletedAt ?? $0.touchedAt : $0.touchedAt
-            let rhs = filter == .trash ? $1.deletedAt ?? $1.touchedAt : $1.touchedAt
-            return lhs == rhs ? $0.id.uuidString < $1.id.uuidString : lhs > rhs
+        // Read SwiftData properties once per result, not once per sort comparison.
+        let matches = searchCandidates(query).filter { $0.matches("", filter: filter, options: options) }
+        var keyed: [(record: LibraryRecord, date: Date, id: String)] = matches.map { record in
+            let date = filter == .trash ? record.deletedAt ?? record.touchedAt : record.touchedAt
+            return (record, date, record.id.uuidString)
         }
+        keyed.sort { lhs, rhs in
+            lhs.date == rhs.date ? lhs.id < rhs.id : lhs.date > rhs.date
+        }
+        return keyed.map { $0.record }
     }
 
     @discardableResult
@@ -131,7 +139,7 @@ final class LibraryStore {
     @discardableResult
     private func saveImmediately() -> Bool {
         guard context.hasChanges else { return true }
-        do { try context.save(); return true }
+        do { try saveNoteChanges(context); return true }
         catch { notify("保存失败：\(error.localizedDescription)", action: .retrySave); return false }
     }
 
@@ -258,7 +266,8 @@ final class LibraryStore {
     }
 
     // A note owns its attachment directory. A conflict copy must survive deletion of the original.
-    func saveQuickConflict(_ source: LibraryRecord, title: String, document: NoteDocument) throws {
+    func saveQuickConflict(_ source: LibraryRecord, title: String, document: NoteDocument,
+                           origin: OperationOrigin = .quickPanel) throws {
         guard source.kind == .note, source.deletedAt == nil else { throw LibraryError.invalidRequest }
         let draft = try LibraryRecord(kind: .note, isClipboard: false, title: "冲突副本 · " + title,
                                       body: document.plainText)
@@ -278,7 +287,7 @@ final class LibraryStore {
         }
         guard change({ context.insert(draft) }) else { throw LibraryError.invalidRequest }
         saved = true
-        notify("便签已在其他窗口修改，快捷面板草稿已另存为冲突副本。", level: .warning)
+        notify("便签已在其他窗口修改，\(origin == .quickPanel ? "快捷面板" : "当前窗口")草稿已另存为冲突副本。", level: .warning)
     }
 
     // WebKit may deliver a debounced edit after another window has already changed the note.

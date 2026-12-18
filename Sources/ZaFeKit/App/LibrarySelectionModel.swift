@@ -5,6 +5,7 @@ import Observation
 @MainActor @Observable
 final class LibrarySelectionModel {
     var mainFilter: LibraryFilter? = .all
+    private var rangeAnchor: UUID?
     var mainPrimarySelection: UUID?
     var mainSelectedIDs = Set<UUID>()
     var mainOptions = LibraryOptions()
@@ -12,6 +13,7 @@ final class LibrarySelectionModel {
     var mainSelection: UUID? {
         get { mainPrimarySelection }
         set {
+            rangeAnchor = nil
             mainPrimarySelection = newValue
             mainSelectedIDs = newValue.map { [$0] } ?? []
         }
@@ -22,6 +24,7 @@ final class LibrarySelectionModel {
     var quickDetailID: UUID?
 
     func setSelectedIDs(_ ids: Set<UUID>, visible: [LibraryRecord]) {
+        rangeAnchor = nil
         mainSelectedIDs = ids
         adjustPrimary(visible: visible)
     }
@@ -37,6 +40,7 @@ final class LibrarySelectionModel {
 
     func reconcile(visible: [LibraryRecord]) {
         mainSelectedIDs.formIntersection(visible.map(\.id))
+        if let rangeAnchor, !mainSelectedIDs.contains(rangeAnchor) { self.rangeAnchor = nil }
         adjustPrimary(visible: visible)
         if mainSelectedIDs.isEmpty, let first = visible.first { mainSelection = first.id }
     }
@@ -50,12 +54,14 @@ final class LibrarySelectionModel {
             return
         }
         guard let index = visible.firstIndex(where: { $0.id == id }) else { return }
-        if extending, let anchor = mainSelection,
+        if extending, let anchor = rangeAnchor ?? mainSelection,
            let anchorIndex = visible.firstIndex(where: { $0.id == anchor }) {
+            rangeAnchor = anchor
             let range = anchorIndex <= index ? anchorIndex...index : index...anchorIndex
             mainSelectedIDs = Set(visible[range].map(\.id))
             mainPrimarySelection = id
         } else if toggling {
+            rangeAnchor = nil
             if mainSelectedIDs.contains(id) {
                 mainSelectedIDs.remove(id)
                 if mainPrimarySelection == id { mainPrimarySelection = mainSelectedIDs.first }

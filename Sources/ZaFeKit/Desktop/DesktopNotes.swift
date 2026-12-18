@@ -113,7 +113,7 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
 
     private func dock(_ panel: DesktopNotePanel, edge: PinDockEdge, screen: NSScreen) -> Bool {
         let id = panel.state.id
-        guard panel.attachedSheet == nil, panel.makeFirstResponder(nil), controller.store.flush(),
+        guard panel.attachedSheet == nil, panel.inputHost.finishEditing(),
               let position = edge.placement(panel.frame, on: screen, excluding: tabs[id]) else { return false }
         discardTab(id)
         panel.setDockEdge(edge)
@@ -167,7 +167,7 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender.makeFirstResponder(nil) && controller.store.flush()
+        (sender as? DesktopNotePanel)?.inputHost.finishEditing() ?? false
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -212,12 +212,14 @@ final class DesktopNoteManager: NSObject, NSWindowDelegate {
 @MainActor @Observable
 final class DesktopNotePanel: NSPanel {
     static let headerHeight: CGFloat = 40
+    let inputHost: NoteWindowHost
     private(set) var state: DesktopNoteState
     var changed: (() -> Void)?
     override var canBecomeKey: Bool { true }
 
     init(record: LibraryRecord, controller: AppController, state: DesktopNoteState) {
         self.state = state
+        inputHost = NoteWindowHost(controller: controller)
         super.init(contentRect: state.frame, styleMask: [.borderless, .resizable, .closable], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
@@ -284,7 +286,7 @@ final class DesktopNotePanel: NSPanel {
     }
 
     func toggleCollapse() {
-        guard makeFirstResponder(nil) else { return }
+        guard inputHost.finishEditing() else { return }
         state.collapsed.toggle()
         fit()
         changed?()
@@ -354,9 +356,12 @@ private struct DesktopNoteView: View {
                 WorkspaceDivider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        TextField("标题", text: Binding(get: { record.title }, set: { controller.store.updateNote(record, title: $0) }))
-                            .font(theme.titleFont(19)).textFieldStyle(.plain).accessibilityLabel("便签标题")
-                        RichNoteEditor(record: record, controller: controller, origin: .manager, editor: editor)
+                        QuickInput(controller: controller, note: record, prompt: "便签标题", origin: .manager,
+                                   titleFont: .systemFont(ofSize: 19, weight: .semibold), focusWhenEmpty: false,
+                                   onField: { [weak panel] in panel?.inputHost.titleField = $0 })
+                            .frame(height: 28).accessibilityLabel("便签标题")
+                        RichNoteEditor(record: record, controller: controller, origin: .manager, editor: editor,
+                                       onEditor: { [weak panel] in panel?.inputHost.editor = $0 })
                             .accessibilityLabel("便签正文")
                     }.padding(16)
                 }

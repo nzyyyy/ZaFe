@@ -22,7 +22,7 @@ extension AppController {
 
     @discardableResult
     func addFiles(_ urls: [URL], origin: OperationOrigin = .background) -> Bool {
-        guard origin != .quickPanel || finishQuickEditing() else { return false }
+        guard (origin == .quickPanel ? finishQuickEditing() : finishLibraryDraft()) else { return false }
         guard let record = actions.addFiles(urls) else {
             if origin == .quickPanel { showQuickPanel() }
             return false
@@ -179,21 +179,33 @@ extension AppController {
     func requestDeletion(of records: [LibraryRecord], origin: OperationOrigin) {
         let active = records.filter { $0.deletedAt == nil }
         guard !active.isEmpty else { return }
-        let permanentCount = active.filter { !$0.isProtected }.count
-        if permanentCount == 0, active.count == 1 {
+        let permanentIDs = Set(active.filter { !$0.isProtected }.map(\.id))
+        if permanentIDs.isEmpty, active.count == 1 {
             store.clearNotice()
             if store.delete([active[0].id]), store.notice == nil {
                 store.notify("已移到最近删除", level: .success)
             }
             return
         }
-        pendingDeletion = DeleteRequest(origin: origin, ids: Set(active.map(\.id)), protectedCount: active.count - permanentCount,
-                                        permanentCount: permanentCount, includesFiles: active.contains { $0.kind == .files })
+        pendingDeletion = DeleteRequest(origin: origin, ids: Set(active.map(\.id)), permanentIDs: permanentIDs, includesFiles: active.contains { $0.kind == .files })
     }
 
     func confirmPendingDeletion() {
         guard let request = pendingDeletion else { return }
         pendingDeletion = nil
+        let active = store.records.filter { request.ids.contains($0.id) && $0.deletedAt == nil }
+        let permanent = Set(active.filter { !$0.isProtected }.map(\.id))
+        guard active.count == request.ids.count, permanent == request.permanentIDs else {
+            store.notify("记录或保护状态已变化，请重新确认删除。", level: .warning)
+            guard !active.isEmpty else { return }
+            let updated = DeleteRequest(origin: request.origin, ids: Set(active.map(\.id)), permanentIDs: permanent,
+                                        includesFiles: active.contains { $0.kind == .files })
+            // Wait until SwiftUI has dismissed the previous alert.
+            DispatchQueue.main.async { [weak self] in
+                if self?.pendingDeletion == nil { self?.pendingDeletion = updated }
+            }
+            return
+        }
         store.clearNotice()
         if store.delete(request.ids), store.notice == nil {
             store.notify(request.permanentCount > 0 ? "所选记录已删除" : "所选记录已移到最近删除", level: .success)

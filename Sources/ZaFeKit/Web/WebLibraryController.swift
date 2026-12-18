@@ -3,7 +3,7 @@ import WebKit
 
 /// 内容库的 Web 宿主：管理窗口、Swift ↔ JS 消息、真实资料库快照和原生动作。
 @MainActor
-final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling {
+final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling, LibraryWindowHost {
     private let controller: AppController
     private let recordActions: WebRecordActions
     private var imageCursor: (id: UUID, query: String, index: Int)?
@@ -215,6 +215,8 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
         return controller.store.flush()
     }
 
+    func flushForTermination() async -> Bool { await flushWebNote() }
+
     // MARK: - Messages
 
     func handle(_ body: Any) async -> [String: Any] {
@@ -357,7 +359,8 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
     private func confirmDelete(_ ids: Set<UUID>) throws {
         let active = controller.store.records.filter { ids.contains($0.id) && $0.deletedAt == nil }
         guard !active.isEmpty else { return }
-        let permanentCount = active.filter { !$0.isProtected }.count
+        let permanent = Set(active.filter { !$0.isProtected }.map(\.id))
+        let permanentCount = permanent.count
         let protectedCount = active.count - permanentCount
         controller.store.clearNotice()
         if permanentCount == 0, active.count == 1 {
@@ -382,8 +385,14 @@ final class WebLibraryController: NSObject, NSWindowDelegate, WebMessageHandling
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
+        let current = controller.store.records.filter { ids.contains($0.id) && $0.deletedAt == nil }
+        guard Set(current.filter { !$0.isProtected }.map(\.id)) == permanent,
+              Set(current.map(\.id)) == Set(active.map(\.id)) else {
+            controller.store.notify("记录或保护状态已变化，请重新发起删除。", level: .warning)
+            return
+        }
         controller.store.clearNotice()
-        if controller.store.delete(ids), controller.store.notice == nil {
+        if controller.store.delete(Set(current.map(\.id))), controller.store.notice == nil {
             controller.store.notify(permanentCount > 0 ? "所选记录已删除" : "所选记录已移到最近删除", level: .success)
         }
         if controller.mainFilter == .trash {

@@ -14,7 +14,7 @@ protocol QuickPanelHost: AnyObject {
 }
 
 @MainActor @Observable
-final class NativeQuickPanelController: QuickPanelHost {
+final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSearchHost {
     let controller: AppController
     let recordMenu = WebRecordMenu()
     let panel: QuickPanel
@@ -24,7 +24,6 @@ final class NativeQuickPanelController: QuickPanelHost {
     @ObservationIgnored weak var editor: NoteTextView?
     var hovered: UUID?
     var keyboardID: UUID?
-    private(set) var listReset = 0
     @ObservationIgnored weak var listScroll: NSScrollView?
     private var anchor: (id: UUID, next: UUID?, previous: UUID?, offset: CGFloat)?
     private var previousQuery = ""
@@ -56,10 +55,6 @@ final class NativeQuickPanelController: QuickPanelHost {
             refresh()
         })
         observation?.start()
-        controller.store.beforeNotesDeleted = { [weak self] ids in
-            guard let self, let id = controller.quickDetailID, ids.contains(id) else { return true }
-            return finishEditing()
-        }
     }
 
     private var stride: CGFloat {
@@ -87,7 +82,11 @@ final class NativeQuickPanelController: QuickPanelHost {
             previousQuery = controller.quickQuery
             previousFilter = controller.quickFilter
             hovered = nil
-            listReset &+= 1
+            if let scroll = listScroll {
+                let clip = scroll.contentView
+                clip.scroll(to: .zero)
+                scroll.reflectScrolledClipView(clip)
+            }
         } else if let anchor, let scroll = listScroll {
             let index = [anchor.id, anchor.next, anchor.previous].compactMap { $0 }
                 .lazy.compactMap { id in self.rows.firstIndex { $0.id == id } }.first
@@ -118,15 +117,7 @@ final class NativeQuickPanelController: QuickPanelHost {
         panel.contentView = nil
     }
     func finishEditing() -> Bool {
-        if let input = panel.firstResponder as? NSTextView, input.hasMarkedText() {
-            input.unmarkText()
-        }
-        guard panel.makeFirstResponder(nil) else { return false }
-        if let titleField, titleField.dirty, !titleField.commit() { return false }
-        if let editor, editor.hasPendingQuickEdit {
-            editor.commitDocument()
-            if editor.hasPendingQuickEdit { return false }
-        }
+        guard commitDraft(in: panel) else { return false }
         return controller.store.flush()
     }
 
@@ -138,6 +129,9 @@ final class NativeQuickPanelController: QuickPanelHost {
               record.matches(controller.quickQuery, filter: controller.quickFilter) else { return }
         action(controller, record)
     }
+
+    var currentQuery: String { controller.quickQuery }
+    func performSearch(_ query: String) { search(query) }
 
     func search(_ query: String) {
         guard query.utf8.count <= 2_000 else { controller.store.notify("搜索内容过长"); return }
@@ -171,7 +165,7 @@ struct NativeQuickPanel: View {
                 list.opacity(detail == nil ? 1 : 0).allowsHitTesting(detail == nil)
                     .accessibilityHidden(detail != nil).disabled(detail != nil)
                 if let detail {
-                    RecordDetailView(record: detail, controller: controller, origin: .quickPanel).id(detail.id)
+                    RecordDetailView(record: detail, controller: controller, origin: .quickPanel, inputHost: model).id(detail.id)
                 }
             }
             feedback
@@ -183,16 +177,16 @@ struct NativeQuickPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius))
         .workspaceTheme(theme)
         .ignoresSafeArea()
-        .alert("彻底删除？此操作无法恢复。", isPresented: Binding(
+        .alert("确认删除所选记录？", isPresented: Binding(
             get: { controller.pendingDeletion?.origin == .quickPanel },
             set: { if !$0, controller.pendingDeletion?.origin == .quickPanel { controller.pendingDeletion = nil } }
         ), presenting: controller.pendingDeletion) { request in
-            Button("彻底删除", role: .destructive) {
+            Button(request.confirmTitle, role: .destructive) {
                 guard controller.pendingDeletion?.id == request.id else { return }
                 controller.confirmPendingDeletion()
             }
             Button("取消", role: .cancel) {}
-        } message: { _ in Text("普通剪贴板历史删除后无法恢复。") }
+        } message: { request in Text(request.message) }
     }
 
     private var header: some View {
@@ -242,9 +236,6 @@ struct NativeQuickPanel: View {
                 }
                 .onChange(of: model.keyboardID) { _, id in
                     if let id { proxy.scrollTo(id) }
-                }
-                .onChange(of: model.listReset) {
-                    if let first = model.rows.first { proxy.scrollTo(first.id, anchor: .top) }
                 }
             }
         }

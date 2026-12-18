@@ -10,9 +10,19 @@ struct DeleteRequest: Identifiable {
     let id = UUID()
     let origin: OperationOrigin
     let ids: Set<UUID>
-    let protectedCount: Int
-    let permanentCount: Int
+    let permanentIDs: Set<UUID>
+    var protectedCount: Int { ids.count - permanentCount }
+    var permanentCount: Int { permanentIDs.count }
     let includesFiles: Bool
+
+    var confirmTitle: String { permanentCount > 0 ? "确认删除" : "移到最近删除" }
+    var message: String {
+        var lines: [String] = []
+        if permanentCount > 0 { lines.append("\(permanentCount) 条普通历史将被永久删除，无法恢复。") }
+        if protectedCount > 0 { lines.append("\(protectedCount) 条记录将移到最近删除。") }
+        if includesFiles { lines.append("文件记录只删除 ZaFe 引用，不会删除原文件。") }
+        return lines.joined(separator: "\n")
+    }
 }
 
 @MainActor @Observable
@@ -91,6 +101,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private(set) var quickHost: (any QuickPanelHost)?
     private let nativeQuick: Bool
+    let nativeLibrary: Bool
     @ObservationIgnored lazy var desktopNotes = DesktopNoteManager(controller: self)
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored lazy var windows = WindowCoordinator(controller: self)
@@ -102,8 +113,10 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored var onSelectionStart: (() -> Void)?
 
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
-         temporaryContent: TemporaryContentStore = TemporaryContentStore(), nativeQuick: Bool = false) {
+         temporaryContent: TemporaryContentStore = TemporaryContentStore(), nativeQuick: Bool = false,
+         nativeLibrary: Bool = false) {
         self.nativeQuick = nativeQuick
+        self.nativeLibrary = nativeLibrary
         self.store = store
         self.settings = settings
         self.temporaryContent = temporaryContent
@@ -113,6 +126,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
         translation = TranslationController(settings: settings, clipboard: clipboard)
         super.init()
+        store.beforeNotesDeleted = { [weak self] ids in
+            guard let self else { return true }
+            if let id = quickDetailID, ids.contains(id), !finishQuickEditing() { return false }
+            if let id = mainSelection, ids.contains(id), !finishLibraryDraft() { return false }
+            if let id = windows.noteEditorID, ids.contains(id), !windows.finishNoteEditorEditing() { return false }
+            return desktopNotes.panels.values.allSatisfy { !ids.contains($0.state.id) || $0.inputHost.finishEditing() }
+        }
         store.onNotesDeleted = { [weak self] ids in
             guard let self else { return }
             for id in ids {
@@ -166,9 +186,22 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     required init?(coder: NSCoder) { return nil }
 
+    func finishLibraryDraft() -> Bool {
+        guard let host = windows.libraryHost as? NativeLibraryController, host.hasDraft else { return true }
+        return host.finishEditing()
+    }
+
+    func retryNativeDrafts() -> Bool {
+        if let host = quickHost as? NativeQuickPanelController, host.hasDraft, !host.finishEditing() { return false }
+        return finishLibraryDraft() && windows.finishNoteEditorEditing() &&
+            desktopNotes.panels.values.allSatisfy { $0.inputHost.finishEditing() } && store.flush()
+    }
+
     func flushNoteEditors() async -> Bool {
         guard await quickHost?.flushForTermination() != false,
-              await windows.webManager?.flushWebNote() != false else { return false }
+              await windows.libraryHost?.flushForTermination() != false,
+              windows.finishNoteEditorEditing(),
+              desktopNotes.panels.values.allSatisfy({ $0.inputHost.finishEditing() }) else { return false }
         return store.flush()
     }
 
@@ -205,7 +238,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             return event
         }
         let isEditingText = responder is NSTextView || responder is NSTextField
-        if NSApp.keyWindow === windows.mainWindow, windows.webManager?.isEditingText == true { return event }
+        if NSApp.keyWindow === windows.mainWindow, windows.libraryHost?.isEditingText == true { return event }
         if NSApp.keyWindow === panel, quickHost?.isEditingText == true { return event }
         if NSApp.keyWindow === panel {
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -249,6 +282,10 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             default: return event
             }
         }
+        if NSApp.keyWindow === windows.mainWindow, !isEditingText,
+           let native = windows.libraryHost as? NativeLibraryController, native.handleKey(event) {
+            return nil
+        }
         if NSApp.keyWindow === windows.mainWindow, mainFilter != .trash, event.keyCode == 49, !isEditingText,
            let record = store.records.first(where: { $0.id == mainSelection }), canPreview(record) {
             preview(record, origin: .manager)
@@ -272,7 +309,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func changeWorkspaceLayout(_ layout: WorkspaceLayout) {
         guard layout != settings.workspaceLayout else { return }
-        if windows.webManager != nil {
+        if windows.libraryHost != nil {
             guard store.flush() else { return }
             settings.workspaceLayout = layout
             return
@@ -450,6 +487,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender === panel, !finishQuickEditing() { return false }
+        if sender === windows.noteEditorWindow, !windows.finishNoteEditorEditing() { return false }
         if sender === windows.notePreviewWindow { return true }
         sender.makeFirstResponder(nil)
         return store.flush()
@@ -477,12 +515,12 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func newNote(origin: OperationOrigin = .quickPanel) {
-        guard origin == .manager || finishQuickEditing(), let record = store.newNote() else { return }
+        guard (origin == .manager ? finishLibraryDraft() : finishQuickEditing()), let record = store.newNote() else { return }
         revealNote(record, origin: origin)
     }
 
     func convertToNote(_ source: LibraryRecord, origin: OperationOrigin) {
-        guard let record = store.makeNote(from: source) else { return }
+        guard origin != .manager || finishLibraryDraft(), let record = store.makeNote(from: source) else { return }
         store.notify("已转为便签，原记录已保留", level: .success)
         revealNote(record, origin: origin)
     }
@@ -508,7 +546,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         case .quickPanel, .background:
             showQuickDetail(record)
         case .manager:
-            _ = store.flush()
+            guard finishLibraryDraft(), store.flush() else { return }
             mainSelection = record.id
         }
     }
@@ -516,7 +554,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     func showDesktopNote(_ record: LibraryRecord) {
         guard record.kind == .note, record.deletedAt == nil else { return }
         if windows.noteEditorID == record.id {
-            guard windows.noteEditorWindow?.makeFirstResponder(nil) != false, store.flush() else { return }
+            guard windows.finishNoteEditorEditing(), store.flush() else { return }
             windows.noteEditorWindow?.close()
         }
         guard store.flush() else { return }

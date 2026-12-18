@@ -7,6 +7,7 @@ struct RecordDetailView: View {
     @Bindable var record: LibraryRecord
     let controller: AppController
     let origin: OperationOrigin
+    var inputHost: (any NoteDetailHost)? = nil
     @State private var confirmPermanentDelete = false
     @State private var noteEditor = NoteEditorController()
     @Environment(\.workspaceTheme) private var theme
@@ -26,7 +27,10 @@ struct RecordDetailView: View {
                         Button { noteEditor.insertImage() } label: { Image(systemName: "photo.badge.plus") }
                             .help("插入图片").accessibilityLabel("插入图片")
                     }
-                    Button { controller.store.setFavorite(record, !record.isFavorite) } label: {
+                    Button {
+                        guard controller.finishLibraryDraft() else { return }
+                        controller.store.setFavorite(record, !record.isFavorite)
+                    } label: {
                         Image(systemName: record.isFavorite ? "star.fill" : "star")
                     }.help(record.isFavorite ? "取消收藏" : "收藏").accessibilityLabel(record.isFavorite ? "取消收藏" : "收藏")
                     if record.kind != .note {
@@ -57,6 +61,17 @@ struct RecordDetailView: View {
                             Button { host.perform(.pin, id: record.id) } label: { Image(systemName: "pin") }
                                 .help("贴到桌面").accessibilityLabel("贴到桌面")
                         }
+                    } else if record.kind == .note {
+                        Button { controller.showDesktopNote(record) } label: { Image(systemName: "macwindow") }
+                            .help("放到桌面").accessibilityLabel("放到桌面")
+                        Button { controller.openNoteEditor(record) } label: { Image(systemName: "square.and.pencil") }
+                            .help("独立编辑").accessibilityLabel("独立编辑")
+                    } else {
+                        Button {
+                            do { try controller.pinRecord(record) }
+                            catch { controller.store.report(error, record: record) }
+                        } label: { Image(systemName: "pin") }
+                            .help("贴到桌面").accessibilityLabel("贴到桌面")
                     }
                     Button(role: .destructive) { controller.requestDeletion(of: [record], origin: origin) } label: { Image(systemName: "trash") }
                         .help(record.deletionTitle).accessibilityLabel(record.deletionTitle)
@@ -91,8 +106,10 @@ struct RecordDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Group {
-                        if origin == .quickPanel, let host = controller.quickHost as? NativeQuickPanelController {
-                            QuickInput(host: host, note: record).frame(height: 34)
+                        if let inputHost {
+                            QuickInput(controller: controller, note: record, prompt: "标题", origin: origin,
+                                       getSearchValue: { "" }, onSearch: { _ in },
+                                       onField: { [weak inputHost] field in inputHost?.titleField = field }).frame(height: 34)
                         } else {
                             TextField("标题", text: Binding(get: { record.title }, set: { controller.store.updateNote(record, title: $0) }))
                         }
@@ -103,7 +120,8 @@ struct RecordDetailView: View {
                         Rectangle().fill(theme.accent).frame(width: 32, height: theme == .geometry ? 4 : 1)
                             .accessibilityHidden(true)
                     }
-                    RichNoteEditor(record: record, controller: controller, origin: origin, editor: noteEditor)
+                    RichNoteEditor(record: record, controller: controller, origin: origin, editor: noteEditor,
+                                   onEditor: inputHost.map { host in { [weak host] textView in host?.editor = textView } })
                         .accessibilityLabel("便签正文")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -115,11 +133,7 @@ struct RecordDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
             }
         case .image:
-            if origin == .quickPanel {
-                QuickImageDetail(record: record, controller: controller)
-            } else {
-                ZoomableRecordImageView(record: record, store: controller.store)
-            }
+            ImageDetailView(record: record, controller: controller, origin: origin)
         case .files:
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -194,6 +208,7 @@ struct RichNoteEditor: NSViewRepresentable {
     let controller: AppController
     let origin: OperationOrigin
     let editor: NoteEditorController
+    var onEditor: ((NoteTextView) -> Void)? = nil
     @Environment(\.workspaceTheme) private var theme
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
@@ -241,7 +256,7 @@ struct RichNoteEditor: NSViewRepresentable {
         textView.setAccessibilityLabel("便签正文")
         textView.registerForDraggedTypes([.fileURL, .png, .tiff, .rtfd, .rtf, .string])
         editor.attach(textView)
-        if origin == .quickPanel { (controller.quickHost as? NativeQuickPanelController)?.editor = textView }
+        onEditor?(textView)
         context.coordinator.load(textView)
         return textView
     }
@@ -259,7 +274,7 @@ struct RichNoteEditor: NSViewRepresentable {
         if textView.record !== record {
             textView.record = record
             context.coordinator.load(textView)
-        } else if signature != context.coordinator.lastSignature, !textView.hasPendingQuickEdit, !textView.hasMarkedText() {
+        } else if signature != context.coordinator.lastSignature, !textView.hasPendingEdit, !textView.hasMarkedText() {
             if textView.isResizingImage { textView.cancelImageResize() }
             if let data = record.noteDocumentData, let document = try? NoteDocument.decode(data),
                let current = try? NoteDocument(attributedString: textView.content), document.hasSameStructure(as: current) {
@@ -505,33 +520,31 @@ final class NoteTextView: NSTextView {
         isLayingOut = false
     }
 
-    private(set) var hasPendingQuickEdit = false
+    private(set) var hasPendingEdit = false
 
     func commitDocument() {
         guard !documentLoadFailed, record.deletedAt == nil else { return }
-        do {
-            if origin == .quickPanel {
-                hasPendingQuickEdit = true
-                guard !hasMarkedText() else { return }
-            }
-            let document = try NoteDocument(attributedString: content)
-            if origin == .quickPanel, let base = noteCoordinator?.lastSignature, base != RichNoteEditor.Signature(record) {
-                try store.saveQuickConflict(record, title: record.displayTitle, document: document)
-                hasPendingQuickEdit = false
+        hasPendingEdit = true
+        guard !hasMarkedText() else { return }
+        let document: NoteDocument
+        do { document = try NoteDocument(attributedString: content) }
+        catch {
+            store.notify(error.localizedDescription, action: .retrySave)
+            return
+        }
+        if let base = noteCoordinator?.lastSignature, base != RichNoteEditor.Signature(record) {
+            do {
+                try store.saveQuickConflict(record, title: record.displayTitle, document: document, origin: origin)
+                hasPendingEdit = false
                 noteCoordinator?.load(self)
-                return
-            }
-            if store.updateNote(record, document: document) {
-                hasPendingQuickEdit = false
-                noteCoordinator?.lastSignature = RichNoteEditor.Signature(record)
-            }
-        } catch {
-            if origin == .quickPanel {
+            } catch {
                 store.notify(error.localizedDescription, action: .retrySave)
-            } else {
-                store.notify(error.localizedDescription)
-                noteCoordinator?.load(self)
             }
+            return
+        }
+        if store.updateNote(record, document: document) {
+            hasPendingEdit = false
+            noteCoordinator?.lastSignature = RichNoteEditor.Signature(record)
         }
     }
 
