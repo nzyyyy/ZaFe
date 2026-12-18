@@ -294,25 +294,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             previousApplication = application
         }
         if panel == nil {
-            let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 466, height: 590),
-                                    styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
-            window.title = "ZaFe"
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.isFloatingPanel = true
-            window.level = .floating
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            window.isMovableByWindowBackground = true
-            window.hidesOnDeactivate = false
-            window.isReleasedWhenClosed = false
-            window.minSize = QuickPanel.minimumSize
+            let window = QuickPanel.makeWindow()
             window.delegate = self
             window.nextResponder = self
-            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                window.standardWindowButton(button)?.isHidden = true
-            }
             let web = WebQuickPanelController(controller: self, panel: window)
             quickWeb = web
             window.applyWorkspaceTheme(settings.workspaceTheme)

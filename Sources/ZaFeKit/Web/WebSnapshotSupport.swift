@@ -1,5 +1,4 @@
 import Foundation
-import UniformTypeIdentifiers
 
 /// 各网页快照共享的记录 DTO 与映射逻辑。
 @MainActor
@@ -87,8 +86,8 @@ enum WebSnapshotSupport {
             type: record.kind.webType,
             title: record.displayTitle,
             rawTitle: record.kind == .note ? record.title : nil,
-            summary: summary(for: record, store: store),
-            when: WebLibraryTime.string(for: record.deletedAt ?? record.touchedAt),
+            summary: store.listSummary(for: record),
+            when: LibraryTime.string(for: record.deletedAt ?? record.touchedAt),
             retainUntil: record.deletedAt.map {
                 $0.addingTimeInterval(Double(HistoryLimits.trashDays) * 86_400).formatted(date: .abbreviated, time: .omitted)
             },
@@ -136,32 +135,6 @@ enum WebSnapshotSupport {
         return Note(editable: true, blocks: [textBlock])
     }
 
-    private static func summary(for record: LibraryRecord, store: LibraryStore) -> String {
-        switch record.kind {
-        case .text, .note:
-            return record.subtitle
-        case .image:
-            return record.subtitle
-        case .files:
-            let references = record.references
-            guard let first = references.first else { return record.subtitle }
-            let url = (try? first.resolved().url) ?? URL(fileURLWithPath: first.path)
-            let values = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
-            let type = values?.contentType?.localizedDescription
-                ?? UTType(filenameExtension: url.pathExtension)?.localizedDescription
-                ?? (first.isDirectory ? "文件夹" : "文件")
-            var components = [references.count > 1 ? "\(references.count) 项" : type]
-            if references.count == 1, let size = values?.fileSize {
-                components.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
-            }
-            if references.contains(where: { !store.fileIsAvailable($0) }) {
-                components.append("引用不可用")
-            }
-            components.append(first.path)
-            return components.joined(separator: " · ")
-        }
-    }
-
     static func clipboardState(_ state: ClipboardMonitor.State) -> String {
         switch state {
         case .running: "ready"
@@ -176,21 +149,6 @@ enum WebSnapshotSupport {
         case .warning: "warning"
         case .error: "error"
         }
-    }
-}
-
-enum WebLibraryTime {
-    static func string(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
-        if calendar.isDateInToday(date) {
-            return date.formatted(.dateTime.hour().minute())
-        }
-        if calendar.isDateInYesterday(date) {
-            return "昨天"
-        }
-        if calendar.isDate(date, equalTo: now, toGranularity: .year) {
-            return date.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
-        }
-        return date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
     }
 }
 

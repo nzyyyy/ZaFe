@@ -11,7 +11,11 @@ mkdir -p "$CLANG_MODULE_CACHE_PATH" "$project_dir/dist"
 name=ZaFe
 identifier=dev.zafe.local
 build_args=(--disable-sandbox --cache-path "$project_dir/.build/cache" --configuration release)
-if [[ "${ZAFE_NATIVE_DEMO:-0}" == 1 ]]; then
+if [[ "${ZAFE_NATIVE_M0:-0}" == 1 ]]; then
+    name=ZaFe-M0
+    identifier=dev.zafe.local.native-m0
+    build_args+=(-Xswiftc -DNATIVE_QUICK_BASELINE)
+elif [[ "${ZAFE_NATIVE_DEMO:-0}" == 1 ]]; then
     name=ZaFe-Native
     identifier=dev.zafe.local.native-demo
     build_args+=(-Xswiftc -DNATIVE_QUICK_SPIKE)
@@ -27,7 +31,7 @@ ditto "$binary_dir/ZaFe_ZaFeKit.bundle" "$bundle/Contents/Resources/ZaFe_ZaFeKit
 cp "$project_dir/Resources/Info.plist" "$bundle/Contents/Info.plist"
 mkdir -p "$bundle/Contents/Resources/libwebp"
 cp "$project_dir"/Sources/CWebP/{AUTHORS,COPYING,PATENTS} "$bundle/Contents/Resources/libwebp/"
-if [[ "$name" == ZaFe-Native ]]; then
+if [[ "$name" != ZaFe ]]; then
     plist="$bundle/Contents/Info.plist"
     plutil -replace CFBundleIdentifier -string "$identifier" "$plist"
     plutil -replace CFBundleName -string "$name" "$plist"

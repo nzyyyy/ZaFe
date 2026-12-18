@@ -50,13 +50,14 @@ final class WebSnapshotHarness {
     private let closeProduct: () -> Void
     private var previewData: Data?
 
-    init(page: Page) async throws {
+    init(page: Page, theme: WorkspaceTheme = .native) async throws {
         self.page = page
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ZaFePixels-" + UUID().uuidString)
         let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
         let pasteboard = NSPasteboard(name: .init(root.lastPathComponent))
         let settings = AppSettings(defaults: defaults)
+        settings.workspaceTheme = theme
         // 不让系统登录项等外部状态决定视觉基准的输入。
         let store = try LibraryStore(directory: root, settings: settings, inMemory: true)
         let controller = AppController(store: store, settings: settings, pasteboard: pasteboard)
@@ -202,11 +203,14 @@ final class WebSnapshotHarness {
         const model = state.engines.find(engine => engine.id === 'model');
         model.enabled = input.modelEnabled;
         render();
-        // The frozen design predates desktop notes. Compare the entire toolbar with the new action.
+        // The design predates desktop notes and record pinning. Keep both actions in the pixel check.
         const attach = document.querySelector('[data-act="attach"]');
-        if (attach) {
+        const preview = document.querySelector('[data-act="open-preview"]');
+        if (attach || preview) {
           icons.desktop = '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/>';
-          attach.insertAdjacentHTML('beforebegin', button('放到桌面', 'desktop', 'desktop-note', attach.dataset.value, 'icon-btn'));
+          const anchor = attach || preview;
+          anchor.insertAdjacentHTML('beforebegin', button(attach ? '放到桌面' : '贴到桌面', 'desktop',
+            attach ? 'desktop-note' : 'pin-record', anchor.dataset.value, 'icon-btn'));
         }
         if (input.page === 'settings' || input.page === 'engines' || input.filter === 'trash') {
           document.querySelector('.window').classList.add('snapshot-origin');
@@ -388,6 +392,10 @@ final class WebSnapshotHarness {
         let full = try await capture(product, region: ".window")
         let comparison = PixelComparison.compare(reference: full, candidate: incremental)
         #expect(comparison.passed, "\(page.rawValue): \(comparison.message)")
+    }
+
+    func productBaseline() async throws -> PixelImage {
+        try await capture(product, region: page.selector)
     }
 
     private func capture(_ webView: WKWebView, region: String) async throws -> PixelImage {

@@ -143,9 +143,9 @@ struct WebLibrarySnapshotTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let now = Date.now
-        #expect(WebLibraryTime.string(for: now.addingTimeInterval(30), now: now, calendar: calendar).contains(":"))
+        #expect(LibraryTime.string(for: now.addingTimeInterval(30), now: now, calendar: calendar).contains(":"))
         let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
-        #expect(WebLibraryTime.string(for: yesterday, now: now, calendar: calendar) == "昨天")
+        #expect(LibraryTime.string(for: yesterday, now: now, calendar: calendar) == "昨天")
     }
 
     @Test func revisionAdvancesForNoteAndClipboardMutations() throws {

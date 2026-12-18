@@ -196,3 +196,60 @@ struct WorkspaceDivider: View {
             .accessibilityHidden(true)
     }
 }
+
+/// 快捷面板和后续原生窗口共用的语义样式。系统主题跟随宿主外观。
+struct WorkspacePanelStyle {
+    let theme: WorkspaceTheme
+    let scheme: ColorScheme
+    let reduceTransparency: Bool
+    private var lightGlass: Bool { theme == .native && scheme == .light }
+    var ink: Color { lightGlass ? Color(nsColor: WorkspaceTheme.Palette.color(0x242830)) : theme.ink }
+    var accent: Color { lightGlass ? Color(nsColor: WorkspaceTheme.Palette.color(0x344a93)) : theme.accent }
+    var muted: Color { lightGlass ? Color(nsColor: WorkspaceTheme.Palette.color(0x525b6b)) : theme.muted }
+    var line: Color { lightGlass ? Color(nsColor: WorkspaceTheme.Palette.color(0xd6dbe7)) : theme.line }
+    var control: Color {
+        if let palette = theme.palette { return Color(nsColor: palette.control) }
+        return lightGlass ? Color(nsColor: WorkspaceTheme.Palette.color(0xeff1f8)) : theme.surface
+    }
+    var canvas: Color { lightGlass ? Color(nsColor: WorkspaceTheme.Palette.color(0xf6f8ff)) : theme.canvas }
+    var glass: Color {
+        switch theme {
+        case .graphite: theme.canvas
+        case .pixel: Color(nsColor: WorkspaceTheme.Palette.color(0x28223d))
+        case .blueprint: Color(nsColor: WorkspaceTheme.Palette.color(0x1c3a5a))
+        case .deco: Color(nsColor: WorkspaceTheme.Palette.color(0x22302b))
+        case .native: canvas.opacity(reduceTransparency ? 1 : 0.90)
+        default: canvas
+        }
+    }
+    var chrome: Color { lightGlass ? Color(white: 0.98) : theme.chrome }
+    var edge: CGFloat {
+        switch theme {
+        case .comic, .pixel, .geometry: 2
+        case .deco: 3
+        default: 1
+        }
+    }
+
+    // 列表首行位置、行高与行距来自产品在 466 × 590 下的布局。
+    var metrics: (top: CGFloat, height: CGFloat, gap: CGFloat) {
+        switch theme {
+        case .native: (146, 51, 4)
+        case .paper: (143, 50, 0)
+        case .graphite: (141, 45, 4)
+        case .comic: (149, 51, 6)
+        case .pixel: (148, 45, 4)
+        case .geometry: (146, 50, 0)
+        case .collage: (147, 50, 6)
+        case .blueprint: (144, 51, 0)
+        case .deco: (150, 51, 4)
+        }
+    }
+
+    var separator: Color { [.comic, .geometry].contains(theme) ? ink : line }
+    var titleFont: Font { .system(size: 12, weight: .semibold, design: fontDesign) }
+    var captionFont: Font { .system(size: 10, design: fontDesign) }
+    private var fontDesign: Font.Design { [.pixel, .blueprint].contains(theme) ? .monospaced : .default }
+    var searchFill: Color { lightGlass ? .white.opacity(reduceTransparency ? 1 : 0.72) : canvas }
+    var toolFill: Color { lightGlass || [.geometry, .comic].contains(theme) ? .white : chrome }
+}

@@ -7,6 +7,27 @@ final class QuickPanel: NSPanel {
     var glassView: NSGlassEffectView?
     private var titlebarDragRegion: (rect: CGRect, viewportWidth: CGFloat)?
 
+    static func makeWindow() -> QuickPanel {
+        let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 466, height: 590),
+                                styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.title = "ZaFe"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isFloatingPanel = true
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.isMovableByWindowBackground = true
+        window.hidesOnDeactivate = false
+        window.isReleasedWhenClosed = false
+        window.minSize = QuickPanel.minimumSize
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(button)?.isHidden = true
+        }
+        return window
+    }
+
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
         theme.apply(to: self)
         contentView?.layer?.cornerRadius = theme.panelRadius
