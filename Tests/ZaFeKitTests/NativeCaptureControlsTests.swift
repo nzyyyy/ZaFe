@@ -4,6 +4,25 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeCaptureControlsTests {
+    @Test func foldArtworkLoadsForNavigationAndMarkupTools() throws {
+        let names = MarkupTool.allCases.map(\.icon) + LibraryFilter.quickFilters.map(\.symbol)
+            + ["trash", "gearshape", "sun.max", "sidebar.left", "magnifyingglass", "pin", "doc.on.doc",
+               "text.viewfinder", "record.circle", "play.fill", "pause.fill", "stop.fill", "character.bubble"]
+        for name in names {
+            #expect(!FoldIcon.path(name).isEmpty)
+            let image = FoldIcon.image(name)
+            #expect(image.isTemplate)
+            #expect(image.size == NSSize(width: 24, height: 24))
+            let data = try #require(image.tiffRepresentation)
+            let bitmap = try #require(NSBitmapImageRep(data: data))
+            let visible = (0..<bitmap.pixelsHigh).contains { y in
+                (0..<bitmap.pixelsWide).contains { x in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.3 }
+            }
+            #expect(visible, "Missing artwork for \(name)")
+        }
+        #expect(FoldBrand.image.size.width == 96)
+    }
+
     @Test func captureToolsUseNativeControlsByDefault() throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }
@@ -23,9 +42,9 @@ struct NativeCaptureControlsTests {
         #expect(panel.contentView?.hitTest(NSPoint(x: 10, y: 10)) == nil)
         #expect(panel.contentView?.hitTest(NSPoint(x: 128, y: 47)) == nil)
         panel.setTargeted(true)
-        panel.applyWorkspaceTheme(.comic)
+        panel.applyWorkspaceTheme(.light)
         #expect(panel.isTargeted)
-        #expect(panel.dropTheme == .comic)
+        #expect(panel.dropTheme == .light)
         #expect(panel.appearance?.name == .aqua)
         #expect(!panel.canBecomeKey && !panel.canBecomeMain)
         panel.orderOut(nil)
@@ -34,7 +53,7 @@ struct NativeCaptureControlsTests {
         #expect(!panel.isTargeted)
     }
 
-    @Test(arguments: [WorkspaceTheme.native, .comic])
+    @Test(arguments: [WorkspaceTheme.native, .light])
     func floatingBallNativeControlsLayoutAndActions(theme: WorkspaceTheme) throws {
         let names = "ZaFeNativeCapture-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: names))
@@ -136,7 +155,7 @@ struct NativeCaptureControlsTests {
         start.sendAction(start.action, to: start.target)
         #expect(actions == ["start"])
 
-        bar.update(theme: .comic, phase: .starting, systemAudio: true, microphone: false,
+        bar.update(theme: .light, phase: .starting, systemAudio: true, microphone: false,
                    showMouseClicks: false, clock: "00:00", message: "启动失败")
         bar.layoutSubtreeIfNeeded()
         let starting = try button("开始录屏")
@@ -146,7 +165,7 @@ struct NativeCaptureControlsTests {
         let message = try #require(descendants(bar).compactMap { $0 as? NSTextField }
             .first { $0.stringValue == "启动失败" })
         #expect(!message.isHidden)
-        #expect(message.textColor == WorkspaceTheme.comic.nsDanger)
+        #expect(message.textColor == WorkspaceTheme.light.nsDanger)
 
         bar.update(theme: .native, phase: .paused, systemAudio: true, microphone: false,
                    showMouseClicks: false, clock: "00:12", message: "")
@@ -274,8 +293,8 @@ struct NativeCaptureControlsTests {
         window.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification))
         window.footerModel.onFavorite?()
         #expect(favorited == "示例文字")
-        window.applyWorkspaceTheme(.pixel)
-        #expect(window.footerModel.theme == .pixel)
+        window.applyWorkspaceTheme(.dark)
+        #expect(window.footerModel.theme == .dark)
         #expect(window.appearance?.name == .darkAqua)
 
         let empty = CaptureOCRWindow(recognize: { _ in CaptureOCRResult(words: []) },
@@ -365,7 +384,7 @@ struct NativeCaptureControlsTests {
         let live = PinChromeView(frame: CGRect(x: 0, y: 0, width: 460, height: 260))
         for width in [460, 385, 305] {
             live.setFrameSize(CGSize(width: width, height: 260))
-            live.update(theme: .collage, passesMouse: false, live: true,
+            live.update(theme: .light, passesMouse: false, live: true,
                         appName: "Microsoft Edge <em>Test</em>", sourceTitle: "A & B \"title\"", iconPNG: png)
             live.layoutSubtreeIfNeeded()
             let labels = descendants(live).compactMap { $0 as? NSTextField }
@@ -388,20 +407,20 @@ struct NativeCaptureControlsTests {
             #expect(children.allSatisfy { live.bounds.contains($0.frame) })
             #expect(children.allSatisfy { $0 === source || !$0.frame.intersects(source.frame) })
         }
-        live.update(theme: .comic, passesMouse: true, live: false, appName: "", sourceTitle: "", iconPNG: "")
+        live.update(theme: .light, passesMouse: true, live: false, appName: "", sourceTitle: "", iconPNG: "")
         live.layoutSubtreeIfNeeded()
         let passLabels = descendants(live).compactMap { $0 as? NSTextField }
         #expect(passLabels.contains { $0.stringValue == "鼠标穿透已开启 · 从菜单栏解除" })
         #expect(descendants(live).compactMap { $0 as? NSButton }.allSatisfy { $0.isHidden })
         #expect(!live.interceptsMouse(at: CGPoint(x: live.bounds.width - 29, y: 25)))
-        #expect(live.theme == .comic)
+        #expect(live.theme == .light)
     }
 
     @Test func playbackExportStatusFitsMinimumWidth() throws {
         let bar = NativePlaybackBar(frame: CGRect(x: 0, y: 0, width: 435, height: 169))
         let error = "导出失败，无法写入选中的文件夹，请检查文件夹权限后重试。"
         for busy in [true, false] {
-            bar.update(theme: .geometry, duration: 60, position: 0, playing: false, start: 0, end: 60,
+            bar.update(theme: .light, duration: 60, position: 0, playing: false, start: 0, end: 60,
                        format: .webp, exporting: busy, hasExport: true, message: busy ? "" : error)
             bar.layoutSubtreeIfNeeded()
             let buttons = bar.subviews.compactMap { $0 as? NSButton }
@@ -449,7 +468,7 @@ struct NativeCaptureControlsTests {
         pin.addSubview(image)
         pin.body = image
         pin.imageSize = pin.bounds.size
-        pin.theme = .comic
+        pin.theme = .light
         pin.layoutSubtreeIfNeeded()
         #expect(!pin.showsChrome)
         #expect(image.frame == pin.bounds)
@@ -460,7 +479,7 @@ struct NativeCaptureControlsTests {
         pin.needsLayout = true
         pin.layoutSubtreeIfNeeded()
         #expect(pin.showsChrome)
-        #expect(image.frame.minX == 2 && image.frame.maxX == 618)
+        #expect(image.frame.minX == 1 && image.frame.maxX == 619)
         #expect(pin.canDragWindow(at: CGPoint(x: 310, y: 220)))
         #expect(pin.canDragWindow(at: CGPoint(x: 310, y: 100)))
         #expect(!pin.canDragWindow(at: CGPoint(x: 550, y: 220)))
@@ -493,11 +512,15 @@ struct NativeCaptureControlsTests {
         for theme in WorkspaceTheme.allCases {
             selection.workspaceTheme = theme
             #expect((surface.layer?.backgroundColor?.alpha ?? 0) > 0)
-            #expect(surface.subviews.compactMap { $0 as? NSVisualEffectView }.first?.isHidden == true)
+            let glass = try #require(surface.subviews.compactMap { $0 as? NSGlassEffectView }.first)
+            selection.liquidGlassEnabled = false
+            #expect(glass.isHidden)
+            selection.liquidGlassEnabled = true
+            #expect(glass.isHidden == NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
         }
         selection.workspaceTheme = .native
-        #expect(copy.contentTintColor == .white)
-        #expect(surface.layer?.cornerRadius == 19)
+        #expect(copy.contentTintColor == WorkspaceTheme.native.nsOnAccent)
+        #expect(surface.layer?.cornerRadius == 15)
     }
 
     // MARK: - Helpers

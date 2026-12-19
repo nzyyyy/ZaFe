@@ -173,23 +173,23 @@ private struct WindowPinGrid: View {
         let results = model.matches
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label("选择画中画窗口", systemImage: "pip.enter").font(theme.titleFont(15))
+                Label { Text("选择画中画窗口") } icon: { FoldIcon("pip.enter") }.font(theme.titleFont(15))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 16)
                     .contentShape(Rectangle())
                     .gesture(WindowDragGesture())
-                Button { model.revision += 1 } label: { Image(systemName: "arrow.clockwise") }
+                Button { model.revision += 1 } label: { FoldIcon("arrow.clockwise") }
                     .help("刷新窗口列表").accessibilityLabel("刷新窗口列表")
-                Button { model.dismiss?() } label: { Image(systemName: "xmark") }
+                Button { model.dismiss?() } label: { FoldIcon("xmark") }
                     .help("关闭").accessibilityLabel("关闭")
             }
             .buttonStyle(.plain).padding(.horizontal, 16).foregroundStyle(theme.chromeInk).background(theme.chrome)
             HStack(spacing: 12) {
                 HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(theme.muted)
+                    FoldIcon("magnifyingglass").foregroundStyle(theme.muted)
                     TextField("搜索应用或窗口名称", text: $model.query).textFieldStyle(.plain).focused($searching)
                     if !model.query.isEmpty {
-                        Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        Button { model.query = "" } label: { FoldIcon("xmark.circle.fill") }
                             .buttonStyle(.plain).accessibilityLabel("清除搜索")
                     }
                 }

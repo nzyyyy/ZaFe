@@ -68,14 +68,21 @@ struct NativeLibraryTests {
         host.search("")
         #expect(host.rows.count == 6)
 
-        controller.changeWorkspaceLayout(.dual)
-        #expect(controller.settings.workspaceLayout == .dual)
+        let field = try #require(host.searchField)
+        controller.setLiquidGlass(false)
+        #expect(window.isOpaque)
+        controller.setLiquidGlass(true)
+        #expect(!window.isOpaque)
+        controller.setSidebarVisible(false)
+        #expect(!controller.settings.sidebarVisible)
         window.setContentSize(NSSize(width: 900, height: 520))
         window.contentView?.layoutSubtreeIfNeeded()
-        controller.changeWorkspaceLayout(.columns)
-        #expect(controller.settings.workspaceLayout == .columns)
-        controller.changeWorkspaceTheme(.graphite)
-        #expect(controller.settings.workspaceTheme == .graphite)
+        controller.setSidebarVisible(true)
+        #expect(controller.settings.sidebarVisible)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(host.searchField === field)
+        controller.changeWorkspaceTheme(.dark)
+        #expect(controller.settings.workspaceTheme == .dark)
         controller.changeWorkspaceTheme(.native)
     }
 
@@ -150,7 +157,7 @@ struct NativeLibraryTests {
         host.window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         try await Task.sleep(for: .milliseconds(120))
 
-        controller.changeWorkspaceTheme(.graphite)
+        controller.changeWorkspaceTheme(.dark)
         host.window.setContentSize(NSSize(width: 1110, height: 594))
         host.search("refused")
         host.select(rows[2].id)
@@ -162,18 +169,18 @@ struct NativeLibraryTests {
         // Compare the image alone, excluding the counter, buttons and list.
         func overlay() throws -> PixelImage {
             let view = try #require(host.window.contentView)
-            let rect = view.convert(NSRect(x: 690, y: 145, width: 270, height: 280), from: nil)
+            let rect = view.convert(NSRect(x: 690, y: 141, width: 250, height: 329), from: nil)
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: rect))
             view.cacheDisplay(in: rect, to: bitmap)
             return try PixelImage(image: NSImage(cgImage: #require(bitmap.cgImage), size: rect.size))
         }
         let first = try overlay()
-        try click(host.window, x: 753, y: 478) // 下一处
+        try click(host.window, x: 712, y: 519) // 下一处
         try await Task.sleep(for: .milliseconds(120))
         let diff = try PixelComparison.compare(reference: first, candidate: overlay())
         let bounds = try #require(diff.differenceBounds)
         #expect(bounds.minY < first.height / 3 && bounds.maxY > first.height * 2 / 3)
-        try click(host.window, x: 814, y: 478) // 复制匹配行
+        try click(host.window, x: 774, y: 519) // 复制匹配行
         for _ in 0..<100 where env.pasteboard.string(forType: .string) == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -267,8 +274,9 @@ struct NativeLibraryTests {
         }
         let all = targets(root)
         #expect(all.count >= 5)
-        func click(_ target: LibraryRowTarget.Target, modifiers: NSEvent.ModifierFlags = []) throws {
-            let point = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        func click(_ target: LibraryRowTarget.Target, modifiers: NSEvent.ModifierFlags = [], time: Bool = false) throws {
+            let x = time ? target.bounds.maxX - 31 : target.bounds.midX
+            let point = target.convert(NSPoint(x: x, y: target.bounds.midY), to: nil)
             #expect(root.hitTest(point) === target)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
@@ -280,6 +288,9 @@ struct NativeLibraryTests {
         try click(first)
         #expect(controller.mainSelection == first.row.id)
         let second = try #require(targets(root).first { $0.row.id != first.row.id })
+        try click(second, time: true)
+        #expect(controller.mainSelection == first.row.id)
+        #expect(controller.copiedRecordID == second.row.id)
         try click(second, modifiers: .command)
         #expect(controller.mainSelectedIDs == [first.row.id, second.row.id])
         let firstAgain = try #require(targets(root).first { $0.row.id == first.row.id })
@@ -568,7 +579,7 @@ extension NativeLibraryTests {
         try click(preview, x: 296, y: 36) // 放大图片
         try await Task.sleep(for: .milliseconds(180))
         #expect(abs(doc.frame.height - height * 1.25) < 2)
-        env.controller.changeWorkspaceTheme(.paper)
+        env.controller.changeWorkspaceTheme(.light)
         #expect(preview.appearance?.name == .aqua)
         preview.close()
         try await Task.sleep(for: .milliseconds(50))

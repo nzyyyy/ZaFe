@@ -4,7 +4,7 @@ import AppKit
 func captureButton(_ title: String, symbol: String? = nil, action: @escaping () -> Void) -> NSButton {
     let button = CaptureActionButton(title: title, action: action)
     button.bezelStyle = .roundRect
-    if let symbol { button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title); button.imagePosition = .imageOnly }
+    if let symbol { button.image = FoldIcon.image(symbol, size: 18); button.imagePosition = .imageOnly }
     button.setAccessibilityLabel(title)
     button.toolTip = title
     return button

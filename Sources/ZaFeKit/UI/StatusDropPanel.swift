@@ -76,9 +76,9 @@ private struct StatusDropView: View {
     var body: some View {
         let targeted = feedback.isTargeted
         let theme = feedback.theme
-        let shape = RoundedRectangle(cornerRadius: theme == .native ? 17 : theme.panelRadius)
+        let shape = RoundedRectangle(cornerRadius: theme.panelRadius)
         HStack(spacing: 12) {
-            Image(systemName: "tray.and.arrow.down")
+            FoldIcon("tray.and.arrow.down")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(targeted ? theme.accent : theme.ink)
                 .scaleEffect(targeted && !reduceMotion ? 1.14 : 1)
@@ -100,8 +100,7 @@ private struct StatusDropView: View {
             .font(.system(size: 14, weight: .semibold))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme != .native ? AnyShapeStyle(theme.canvas)
-                    : reduceTransparency ? AnyShapeStyle(.background) : AnyShapeStyle(.regularMaterial), in: shape)
+        .background(theme.canvas, in: shape)
         .overlay { shape.strokeBorder(targeted ? theme.accent : theme.line, lineWidth: targeted ? 1.5 : 1) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(targeted ? "松开以添加引用" : "拖到这里添加文件")

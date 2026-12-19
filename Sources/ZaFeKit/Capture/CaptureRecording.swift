@@ -499,8 +499,7 @@ final class NativeRecordingBar: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        iconView.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 16, weight: .semibold))
+        iconView.image = FoldIcon.image("record.circle", size: 16)
         iconView.image?.isTemplate = true
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.setAccessibilityElement(false)
@@ -624,7 +623,7 @@ final class NativeRecordingBar: NSView {
         shape.fill()
         let border = theme.palette?.line ?? NSColor.white.withAlphaComponent(0.55)
         border.setStroke()
-        shape.lineWidth = theme == .deco || theme == .comic ? 2 : 1
+        shape.lineWidth = 1
         shape.stroke()
     }
 

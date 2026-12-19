@@ -326,10 +326,10 @@ private struct DesktopNoteView: View {
                     .frame(height: DesktopNotePanel.headerHeight)
                     .overlay(NoteDragArea())
                 if panel.state.dockEdge != nil {
-                    Button { controller.desktopNotes.undock(panel) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                    Button { controller.desktopNotes.undock(panel) } label: { FoldIcon("arrow.up.left.and.arrow.down.right") }
                         .help("解除边缘停靠").accessibilityLabel("解除边缘停靠")
                 }
-                Button { editor.insertImage() } label: { Image(systemName: "photo.badge.plus") }
+                Button { editor.insertImage() } label: { FoldIcon("photo.badge.plus") }
                     .disabled(collapsed).help("插入图片").accessibilityLabel("插入图片")
                 Menu {
                     Picker("便签颜色", selection: Binding(get: { tint }, set: { panel.setTint($0) })) {
@@ -337,16 +337,16 @@ private struct DesktopNoteView: View {
                             Text(color.rawValue).tag(color)
                         }
                     }.pickerStyle(.inline)
-                } label: { Image(systemName: "paintpalette") }
+                } label: { FoldIcon("paintpalette") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("便签颜色").accessibilityLabel("便签颜色")
                 Button { panel.togglePin() } label: {
-                    Image(systemName: pinned ? "pin.fill" : "pin")
+                    FoldIcon(pinned ? "pin.fill" : "pin")
                 }.help(pinned ? "取消置顶" : "置顶").accessibilityLabel(pinned ? "取消置顶" : "置顶")
                 Button { panel.toggleCollapse() } label: {
-                    Image(systemName: collapsed ? "chevron.down" : "chevron.up")
+                    FoldIcon(collapsed ? "chevron.down" : "chevron.up")
                 }.help(collapsed ? "展开" : "折叠").accessibilityLabel(collapsed ? "展开" : "折叠")
-                Button { panel.performClose(nil) } label: { Image(systemName: "xmark") }
+                Button { panel.performClose(nil) } label: { FoldIcon("xmark") }
                     .help("关闭桌面便签，保留内容库记录").accessibilityLabel("关闭桌面便签")
             }
             .buttonStyle(.plain).padding(.horizontal, 14)

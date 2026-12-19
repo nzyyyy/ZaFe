@@ -180,8 +180,8 @@ struct LibraryQuickPanelTests {
         #expect(panel.isVisible)
         try #require(application.keyWindow === panel)
         #expect(controller.quickSelection == note.id)
-        for adjusting in [false, true] {
-            controller.isAdjustingPanelAppearance = adjusting
+        for glass in [false, true] {
+            controller.setLiquidGlass(glass)
             for code: UInt16 in [36, 76, 125, 126] {
                 let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                         windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code))
@@ -189,10 +189,6 @@ struct LibraryQuickPanelTests {
                 #expect(controller.quickDetail?.id == note.id)
             }
         }
-        let appearanceEscape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                                           windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-        #expect(controller.handleKey(appearanceEscape) == nil)
-        #expect(!controller.isAdjustingPanelAppearance)
         #expect(controller.quickDetail?.id == note.id)
         store.updateNote(note, title: "标题", body: "正文\n第二行")
         controller.closeQuickDetail()
@@ -328,7 +324,11 @@ struct LibraryQuickPanelTests {
             #expect(panel.backgroundColor == .clear)
             try await waitForQuickPanelPresentation(controller, panel: panel)
             #expect(panel.alphaValue == 1)
-            #expect(panel.glassView == nil)
+            controller.setLiquidGlass(false)
+            #expect(!controller.settings.liquidGlassEnabled)
+            #expect(controller.quickHost?.panel === panel)
+            controller.setLiquidGlass(true)
+            #expect(controller.settings.liquidGlassEnabled)
             let container = try #require(panel.contentView)
             #expect(!container.isOpaque)
             #expect(container.layer?.cornerRadius == QuickPanel.cornerRadius)
@@ -342,30 +342,18 @@ struct LibraryQuickPanelTests {
             #expect(panel.frame == target)
             controller.closeQuickDetail()
             #expect(panel.frame == target)
-            controller.isAdjustingPanelAppearance = true
             let selection = controller.quickSelection
-            for code: UInt16 in [36, 76, 123, 124, 125, 126] {
-                let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                                        windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code))
-                #expect(controller.handleKey(event) === event)
-                #expect(controller.quickSelection == selection)
-                #expect(panel.isVisible)
-                #expect(pasteboard.types?.isEmpty != false)
-            }
-            let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                                     windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-            #expect(controller.handleKey(escape) == nil)
-            #expect(!controller.isAdjustingPanelAppearance)
+            controller.setLiquidGlass(false)
+            #expect(controller.quickSelection == selection)
             #expect(panel.isVisible)
+            #expect(pasteboard.types?.isEmpty != false)
             let down = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                    windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 125))
             #expect(controller.handleKey(down) == nil)
             #expect(controller.quickSelection == selection)
-            controller.isAdjustingPanelAppearance = true
             controller.closeQuickPanel(returnFocus: false)
-            #expect(!controller.isAdjustingPanelAppearance)
             controller.toggleQuickPanel()
-            #expect(!controller.isAdjustingPanelAppearance)
+            #expect(!controller.settings.liquidGlassEnabled)
             #expect(panel.frame == target)
             #expect(controller.quickSelection == nil)
             controller.quickFilter = .text
@@ -444,12 +432,12 @@ struct LibraryQuickPanelTests {
         }
 
         controller.quickFilter = .text
-        controller.toggleQuickPanelAppearance()
+        controller.changeWorkspaceTheme(.dark)
         try await Task.sleep(for: .milliseconds(50))
-        #expect(controller.isAdjustingPanelAppearance)
+        #expect(panel.appearance?.name == .darkAqua)
         #expect(panel.firstResponder === panel)
-        controller.toggleQuickPanelAppearance()
-        #expect(!controller.isAdjustingPanelAppearance)
+        controller.changeWorkspaceTheme(.native)
+        #expect(panel.appearance == nil)
         #expect(panel.firstResponder === panel)
         try await Task.sleep(for: .milliseconds(50))
         #expect(panel.firstResponder === panel)

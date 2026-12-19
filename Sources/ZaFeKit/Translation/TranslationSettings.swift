@@ -149,7 +149,7 @@ struct TranslationModelEditor: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Label(TranslationEngine.online.title, systemImage: TranslationEngine.online.symbol).font(.headline)
+                Label { Text(TranslationEngine.online.title) } icon: { FoldIcon(TranslationEngine.online.symbol) }.font(.headline)
                 LabeledContent("显示名称") {
                     TextField("显示名称", text: $draft.name, prompt: Text("默认使用模型 ID")).labelsHidden()
                 }
@@ -178,7 +178,7 @@ struct TranslationModelEditor: View {
                         Button("删除…", role: .destructive) { confirmsDeletion = true }
                     }
                     Spacer()
-                    if saved { Label("已保存", systemImage: "checkmark.circle").foregroundStyle(.secondary) }
+                    if saved { Label { Text("已保存") } icon: { FoldIcon("checkmark.circle") }.foregroundStyle(.secondary) }
                     Button("取消") {
                         if isNew { cancelNew() }
                         else { draft = configuration; key = ""; error = nil; saved = false }
@@ -253,7 +253,7 @@ struct TranslationEngineDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
-                    Label(engine.title, systemImage: engine.symbol).font(.headline)
+                    Label { Text(engine.title) } icon: { FoldIcon(engine.symbol) }.font(.headline)
                     Text(engine.location).font(.caption).foregroundStyle(.secondary)
                 }
                 switch engine {
@@ -270,7 +270,7 @@ struct TranslationEngineDetail: View {
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
                 HStack {
                     if saved {
-                        Label("已保存", systemImage: "checkmark.circle")
+                        Label { Text("已保存") } icon: { FoldIcon("checkmark.circle") }
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()

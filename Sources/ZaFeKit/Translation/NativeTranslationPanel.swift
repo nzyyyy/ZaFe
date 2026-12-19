@@ -271,7 +271,7 @@ struct NativeTranslationPanel: View {
         WorkspacePanelStyle(theme: theme, scheme: scheme, reduceTransparency: reduceTransparency)
     }
 
-    private var headerHeight: CGFloat { theme == .graphite ? 43 : 49 }
+    private var headerHeight: CGFloat { 56 }
     private var mode: String {
         switch model.origin {
         case .input: "input"
@@ -287,21 +287,9 @@ struct NativeTranslationPanel: View {
     ]
 
     private var fieldShape: RoundedRectangle { RoundedRectangle(cornerRadius: fieldRadius) }
-    private var fieldRadius: CGFloat {
-        switch theme {
-        case .native: 14
-        case .paper: 2
-        case .graphite: 4
-        case .comic: 1
-        case .pixel: 0
-        case .geometry: 0
-        case .collage: 2
-        case .blueprint: 1
-        case .deco: 1
-        }
-    }
-    private var fieldFill: Color { theme == .pixel ? theme.rail : style.canvas }
-    private var fieldBorder: Color { [.comic, .geometry].contains(theme) ? style.ink : style.line }
+    private var fieldRadius: CGFloat { 11 }
+    private var fieldFill: Color { style.canvas }
+    private var fieldBorder: Color { style.line }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -329,13 +317,9 @@ struct NativeTranslationPanel: View {
         }
         .font(.system(size: 13))
         .foregroundStyle(style.ink)
+        .background(theme.canvas, in: RoundedRectangle(cornerRadius: 14))
         .padding(style.edge)
-        .background(style.glass)
-        .overlay {
-            RoundedRectangle(cornerRadius: theme.panelRadius)
-                .strokeBorder(style.separator, lineWidth: style.edge)
-                .allowsHitTesting(false)
-        }
+        .foldShell(theme, glass: translation.settings.liquidGlassEnabled && !reduceTransparency)
         .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius))
         .workspaceTheme(theme)
         .ignoresSafeArea()
@@ -349,11 +333,7 @@ struct NativeTranslationPanel: View {
 
     private var header: some View {
         HStack(spacing: 11) {
-            Label("翻译", systemImage: "character.bubble").bold()
-                .padding(.horizontal, theme == .collage ? 8 : 0)
-                .padding(.vertical, 3)
-                .background(theme == .collage ? Color(nsColor: WorkspaceTheme.Palette.color(0xd8c4e9)) : .clear)
-                .rotationEffect(.degrees(theme == .collage ? -1.5 : 0))
+            HStack { FoldIcon("character.bubble", size: 21); Text("翻译").font(theme.titleFont(18)) }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: headerHeight)
                 .contentShape(Rectangle())
@@ -366,18 +346,17 @@ struct NativeTranslationPanel: View {
                        selected: translation.isPinned) {
                 translation.isPinned.toggle()
             }
-            style.tool("xmark", label: "关闭", plain: true) {
+            style.tool("xmark", label: "关闭") {
                 translation.dismiss()
             }
         }
-        .foregroundStyle(theme == .native ? style.ink : theme.chromeInk)
+        .foregroundStyle(style.ink)
         .padding(.horizontal, 13)
         .frame(height: headerHeight)
         .background(style.chrome)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill([.comic, .geometry].contains(theme) ? style.ink : style.line)
-                .frame(height: [.comic, .geometry].contains(theme) ? 2 : 1)
+                .fill(style.line).frame(height: 1)
         }
     }
 
@@ -428,7 +407,7 @@ struct NativeTranslationPanel: View {
         }
         .padding(.bottom, 12)
         .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "line.3.horizontal")
+            FoldIcon("line.3.horizontal")
                 .font(.system(size: 10))
                 .foregroundStyle(style.muted)
                 .frame(width: 32, height: 12)
@@ -451,7 +430,7 @@ struct NativeTranslationPanel: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(host.sourceLabel()).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 9)).accessibilityHidden(true)
+                    FoldIcon("chevron.down").font(.system(size: 9)).accessibilityHidden(true)
                 }
             }
             .buttonStyle(TranslationControlButtonStyle(kind: .select))
@@ -460,7 +439,7 @@ struct NativeTranslationPanel: View {
             .accessibilityLabel("源语言")
             .accessibilityValue(host.sourceLabel())
 
-            Image(systemName: "arrow.up.right")
+            FoldIcon("arrow.up.right")
                 .font(.system(size: 12))
                 .foregroundStyle(style.ink)
                 .accessibilityHidden(true)
@@ -470,7 +449,7 @@ struct NativeTranslationPanel: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(host.targetLabel()).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 9)).accessibilityHidden(true)
+                    FoldIcon("chevron.down").font(.system(size: 9)).accessibilityHidden(true)
                 }
             }
             .buttonStyle(TranslationControlButtonStyle(kind: .select))
@@ -488,7 +467,7 @@ struct NativeTranslationPanel: View {
             Button {
                 translation.submit()
             } label: {
-                Label("翻译", systemImage: "character.bubble")
+                HStack { FoldIcon("character.bubble"); Text("翻译") }
             }
             .buttonStyle(TranslationControlButtonStyle(prominent: true))
             .disabled(!model.canTranslate || settings.enabledTranslationEntries.isEmpty)
@@ -499,7 +478,7 @@ struct NativeTranslationPanel: View {
         let entries = settings.enabledTranslationEntries
         if entries.isEmpty {
             VStack(spacing: 8) {
-                Image(systemName: "sparkles")
+                FoldIcon("sparkles")
                     .font(.system(size: 27))
                     .foregroundStyle(style.muted)
                 Text("没有启用的翻译引擎")
@@ -507,7 +486,7 @@ struct NativeTranslationPanel: View {
                 Button {
                     translation.onManageEngines?()
                 } label: {
-                    Label("管理引擎", systemImage: "sparkles")
+                    HStack { FoldIcon("gearshape"); Text("管理引擎") }
                 }
                 .buttonStyle(TranslationControlButtonStyle())
             }
@@ -549,65 +528,10 @@ private struct NativeTranslationEngineCard: View {
     private var run: TranslationRun? { model.run(for: entry.id) }
     private var expanded: Bool { run.map(translation.isExpanded) == true }
 
-    private var cardRadius: CGFloat {
-        switch theme {
-        case .native: 14
-        case .paper: 0
-        case .graphite: 4
-        case .comic: 1
-        case .pixel: 0
-        case .geometry: 0
-        case .collage: 2
-        case .blueprint: 1
-        case .deco: 1
-        }
-    }
-    private var cardFill: Color { theme == .paper ? .clear : style.canvas }
-    private var cardBorder: Color {
-        switch theme {
-        case .comic, .geometry: style.ink
-        case .graphite: Color(nsColor: WorkspaceTheme.Palette.color(0x536079))
-        case .blueprint: Color(nsColor: WorkspaceTheme.Palette.color(0x8bb0d4))
-        case .deco: Color(nsColor: WorkspaceTheme.Palette.color(0xad955a))
-        default: style.line
-        }
-    }
-    private var cardBorderWidth: CGFloat {
-        switch theme {
-        case .deco: 2
-        case .comic, .geometry: 1
-        default: 1
-        }
-    }
-    private var dividerColor: Color { cardBorder }
-
-    private var leftAccentWidth: CGFloat? {
-        guard expanded else { return nil }
-        switch theme {
-        case .graphite: return 3
-        case .pixel: return 4
-        case .geometry: return 5
-        case .blueprint: return 3
-        default: return nil
-        }
-    }
-
-    private var headFill: Color {
-        switch theme {
-        case .graphite:
-            return hovered && !expanded ? style.control : theme.rail
-        case .pixel:
-            return expanded ? theme.rail : hovered ? style.control : .clear
-        case .comic:
-            return expanded ? theme.chrome : hovered ? style.control : .clear
-        case .collage:
-            return expanded ? Color(nsColor: WorkspaceTheme.Palette.color(0xd8c4e9)) : hovered ? style.control : .clear
-        case .deco:
-            return expanded ? theme.rail : hovered ? style.control : .clear
-        default:
-            return hovered ? style.control : .clear
-        }
-    }
+    private var cardRadius: CGFloat { 12 }
+    private var cardFill: Color { style.canvas }
+    private var dividerColor: Color { style.line }
+    private var headFill: Color { hovered ? style.control : .clear }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cardRadius)
@@ -625,22 +549,11 @@ private struct NativeTranslationEngineCard: View {
             .accessibilityAddTraits(expanded ? .isSelected : [])
             if expanded, let run {
                 result(run)
-                    .background(theme == .paper ? theme.canvas.opacity(0.35) : .clear)
             }
         }
         .background(cardFill)
         .clipShape(shape)
-        .overlay {
-            if theme == .paper {
-                VStack(spacing: 0) {
-                    Rectangle().fill(style.line).frame(height: 1)
-                    Spacer(minLength: 0)
-                    Rectangle().fill(style.line).frame(height: 1)
-                }
-            } else {
-                shape.strokeBorder(cardBorder, lineWidth: cardBorderWidth)
-            }
-        }
+        .overlay { shape.strokeBorder(style.line, lineWidth: 1) }
     }
 
     private var headerLabel: some View {
@@ -652,7 +565,7 @@ private struct NativeTranslationEngineCard: View {
                 .font(.system(size: 10, design: statusFontDesign))
                 .foregroundStyle(style.muted)
                 .lineLimit(1)
-            Image(systemName: expanded ? "chevron.down" : "arrow.up.right")
+            FoldIcon(expanded ? "chevron.down" : "arrow.up.right")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(style.ink)
                 .accessibilityHidden(true)
@@ -661,71 +574,19 @@ private struct NativeTranslationEngineCard: View {
         .frame(minHeight: 40)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(headFill)
-        .overlay(alignment: .leading) {
-            if let leftAccentWidth {
-                Rectangle().fill(style.accent).frame(width: leftAccentWidth)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if theme == .deco && expanded {
-                Rectangle().fill(Color(nsColor: WorkspaceTheme.Palette.color(0xad955a))).frame(height: 1)
-            }
-        }
-        .contentShape(Rectangle())
     }
 
-    private var statusFontDesign: Font.Design {
-        [.pixel, .blueprint].contains(theme) ? .monospaced : .default
-    }
+    private var statusFontDesign: Font.Design { .default }
 
     private var engineIcon: some View {
-        let fill: Color = switch theme {
-        case .pixel, .graphite, .blueprint, .deco: theme.rail
-        case .comic: style.canvas
-        default: theme.selection
-        }
-        let shape = engineIconShape
+        let fill = theme.selection
         return Text(host.engineTag(entry))
-            .font(.system(size: 12, weight: .bold, design: .monospaced))
-            .foregroundStyle(engineIconInk)
+            .foregroundStyle(style.accent)
+            .font(.system(size: 12, weight: .bold, design: .monospaced)).accessibilityHidden(true)
             .frame(width: 23, height: 23)
-            .background(fill, in: shape)
-            .overlay {
-                if [.comic, .deco, .blueprint].contains(theme) {
-                    shape.strokeBorder(theme == .deco ? style.line : (theme == .blueprint ? Color(nsColor: WorkspaceTheme.Palette.color(0x92b3d2)) : style.ink),
-                                       style: StrokeStyle(lineWidth: theme == .deco ? 2 : 1,
-                                                          dash: theme == .blueprint ? [3, 2] : []))
-                }
-            }
-            .rotationEffect(.degrees(theme == .comic ? -4 : 0))
-            .accessibilityHidden(true)
+            .background(fill, in: FoldShape(radius: 7))
     }
 
-    private var engineIconInk: Color {
-        switch theme {
-        case .comic: style.ink
-        case .blueprint: style.muted
-        default: style.accent
-        }
-    }
-
-    private var engineIconShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: engineIconRadius)
-    }
-
-    private var engineIconRadius: CGFloat {
-        switch theme {
-        case .native: 11
-        case .paper: 5
-        case .graphite: 3
-        case .comic: 1
-        case .pixel: 0
-        case .geometry: 5
-        case .collage: 2
-        case .blueprint: 1
-        case .deco: 11
-        }
-    }
 
     @ViewBuilder private func result(_ run: TranslationRun) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -744,7 +605,7 @@ private struct NativeTranslationEngineCard: View {
                 Button {
                     translation.translate(entry.id)
                 } label: {
-                    Label("重试", systemImage: "arrow.clockwise")
+                    Label { Text("重试") } icon: { FoldIcon("arrow.clockwise") }
                 }
                 .buttonStyle(TranslationControlButtonStyle())
             case .success(let output):
@@ -752,7 +613,7 @@ private struct NativeTranslationEngineCard: View {
                     dictionaryView(dictionary)
                 } else {
                     Text(output.text)
-                        .font(.system(size: 13))
+                        .font(.system(size: 16)).lineSpacing(6)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .padding(.bottom, 8)
@@ -769,14 +630,17 @@ private struct NativeTranslationEngineCard: View {
                     Button {
                         translation.copy(entry.id)
                     } label: {
-                        Label(model.copiedEngines.contains(entry.id) ? "已复制" : "复制译文",
-                              systemImage: model.copiedEngines.contains(entry.id) ? "checkmark" : "doc.on.doc")
+                        let copied = model.copiedEngines.contains(entry.id)
+                        HStack {
+                            FoldIcon(copied ? "checkmark" : "doc.on.doc").foregroundStyle(theme.highlight)
+                            Text(copied ? "已复制" : "复制译文")
+                        }
                     }
-                    .buttonStyle(TranslationControlButtonStyle())
+                    .buttonStyle(WorkspaceControlStyle(primary: true))
                     Button {
                         translation.translate(entry.id)
                     } label: {
-                        Label("重新翻译", systemImage: "arrow.clockwise")
+                        Label { Text("重新翻译") } icon: { FoldIcon("arrow.clockwise") }
                     }
                     .buttonStyle(TranslationControlButtonStyle())
                 }
@@ -788,11 +652,6 @@ private struct NativeTranslationEngineCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) {
             Rectangle().fill(dividerColor).frame(height: 1)
-        }
-        .overlay(alignment: .leading) {
-            if theme == .paper {
-                Rectangle().fill(style.line).frame(width: 2)
-            }
         }
     }
 
@@ -870,35 +729,15 @@ private struct TranslationControlButtonStyle: ButtonStyle {
 
     private var active: Bool { prominent || selected }
     private var onAccent: Color { theme.palette.map { Color(nsColor: $0.onAccent) } ?? .white }
-    private var radius: CGFloat {
-        switch theme {
-        case .native: 999
-        case .paper: 2
-        case .graphite: 4
-        case .comic: 1
-        case .pixel: 0
-        case .geometry: 0
-        case .collage: 2
-        case .blueprint: 1
-        case .deco: 1
-        }
-    }
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius) }
-    private var borderColor: Color {
-        if active { return theme.accent }
-        if [.comic, .geometry].contains(theme) { return theme.ink }
-        if theme == .deco { return theme.line }
-        return theme.line
-    }
-    private var borderWidth: CGFloat {
-        theme == .deco ? 2 : 1
-    }
+    private var shape: FoldShape { FoldShape() }
+    private var borderColor: Color { active ? theme.brand : theme.line }
+
 
     func makeBody(configuration: Configuration) -> some View {
-        let background: Color = active ? theme.accent : (hovered || configuration.isPressed ? theme.selection : theme.canvas)
+        let background: Color = active ? theme.brand : (hovered || configuration.isPressed ? theme.selection : theme.canvas)
         return configuration.label
             .font(.system(size: 12,
-                          weight: active || theme == .comic ? .semibold : .medium,
+                          weight: active ? .semibold : .medium,
                           design: mono ? .monospaced : .default))
             .lineLimit(mono ? nil : 1)
             .foregroundStyle(active ? onAccent : theme.ink)
@@ -908,15 +747,7 @@ private struct TranslationControlButtonStyle: ButtonStyle {
                    alignment: kind == .select ? .leading : .center)
             .background(background, in: shape)
             .overlay {
-                shape.strokeBorder(borderColor,
-                                   style: StrokeStyle(lineWidth: borderWidth,
-                                                      dash: theme == .blueprint ? [3, 2] : []))
-            }
-            .overlay {
-                if theme == .comic || theme == .collage {
-                    shape.strokeBorder(theme == .comic ? theme.ink : Color(nsColor: WorkspaceTheme.Palette.color(0xbca686)),
-                                       lineWidth: 1).offset(x: 1.5, y: 1.5)
-                }
+                shape.strokeBorder(borderColor, lineWidth: 1)
             }
             .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.54)
@@ -1026,7 +857,7 @@ struct NativeTranslationSourceEditor: NSViewRepresentable {
                    placeholderColor: NSColor, force: Bool) {
             guard let textView else { return }
             textView.textColor = ink
-            textView.font = .systemFont(ofSize: 13)
+            textView.font = .systemFont(ofSize: 16)
             textView.insertionPointColor = accent
             if let themed = textView as? NativeTranslationTextView {
                 themed.placeholderColor = placeholderColor

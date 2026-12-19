@@ -17,6 +17,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     var trashSelection: UUID?
     var checkedTrashIDs = Set<UUID>()
     var pendingPurge: Set<UUID>?
+    @ObservationIgnored weak var searchField: QuickInput.Field?
     @ObservationIgnored weak var titleField: QuickInput.Field?
     @ObservationIgnored weak var editor: NoteTextView?
     @ObservationIgnored weak var listScroll: NSScrollView?
@@ -25,7 +26,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     private var observation: ViewObservation?
 
     static let railGroups: [(label: String?, filters: [LibraryFilter])] = [
-        ("快捷访问", [.all, .favorites]),
+        (nil, [.all, .favorites]),
         ("内容类型", [.text, .images, .files, .notes]),
         (nil, [.trash]),
     ]
@@ -34,21 +35,20 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         self.controller = controller
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1110, height: 594),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         super.init()
         window.title = "ZaFe"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        window.configureFoldTitlebar()
         window.isMovableByWindowBackground = true
         window.collectionBehavior.insert(.moveToActiveSpace)
         window.minSize = NSSize(width: 900, height: 520)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.nextResponder = controller
-        window.backgroundColor = chromeColor(for: controller.settings.workspaceTheme)
+        applyTheme(controller.settings.workspaceTheme)
         window.center()
         install()
     }
@@ -73,13 +73,6 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         observation?.start()
     }
 
-    private func chromeColor(for theme: WorkspaceTheme) -> NSColor {
-        if theme == .native {
-            return NSColor(srgbRed: 244 / 255, green: 245 / 255, blue: 249 / 255, alpha: 1)
-        }
-        return theme.palette?.surface ?? .windowBackgroundColor
-    }
-
     // MARK: - LibraryWindowHost
 
     var isEditingText: Bool { false } // AppController checks the native first responder.
@@ -101,8 +94,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     }
 
     func applyTheme(_ theme: WorkspaceTheme) {
-        theme.apply(to: window, opaque: true)
-        window.backgroundColor = theme.palette?.canvas ?? .windowBackgroundColor
+        theme.applyShell(to: window, glass: controller.settings.liquidGlassEnabled)
     }
 
     func flushForTermination() async -> Bool { finishEditing() }
@@ -424,45 +416,6 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         }
     }
 
-    // MARK: - Appearance menu
-
-    func showAppearanceMenu() {
-        let menu = NSMenu()
-        let themeItem = NSMenuItem(title: "窗口主题", action: nil, keyEquivalent: "")
-        let themeMenu = NSMenu()
-        for theme in WorkspaceTheme.allCases {
-            let item = NSMenuItem(title: theme.title, action: #selector(selectTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = theme.rawValue
-            item.state = controller.settings.workspaceTheme == theme ? .on : .off
-            themeMenu.addItem(item)
-        }
-        themeItem.submenu = themeMenu
-        menu.addItem(themeItem)
-
-        let layoutItem = NSMenuItem(title: "内容库布局", action: nil, keyEquivalent: "")
-        let layoutMenu = NSMenu()
-        for layout in WorkspaceLayout.allCases {
-            let item = NSMenuItem(title: layout.title, action: #selector(selectLayout(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = layout.rawValue
-            item.state = controller.settings.workspaceLayout == layout ? .on : .off
-            layoutMenu.addItem(item)
-        }
-        layoutItem.submenu = layoutMenu
-        menu.addItem(layoutItem)
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    @objc private func selectTheme(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let theme = WorkspaceTheme(rawValue: raw) else { return }
-        controller.changeWorkspaceTheme(theme)
-    }
-
-    @objc private func selectLayout(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let layout = WorkspaceLayout(rawValue: raw) else { return }
-        controller.changeWorkspaceLayout(layout)
-    }
 }
 
 // MARK: - View
@@ -483,25 +436,25 @@ struct NativeLibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
             GeometryReader { proxy in
-                let layout = controller.settings.workspaceLayout
-                let widths = paneWidths(total: proxy.size.width, layout: layout)
+                let visible = controller.settings.sidebarVisible
+                let remaining = proxy.size.width - (visible ? 191 : 14)
                 HStack(spacing: 0) {
-                    if layout == .columns {
-                        rail.frame(width: widths.rail).overlay(alignment: .trailing) { divider }
+                    if visible { rail.frame(width: 184) }
+                    HStack(spacing: 0) {
+                        listPane(collapsed: !visible)
+                            .frame(width: max(285, remaining * (visible ? 0.32 : 0.36)))
+                            .overlay(alignment: .trailing) { divider }
+                        detailPane.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    listPane(layout: layout)
-                        .frame(width: widths.list)
-                        .overlay(alignment: .trailing) { divider }
-                    detailPane
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 15))
+                    .padding([.vertical, .trailing], 7).padding(.leading, visible ? 0 : 7)
                 }
             }
-            statusBar
+            if controller.clipboard.state != .running || controller.store.notice != nil { statusBar }
         }
         .font(.system(size: 13)).foregroundStyle(style.ink)
-        .background(style.canvas)
+        .foldShell(theme, glass: controller.settings.liquidGlassEnabled && !reduceTransparency)
         .workspaceTheme(theme)
         .ignoresSafeArea()
         .alert("确认删除所选记录？", isPresented: Binding(
@@ -522,35 +475,27 @@ struct NativeLibraryView: View {
         Rectangle().fill(style.line).frame(width: 1).allowsHitTesting(false)
     }
 
-    private func paneWidths(total: CGFloat, layout: WorkspaceLayout) -> (rail: CGFloat, list: CGFloat) {
-        if layout == .dual {
-            let listRatio: CGFloat = total < 1050 ? 0.78 : 0.72
-            return (0, total * listRatio / (listRatio + 1.3))
-        }
-        let rail: CGFloat = total < 1050 ? 138 : 150
-        let remaining = max(0, total - rail)
-        let listRatio: CGFloat = total < 1050 ? 0.82 : 0.83
-        return (rail, remaining * listRatio / (listRatio + 1.15))
-    }
-
     private var header: some View {
-        HStack(spacing: 11) {
-            Label("ZaFe · 内容库", systemImage: "square.stack.3d.up").bold()
-                .frame(maxWidth: .infinity, alignment: .leading).frame(height: 49)
-                .contentShape(Rectangle()).gesture(WindowDragGesture())
-            if controller.clipboard.state == .running {
-                Circle().fill(Color(nsColor: .systemGreen)).frame(width: 7, height: 7)
-                    .accessibilityLabel("剪贴板记录中")
+        HStack(spacing: 6) {
+            Button { controller.setSidebarVisible(!controller.settings.sidebarVisible) } label: {
+                FoldIcon("sidebar.left")
             }
-            style.tool("bolt", label: "快捷面板") { controller.toggleQuickPanel() }
-            style.tool("plus", label: "添加文件") { controller.chooseFiles(origin: .manager) }
-            style.tool("note.text", label: "新建便签") { controller.newNote(origin: .manager) }
-            style.tool("slider.horizontal.3", label: "外观与布局") { model.showAppearanceMenu() }
-            style.tool("gearshape", label: "设置") { controller.showSettings() }
+            .buttonStyle(WorkspaceControlStyle())
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            .help(controller.settings.sidebarVisible ? "收起边栏" : "展开边栏")
+            .accessibilityLabel("切换边栏")
+            Text(NativeLibraryController.filterLabel(model.currentFilter))
+                .font(theme.titleFont(18)).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle()).gesture(WindowDragGesture())
+            if !controller.settings.sidebarVisible {
+                style.tool("gearshape", label: "设置") { controller.showSettings() }
+            }
+            style.tool("plus", label: "新建便签") { controller.newNote(origin: .manager) }
         }
-        .foregroundStyle(theme == .native ? style.ink : theme.chromeInk)
-        .padding(.horizontal, 13).frame(height: 49).background(style.chrome)
-        .overlay(alignment: .bottom) { Rectangle().fill(style.line).frame(height: 1) }
+        // When collapsed the first list control must clear the zoom button.
+        .padding(.leading, controller.settings.sidebarVisible ? 16 : 92)
+        .padding(.trailing, 16).frame(height: 61)
         .alert("彻底删除？此操作无法恢复。", isPresented: Binding(
             get: { model.pendingPurge != nil },
             set: { if !$0 { model.pendingPurge = nil } }
@@ -563,72 +508,63 @@ struct NativeLibraryView: View {
     }
 
     private var rail: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(NativeLibraryController.railGroups.enumerated()), id: \.offset) { _, group in
-                    if let label = group.label {
-                        Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(style.muted)
-                            .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 8)
-                    }
-                    ForEach(group.filters) { filter in
-                        let selected = filter == model.currentFilter
-                        Button { model.setFilter(filter) } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: filter.symbol).frame(width: 16)
-                                Text(NativeLibraryController.filterLabel(filter)).lineLimit(1).minimumScaleFactor(0.85)
-                                Spacer(minLength: 0)
-                                Text("\(model.count(for: filter))").font(.system(size: 11)).foregroundStyle(style.muted).fixedSize()
-                            }
-                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? style.accent : style.ink)
-                            .padding(.horizontal, 8).frame(height: 30)
-                            .background(selected ? theme.selection : .clear, in: RoundedRectangle(cornerRadius: 6))
-                            .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 4) {
+            FoldBrand().padding(.leading, 19).padding(.top, FoldBrand.topInset)
+                .gesture(WindowDragGesture())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(NativeLibraryController.railGroups.enumerated()), id: \.offset) { _, group in
+                        if let label = group.label {
+                            Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(style.muted)
+                                .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 8)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        ForEach(group.filters) { filter in
+                            let selected = filter == model.currentFilter
+                            Button { model.setFilter(filter) } label: {
+                                HStack(spacing: 5) {
+                                    FoldIcon(filter.symbol).foregroundStyle(selected ? theme.highlight : style.ink)
+                                    Text(NativeLibraryController.filterLabel(filter)).lineLimit(1).minimumScaleFactor(0.85)
+                                    Spacer(minLength: 0)
+                                    Text("\(model.count(for: filter))").font(.custom("Menlo", size: 12)).foregroundStyle(selected ? theme.onBrand : style.muted).fixedSize()
+                                }
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(selected ? theme.onBrand : style.ink)
+                                .padding(.horizontal, 12).frame(height: 41)
+                                .background(selected ? theme.brand : .clear, in: FoldShape())
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
                     }
                 }
+                .padding(.horizontal, 13).padding(.top, 8).padding(.bottom, 10)
             }
-            .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 10)
+            HStack {
+                Button { controller.showSettings() } label: {
+                    HStack { FoldIcon("gearshape"); Text("设置") }
+                }.buttonStyle(WorkspaceControlStyle())
+                Spacer()
+                style.tool("bolt", label: "快捷面板") { controller.toggleQuickPanel() }
+                style.tool("folder", label: "添加文件") { controller.chooseFiles(origin: .manager) }
+            }.padding(.horizontal, 12).padding(.bottom, 12)
         }
-        .background(theme.rail)
     }
 
-    private func listPane(layout: WorkspaceLayout) -> some View {
+    private func listPane(collapsed: Bool) -> some View {
         let filter = model.currentFilter
         let progress = !controller.mainQuery.isEmpty && controller.store.imageOCR.pending > 0
             ? " · 待识别 \(controller.store.imageOCR.pending) 张" : ""
         return VStack(spacing: 0) {
+            header
+            if collapsed {
+                style.categories(NativeLibraryController.railGroups.flatMap(\.filters),
+                    selection: Binding(get: { model.currentFilter }, set: { model.setFilter($0) }))
+                    .padding(.horizontal, 12)
+            }
             HStack(spacing: 8) {
                 style.search(model.searchPrompt, query: Binding(get: { controller.mainQuery }, set: { model.search($0) }),
                              host: model, origin: .manager)
-                if layout == .dual {
-                    Menu {
-                        ForEach(Array(NativeLibraryController.railGroups.enumerated()), id: \.offset) { _, group in
-                            Section {
-                                ForEach(group.filters) { item in
-                                    Button { model.setFilter(item) } label: {
-                                        Text(NativeLibraryController.filterLabel(item))
-                                    }
-                                }
-                            } header: {
-                                if let label = group.label { Text(label) }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(NativeLibraryController.filterLabel(filter)).lineLimit(1).minimumScaleFactor(0.85)
-                            Image(systemName: "chevron.down").font(.system(size: 10))
-                        }
-                        .font(.system(size: 12))
-                        .padding(.horizontal, 9).frame(height: 32)
-                        .background(style.canvas, in: RoundedRectangle(cornerRadius: theme.buttonRadius))
-                        .overlay { RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(style.line) }
-                    }
-                    .menuStyle(.borderlessButton).fixedSize()
-                    .accessibilityLabel("分类")
-                }
                 if filter != .trash {
                     Button {
                         let current = controller.mainOptions
@@ -636,7 +572,7 @@ struct NativeLibraryView: View {
                         draftFavorites = current.favoritesOnly
                         showScope = true
                     } label: {
-                        Image(systemName: "slider.horizontal.3").frame(width: 30, height: 30)
+                        FoldIcon("slider.horizontal.3").frame(width: 30, height: 30)
                     }
                     .buttonStyle(WorkspaceControlStyle()).accessibilityLabel("筛选").help("筛选")
                     .popover(isPresented: $showScope, arrowEdge: .bottom) {
@@ -660,18 +596,8 @@ struct NativeLibraryView: View {
                     }
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 11).padding(.bottom, 8)
+            .padding(.horizontal, 16).padding(.top, collapsed ? 10 : 0).padding(.bottom, 12)
             if filter != .trash && model.hasScope { scopeTags }
-            HStack(spacing: 7) {
-                Text(NativeLibraryController.filterLabel(filter)).font(.system(size: 11, weight: .semibold))
-                Text("\(model.rows.count) 项\(progress)").font(.system(size: 11)).foregroundStyle(style.muted)
-                Spacer()
-                if filter == .trash && !model.rows.isEmpty {
-                    Toggle("全选", isOn: Binding(get: { model.allTrashChecked }, set: { model.toggleTrashAll($0) }))
-                        .toggleStyle(.checkbox).font(.system(size: 11))
-                }
-            }
-            .padding(.horizontal, 13).frame(minHeight: 31)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: style.metrics.gap) {
@@ -683,12 +609,22 @@ struct NativeLibraryView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 7).padding(.bottom, 7)
+                    .padding(.horizontal, 9).padding(.bottom, 7)
                 }
                 .onChange(of: model.keyboardTarget) { _, id in
                     if let id { proxy.scrollTo(id) }
                 }
             }
+            HStack {
+                Text("\(model.rows.count) 条记录\(progress)")
+                Spacer()
+                if filter == .trash && !model.rows.isEmpty {
+                    Toggle("全选", isOn: Binding(get: { model.allTrashChecked }, set: { model.toggleTrashAll($0) }))
+                        .toggleStyle(.checkbox)
+                } else { Text("按时间排序") }
+            }.font(.system(size: 12)).foregroundStyle(style.muted)
+                .padding(.horizontal, 18).frame(height: 40)
+                .overlay(alignment: .top) { divider.frame(height: 1) }
         }
         .background(theme.surface)
     }
@@ -718,7 +654,7 @@ struct NativeLibraryView: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(title).lineLimit(1)
-                Image(systemName: "xmark").font(.system(size: 9))
+                FoldIcon("xmark").font(.system(size: 9))
             }
             .font(.system(size: 11)).padding(.horizontal, 6).frame(height: 24)
             .background(style.control, in: RoundedRectangle(cornerRadius: 5))
@@ -770,7 +706,7 @@ struct NativeLibraryView: View {
             }
         }
         return VStack(spacing: 8) {
-            Image(systemName: query.isEmpty ? "square.stack.3d.up" : "magnifyingglass").font(.system(size: 26)).foregroundStyle(style.muted)
+            FoldIcon(query.isEmpty ? "square.stack.3d.up" : "magnifyingglass").font(.system(size: 26)).foregroundStyle(style.muted)
                 .accessibilityHidden(true)
             Text(title).font(.system(size: 13, weight: .semibold))
             if !body.isEmpty { Text(body).font(.system(size: 11)).foregroundStyle(style.muted).multilineTextAlignment(.center) }
@@ -794,7 +730,7 @@ struct NativeLibraryView: View {
                     .id(record.id)
             } else {
                 VStack(spacing: 8) {
-                    Image(systemName: "rectangle.split.2x1").font(.system(size: 26)).foregroundStyle(style.muted)
+                    FoldIcon("rectangle.split.2x1").font(.system(size: 26)).foregroundStyle(style.muted)
                     Text("选择一条记录").font(.system(size: 13, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -829,7 +765,7 @@ struct NativeLibraryView: View {
             HStack(spacing: 9) {
                 let clipboard = controller.clipboard.state
                 if clipboard != .running {
-                    Image(systemName: "shield")
+                    FoldIcon("shield")
                     Text(clipboard == .needsConsent ? "等待剪贴板授权" : "剪贴板访问被拒绝")
                     Button(clipboard == .needsConsent ? "开启记录" : "重试") { controller.clipboard.resumeByUser() }
                         .buttonStyle(WorkspaceControlStyle()).font(.system(size: 11))
@@ -846,10 +782,9 @@ struct NativeLibraryView: View {
                         Button(action == .retrySave ? "重试保存" : "重新定位") { model.retry(notice) }
                             .buttonStyle(WorkspaceControlStyle()).font(.system(size: 11))
                     }
-                    Button("关闭提示", systemImage: "xmark") {
+                    Button {
                         if controller.store.notice?.id == notice.id { controller.store.clearNotice() }
-                    }
-                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                    } label: { FoldIcon("xmark", size: 14) }.accessibilityLabel("关闭提示").buttonStyle(.plain)
                 }
                 if clipboard == .running && controller.store.notice == nil { Spacer() }
             }
@@ -871,6 +806,7 @@ private struct LibraryRowView: View {
     let record: LibraryRecord
     let style: WorkspacePanelStyle
     @State private var thumbnail: CGImage?
+    @State private var copyHover = false
 
     var body: some View {
         let controller = model.controller
@@ -882,7 +818,7 @@ private struct LibraryRowView: View {
             if isTrash {
                 let checked = model.checkedTrashIDs.contains(record.id)
                 Button { model.toggleTrashCheck(record.id, checked: !checked) } label: {
-                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    FoldIcon(checked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 13)).foregroundStyle(checked ? style.accent : style.muted)
                         .frame(width: 22, height: 30).contentShape(Rectangle())
                 }
@@ -892,11 +828,12 @@ private struct LibraryRowView: View {
             }
             style.recordRow(record, summary: controller.store.listSummary(for: record), hit: hit,
                             selected: isSelected || isMulti, hovered: model.hovered == record.id,
-                            copyHovered: false, thumbnail: thumbnail, multi: isMulti, onCopyHover: { _ in })
+                            copyHovered: !isTrash && copyHover, copied: controller.copiedRecordID == record.id,
+                            thumbnail: thumbnail, multi: isMulti, onCopyHover: { copyHover = $0 })
                 .overlay(alignment: .leading) {
                     if isMulti { Rectangle().fill(style.accent).frame(width: 3).allowsHitTesting(false) }
                 }
-                .overlay(LibraryRowTarget(model: model, id: record.id, inset: style.metrics.height == 50 ? 7 : 8))
+                .overlay(LibraryRowTarget(model: model, id: record.id, inset: 11))
                 .onHover { inside in
                     if inside { model.hovered = record.id }
                     else if model.hovered == record.id { model.hovered = nil }
@@ -904,6 +841,9 @@ private struct LibraryRowView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { model.select(record.id) }
+                .accessibilityActions {
+                    if !isTrash { Button("复制") { model.copy(record.id) } }
+                }
                 .task(id: record.imageName) {
                     thumbnail = nil
                     guard let name = record.imageName, let url = controller.store.imageURL(for: record) else { return }
@@ -941,6 +881,12 @@ struct LibraryRowTarget: NSViewRepresentable {
             defer { start = nil }
             let point = convert(event.locationInWindow, from: nil)
             guard start != nil, visibleRect.contains(point) else { return }
+            let time = CGRect(x: bounds.maxX - row.inset - 40, y: bounds.midY - 15, width: 40, height: 30)
+            if row.model.currentFilter != .trash, time.contains(point),
+               startModifiers.intersection([.command, .control, .shift, .option]).isEmpty {
+                if event.clickCount == 1 { row.model.copy(row.id) }
+                return
+            }
             if event.clickCount >= 2, let record = row.model.active(row.id), record.kind == .files, record.deletedAt == nil {
                 row.model.controller.openFile(record)
                 return
@@ -967,7 +913,7 @@ struct LibraryRowTarget: NSViewRepresentable {
                 let items = writers.map { writer in
                     let item = NSDraggingItem(pasteboardWriter: writer)
                     item.setDraggingFrame(NSRect(origin: convert(point, from: nil), size: NSSize(width: 32, height: 32)),
-                                          contents: NSImage(systemSymbolName: record.kind.symbol, accessibilityDescription: record.kind.label))
+                                          contents: FoldIcon.image(record.kind.symbol, size: 21))
                     return item
                 }
                 beginDraggingSession(with: items, event: event, source: self)

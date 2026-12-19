@@ -329,7 +329,7 @@ private struct CaptureOCRFooterView: View {
                 .disabled(model.lineCount == 0)
                 .accessibilityLabel("复制全文")
             Button { model.onFavorite?() } label: {
-                Image(systemName: "star")
+                FoldIcon("star")
             }
             .buttonStyle(CaptureControlButtonStyle(kind: .icon))
             .disabled(model.lineCount == 0)
@@ -340,8 +340,7 @@ private struct CaptureOCRFooterView: View {
         .background(theme.surface)
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(theme == .comic || theme == .geometry ? theme.ink : theme.line)
-                .frame(height: theme == .comic || theme == .deco ? 2 : 1)
+                .fill(theme.line).frame(height: 1)
                 .allowsHitTesting(false)
         }
         .workspaceTheme(theme)

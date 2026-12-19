@@ -37,20 +37,33 @@ struct NativeLibraryEvidence {
             c.changeWorkspaceTheme(theme)
             try await capture(theme.rawValue, in: root)
         }
-        c.changeWorkspaceTheme(.graphite)
+        c.mainSelection = records[2].id
+        // Include the actual title bar, which is outside the hosting view.
+        let frameView = try #require(root.superview)
+        try await capture("window-expanded", in: frameView)
+        c.setSidebarVisible(false)
+        try await capture("window-collapsed", in: frameView)
+        c.setSidebarVisible(true)
+        c.setLiquidGlass(false)
+        for theme in [WorkspaceTheme.light, .dark] {
+            c.changeWorkspaceTheme(theme)
+            try await capture("\(theme.rawValue)-solid", in: root)
+        }
+        c.setLiquidGlass(true)
+        c.changeWorkspaceTheme(.dark)
         c.mainQuery = "refused"
         c.mainSelection = records[2].id
         try await capture("ocr", in: root)
         c.mainQuery = "无匹配项"
         c.mainSelection = nil
-        c.changeWorkspaceTheme(.comic)
+        c.changeWorkspaceTheme(.light)
         try await capture("empty", in: root)
         c.mainQuery = ""
         c.changeWorkspaceTheme(.native)
         window.setContentSize(NSSize(width: 900, height: 520))
         c.mainSelection = records[5].id
         try await capture("note", in: root)
-        c.changeWorkspaceLayout(.dual)
+        c.setSidebarVisible(false)
         c.mainSelection = records[4].id
         try await capture("missing", in: root)
         c.mainSelectedIDs = Set(records.prefix(3).map(\.id))

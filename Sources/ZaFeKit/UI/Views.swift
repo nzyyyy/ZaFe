@@ -14,85 +14,99 @@ struct RecordDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: origin == .quickPanel ? 4 : 12) {
-                Label(record.kind.label, systemImage: record.kind.symbol)
+            HStack(spacing: 5) {
+                HStack { FoldIcon(record.kind.symbol); Text(record.kind.label) }
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
                 if record.deletedAt != nil {
-                    Button("恢复", systemImage: "arrow.uturn.backward") { controller.store.restore(record) }
-                    Button(role: .destructive) { confirmPermanentDelete = true } label: { Image(systemName: "trash.slash") }
+                    Button { controller.store.restore(record) } label: { HStack { FoldIcon("arrow.uturn.backward"); Text("恢复") } }
+                    Button(role: .destructive) { confirmPermanentDelete = true } label: { FoldIcon("trash.slash") }
                         .help("彻底删除").accessibilityLabel("彻底删除")
                 } else {
                     if record.kind == .note {
-                        Button { noteEditor.insertImage() } label: { Image(systemName: "photo.badge.plus") }
+                        Button { noteEditor.insertImage() } label: { FoldIcon("photo.badge.plus") }
                             .help("插入图片").accessibilityLabel("插入图片")
                     }
                     Button {
                         guard controller.finishLibraryDraft() else { return }
                         controller.store.setFavorite(record, !record.isFavorite)
                     } label: {
-                        Image(systemName: record.isFavorite ? "star.fill" : "star")
+                        FoldIcon(record.isFavorite ? "star.fill" : "star")
                     }.help(record.isFavorite ? "取消收藏" : "收藏").accessibilityLabel(record.isFavorite ? "取消收藏" : "收藏")
                     if record.kind != .note {
-                        Button { controller.preview(record, origin: origin) } label: { Image(systemName: "eye") }
+                        Button { controller.preview(record, origin: origin) } label: { FoldIcon("eye") }
                             .help("快速查看").accessibilityLabel("快速查看")
-                        let copied = controller.copiedRecordID == record.id
-                        Button { _ = controller.copy(record) } label: {
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                .foregroundStyle(copied ? Color.accentColor : Color.secondary)
-                        }
-                        .help(copied ? "已复制" : "复制").accessibilityLabel(copied ? "已复制" : "复制")
                     }
                     if record.kind == .text {
-                        Button { controller.convertToNote(record, origin: origin) } label: { Image(systemName: "note.text") }
+                        Button { controller.convertToNote(record, origin: origin) } label: { FoldIcon("note.text") }
                             .help("转为便签并保留原记录").accessibilityLabel("转为便签")
                     }
                     if record.kind == .image {
-                        Button { controller.saveImage(record, origin: origin) } label: { Image(systemName: "square.and.arrow.down") }
+                        Button { controller.saveImage(record, origin: origin) } label: { FoldIcon("square.and.arrow.down") }
                             .help("图片另存为").accessibilityLabel("图片另存为")
                     }
                     if origin == .quickPanel, let host = controller.quickHost as? NativeQuickPanelController {
                         if record.kind == .note {
-                            Button { host.perform(.desktop, id: record.id) } label: { Image(systemName: "macwindow") }
+                            Button { host.perform(.desktop, id: record.id) } label: { FoldIcon("macwindow") }
                                 .help("放到桌面").accessibilityLabel("放到桌面")
-                            Button { host.perform(.edit, id: record.id) } label: { Image(systemName: "square.and.pencil") }
+                            Button { host.perform(.edit, id: record.id) } label: { FoldIcon("square.and.pencil") }
                                 .help("独立编辑").accessibilityLabel("独立编辑")
                         } else {
-                            Button { host.perform(.pin, id: record.id) } label: { Image(systemName: "pin") }
+                            Button { host.perform(.pin, id: record.id) } label: { FoldIcon("pin") }
                                 .help("贴到桌面").accessibilityLabel("贴到桌面")
                         }
                     } else if record.kind == .note {
-                        Button { controller.showDesktopNote(record) } label: { Image(systemName: "macwindow") }
+                        Button { controller.showDesktopNote(record) } label: { FoldIcon("macwindow") }
                             .help("放到桌面").accessibilityLabel("放到桌面")
-                        Button { controller.openNoteEditor(record) } label: { Image(systemName: "square.and.pencil") }
+                        Button { controller.openNoteEditor(record) } label: { FoldIcon("square.and.pencil") }
                             .help("独立编辑").accessibilityLabel("独立编辑")
                     } else {
                         Button {
                             do { try controller.pinRecord(record) }
                             catch { controller.store.report(error, record: record) }
-                        } label: { Image(systemName: "pin") }
+                        } label: { FoldIcon("pin") }
                             .help("贴到桌面").accessibilityLabel("贴到桌面")
                     }
-                    Button(role: .destructive) { controller.requestDeletion(of: [record], origin: origin) } label: { Image(systemName: "trash") }
-                        .help(record.deletionTitle).accessibilityLabel(record.deletionTitle)
                 }
             }.buttonStyle(WorkspaceControlStyle()).padding(.horizontal, 17).padding(.vertical, 10)
-                .background(theme == .native ? .clear : theme.surface)
-            WorkspaceDivider()
             if let deletedAt = record.deletedAt {
                 HStack {
-                    Image(systemName: "clock")
+                    FoldIcon("clock")
                     Text("保留至 \(deletedAt.addingTimeInterval(Double(HistoryLimits.trashDays) * 86_400).formatted(date: .abbreviated, time: .omitted))")
                     Spacer()
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.top, 14)
             }
             detailContent.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             WorkspaceDivider()
-            HStack {
-                Text(record.touchedAt, format: .dateTime.year().month().day().hour().minute())
-                Spacer()
+            HStack(spacing: 8) {
+                if record.deletedAt == nil {
+                    Button(role: .destructive) { controller.requestDeletion(of: [record], origin: origin) } label: {
+                        FoldIcon("trash")
+                    }.buttonStyle(WorkspaceControlStyle()).help(record.deletionTitle).accessibilityLabel(record.deletionTitle)
+                }
+                if record.kind != .image {
+                    Text(record.touchedAt, format: .dateTime.year().month().day().hour().minute()).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if record.kind == .image, record.deletedAt == nil {
+                    let query = origin == .quickPanel ? controller.quickQuery : controller.mainQuery
+                    if ImageOCRHit.make(record, query: query, selected: false, index: 0) == nil {
+                        ImageTextActions(record: record, controller: controller, origin: origin, index: .constant(0))
+                            .buttonStyle(WorkspaceControlStyle())
+                            .background(theme.surface, in: RoundedRectangle(cornerRadius: 9))
+                    }
+                }
                 if record.kind == .note || record.kind == .text { Text("\(record.body.count) 字") }
-            }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.vertical, 12)
+                if record.deletedAt == nil && record.kind != .note {
+                    let copied = controller.copiedRecordID == record.id
+                    Button { _ = controller.copy(record) } label: {
+                        HStack {
+                            FoldIcon(copied ? "checkmark" : "doc.on.doc").foregroundStyle(theme.highlight)
+                            Text(copied ? "已复制" : "复制")
+                        }
+                    }.buttonStyle(WorkspaceControlStyle(primary: true))
+                }
+            }.font(.system(size: 12)).foregroundStyle(theme.muted).padding(.horizontal, 20).padding(.vertical, 12)
         }
         .background(theme.canvas)
         .confirmationDialog("彻底删除？此操作无法恢复。", isPresented: $confirmPermanentDelete, titleVisibility: .visible) {
@@ -116,10 +130,6 @@ struct RecordDetailView: View {
                     }
                         .font(theme.titleFont(25)).foregroundStyle(theme.ink).textFieldStyle(.plain).disabled(record.deletedAt != nil)
                         .accessibilityLabel("便签标题")
-                    if theme == .geometry || theme == .deco {
-                        Rectangle().fill(theme.accent).frame(width: 32, height: theme == .geometry ? 4 : 1)
-                            .accessibilityHidden(true)
-                    }
                     RichNoteEditor(record: record, controller: controller, origin: origin, editor: noteEditor,
                                    onEditor: inputHost.map { host in { [weak host] textView in host?.editor = textView } })
                         .accessibilityLabel("便签正文")
@@ -129,20 +139,21 @@ struct RecordDetailView: View {
             }
         case .text:
             ScrollView {
-                Text(record.body).font(.system(size: 14)).lineSpacing(6).textSelection(.enabled)
+                Text(record.body).font(.system(size: 16)).lineSpacing(6).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
             }
         case .image:
-            ImageDetailView(record: record, controller: controller, origin: origin)
+            ImageDetailView(record: record, controller: controller, origin: origin).padding(.horizontal, origin == .manager ? 26 : 12)
         case .files:
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     ForEach(record.references) { reference in fileCard(reference) }
                     if record.deletedAt == nil {
                         HStack(spacing: 12) {
-                            Button("打开", systemImage: "arrow.up.forward.app") { controller.openFile(record) }
-                                .buttonStyle(.borderedProminent).tint(.primary)
-                            Button("快速查看", systemImage: "eye") { controller.preview(record, origin: origin) }.buttonStyle(.bordered)
+                            Button { controller.openFile(record) } label: { HStack { FoldIcon("arrow.up.right"); Text("打开") } }
+                                .buttonStyle(WorkspaceControlStyle(primary: true))
+                            Button { controller.preview(record, origin: origin) } label: { HStack { FoldIcon("eye"); Text("快速查看") } }
+                                .buttonStyle(WorkspaceControlStyle())
                         }
                         HStack(spacing: 16) {
                             Button("Finder 定位") { controller.revealFile(record) }
@@ -174,7 +185,7 @@ struct RecordDetailView: View {
             Text(reference.path).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if !available {
-                Label("找不到文件或暂时无法访问", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
+                Label { Text("找不到文件或暂时无法访问") } icon: { FoldIcon("exclamationmark.circle") }.font(.caption).foregroundStyle(.orange)
             }
             if record.deletedAt == nil {
                 Button(available ? "更改关联…" : "重新定位…") { controller.relocate(record, reference: reference) }
@@ -184,13 +195,6 @@ struct RecordDetailView: View {
         .padding(12)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.buttonRadius))
         .overlay { RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.line).allowsHitTesting(false) }
-        .overlay(alignment: .topLeading) {
-            if theme == .collage {
-                Rectangle().fill(Color(nsColor: WorkspaceTheme.Palette.color(0xebd081)))
-                    .frame(width: 38, height: 10).rotationEffect(.degrees(-7)).offset(x: 13, y: -4)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
-        }
     }
 }
 
@@ -450,7 +454,6 @@ final class NoteTextView: NSTextView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if workspaceTheme == .paper { drawPaperLines(in: dirtyRect) }
         super.draw(dirtyRect)
         for (attachment, range) in attachmentItems() {
             let id = attachment.metadata.id
@@ -471,25 +474,6 @@ final class NoteTextView: NSTextView {
         }
     }
 
-    private func drawPaperLines(in dirtyRect: NSRect) {
-        guard let layoutManager, let textContainer, let color = workspaceTheme.palette?.line else { return }
-        let origin = textContainerOrigin
-        let endX = bounds.maxX - origin.x
-        let glyphs = layoutManager.glyphRange(forBoundingRect: dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
-        let rules = NSBezierPath()
-        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, _, _ in
-            // Draw at the TextKit line boundary in document coordinates, including lines containing attachments.
-            let y = origin.y + fragment.maxY - 0.5
-            if y >= dirtyRect.minY && y <= dirtyRect.maxY {
-                rules.move(to: CGPoint(x: origin.x, y: y))
-                rules.line(to: CGPoint(x: endX, y: y))
-            }
-        }
-        color.setStroke()
-        rules.lineWidth = 0.55
-        rules.stroke()
-    }
-
     func reloadFromRecord() {
         isLayingOut = true
         documentLoadFailed = false
@@ -501,7 +485,7 @@ final class NoteTextView: NSTextView {
                 let document = try NoteDocument.decode(data)
                 content.setAttributedString(NoteDocument.attributedString(for: document, availableWidth: availableWidth) { metadata in
                     if let url = try? store.noteAttachmentURL(for: record, image: metadata), let image = NSImage(contentsOf: url) { return image }
-                    return NSImage(systemSymbolName: "photo", accessibilityDescription: "找不到图片")
+                    return FoldIcon.image("photo", size: 24)
                 })
             } catch {
                 store.notify(error.localizedDescription)

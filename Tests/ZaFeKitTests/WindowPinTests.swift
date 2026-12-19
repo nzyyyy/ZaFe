@@ -79,26 +79,26 @@ struct WindowPinTests {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = WindowPinPickerModel(theme: .collage, defaults: defaults)
+        let model = WindowPinPickerModel(theme: .light, defaults: defaults)
         #expect(!model.showOtherDesktops)
         model.showOtherDesktops = true
         #expect(model.revision == 1)
-        let reopened = WindowPinPickerModel(theme: .collage, defaults: defaults)
+        let reopened = WindowPinPickerModel(theme: .light, defaults: defaults)
         #expect(reopened.showOtherDesktops)
         reopened.showOtherDesktops = false
-        #expect(!WindowPinPickerModel(theme: .collage, defaults: defaults).showOtherDesktops)
+        #expect(!WindowPinPickerModel(theme: .light, defaults: defaults).showOtherDesktops)
     }
 
     @Test func pickerUsesNormalWindowLevelAndCanMove() {
         _ = NSApplication.shared
-        let picker = WindowPinPicker(theme: .collage) { _ in }
+        let picker = WindowPinPicker(theme: .light) { _ in }
         defer { picker.close() }
         #expect(picker.level == .normal)
         #expect(picker.isMovable)
     }
 
     @Test func gridNavigationClampsPartialRowsAndResetsWhenFiltering() {
-        let model = WindowPinPickerModel(theme: .collage)
+        let model = WindowPinPickerModel(theme: .light)
         model.move(124, count: 7)
         model.move(125, count: 7)
         #expect(model.index == 4)

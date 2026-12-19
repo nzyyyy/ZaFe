@@ -24,8 +24,7 @@ final class PinChromeView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setAccessibilityElement(false)
-        headingIcon.image = NSImage(systemSymbolName: "pin", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
+        headingIcon.image = FoldIcon.image("pin", size: 13)
         headingIcon.image?.isTemplate = true
         headingIcon.imageScaling = .scaleProportionallyUpOrDown
         headingIcon.setAccessibilityElement(false)
@@ -84,13 +83,9 @@ final class PinChromeView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func applyTheme() {
-        headingLabel.font = theme == .pixel || theme == .blueprint
-            ? .monospacedSystemFont(ofSize: 13, weight: .bold)
-            : .systemFont(ofSize: 13, weight: .bold)
+        headingLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         headingLabel.textColor = theme.nsChromeInk
-        sourceLabel.font = theme == .pixel || theme == .blueprint
-            ? .monospacedSystemFont(ofSize: 12, weight: .semibold)
-            : .systemFont(ofSize: 12, weight: .semibold)
+        sourceLabel.font = .systemFont(ofSize: 12, weight: .medium)
         sourceLabel.textColor = theme.nsChromeInk
         headingIcon.contentTintColor = theme.nsChromeInk
         menuButton.workspaceTheme = theme
@@ -186,27 +181,6 @@ final class PinChromeView: NSView {
                       width: max(0, bounds.width - 2 * border), height: 49)
     }
 
-    private var borderColor: NSColor {
-        switch theme {
-        case .native: NSColor.white.withAlphaComponent(0.78)
-        case .comic, .geometry: theme.nsInk
-        case .pixel: WorkspaceTheme.Palette.color(0xa789e4)
-        case .collage: WorkspaceTheme.Palette.color(0x5a4d42)
-        case .blueprint: WorkspaceTheme.Palette.color(0x9cc0e0)
-        case .deco: WorkspaceTheme.Palette.color(0xad955a)
-        case .paper, .graphite: theme.nsLine
-        }
-    }
-
-    private var separatorColor: NSColor {
-        switch theme {
-        case .comic, .geometry: theme.nsInk
-        case .pixel: WorkspaceTheme.Palette.color(0xa789e4)
-        case .blueprint: WorkspaceTheme.Palette.color(0x8bb0d4)
-        case .deco: WorkspaceTheme.Palette.color(0xad955a)
-        default: theme.nsLine
-        }
-    }
 
     override func draw(_ dirtyRect: NSRect) {
         let border = theme.frameBorderWidth
@@ -214,27 +188,12 @@ final class PinChromeView: NSView {
         guard header.width > 0, header.height > 0 else { return }
         theme.nsChrome.setFill()
         header.fill()
-        separatorColor.setFill()
-        if theme == .deco {
-            NSRect(x: header.minX, y: header.minY, width: header.width, height: 1).fill()
-            NSRect(x: header.minX, y: header.minY + 2, width: header.width, height: 1).fill()
-        } else {
-            let height: CGFloat = theme == .comic || theme == .pixel || theme == .geometry ? 2 : 1
-            NSRect(x: header.minX, y: header.minY, width: header.width, height: height).fill()
-        }
-        borderColor.setStroke()
-        if theme == .deco {
-            for inset in [CGFloat(0.5), 2.5] {
-                let path = NSBezierPath(rect: bounds.insetBy(dx: inset, dy: inset))
-                path.lineWidth = 1
-                path.stroke()
-            }
-        } else {
-            let path = NSBezierPath(rect: bounds.insetBy(dx: border / 2, dy: border / 2))
-            path.lineWidth = border
-            if theme == .collage || theme == .blueprint { path.setLineDash([3, 3], count: 2, phase: 0) }
-            path.stroke()
-        }
+        theme.nsLine.setFill()
+        NSRect(x: header.minX, y: header.minY, width: header.width, height: 1).fill()
+        theme.nsLine.setStroke()
+        let path = NSBezierPath(rect: bounds.insetBy(dx: border / 2, dy: border / 2))
+        path.lineWidth = border
+        path.stroke()
     }
 }
 
@@ -247,8 +206,7 @@ private final class PinChromeButton: NSButton {
 
     func configure(symbol: String, label: String, action: @escaping () -> Void) {
         title = ""
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
+        image = FoldIcon.image(symbol, size: 13)
         image?.isTemplate = true
         imagePosition = .imageOnly
         imageScaling = .scaleNone

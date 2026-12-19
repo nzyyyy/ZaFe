@@ -133,7 +133,7 @@ struct QuickRowTarget: NSViewRepresentable {
                 let items = writers.map { writer in
                     let item = NSDraggingItem(pasteboardWriter: writer)
                     item.setDraggingFrame(NSRect(origin: convert(point, from: nil), size: NSSize(width: 32, height: 32)),
-                                          contents: NSImage(systemSymbolName: record.kind.symbol, accessibilityDescription: record.kind.label))
+                                          contents: FoldIcon.image(record.kind.symbol, size: 21))
                     return item
                 }
                 beginDraggingSession(with: items, event: event, source: self)

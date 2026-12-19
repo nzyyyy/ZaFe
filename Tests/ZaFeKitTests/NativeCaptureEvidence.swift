@@ -52,12 +52,12 @@ struct NativeCaptureEvidence {
             try await capture(.playback, theme, playback)
             let pin = PinChromeView(frame: CGRect(x: 0, y: 0, width: 305, height: 210))
             pin.update(theme: theme, passesMouse: false, live: false, appName: "", sourceTitle: "", iconPNG: "")
-            try await capture(.pin, theme, pin, suffix: theme == .comic ? "-image" : "")
+            try await capture(.pin, theme, pin, suffix: theme == .light ? "-image" : "")
         }
         let pin = PinChromeView(frame: CGRect(x: 0, y: 0, width: 305, height: 210))
         let png = try samplePNG().base64EncodedString()
-        pin.update(theme: .comic, passesMouse: true, live: true, appName: "Example", sourceTitle: "", iconPNG: png)
-        try await capture(.pin, .comic, pin)
+        pin.update(theme: .light, passesMouse: true, live: true, appName: "Example", sourceTitle: "", iconPNG: png)
+        try await capture(.pin, .light, pin)
     }
 
     private func capture(_ surface: Surface, _ theme: WorkspaceTheme,

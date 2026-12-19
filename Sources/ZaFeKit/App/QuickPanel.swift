@@ -2,12 +2,11 @@ import AppKit
 
 final class QuickPanel: NSPanel {
     static let minimumSize = NSSize(width: 380, height: 400)
-    nonisolated static let cornerRadius: CGFloat = 12
+    nonisolated static let cornerRadius: CGFloat = 21
     static let frameKey = "quickPanelFrame"
-    var glassView: NSGlassEffectView?
 
     static func makeWindow() -> QuickPanel {
-        let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 466, height: 590),
+        let window = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 490, height: 586),
                                 styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
         window.title = "ZaFe"
         window.titleVisibility = .hidden
@@ -30,7 +29,6 @@ final class QuickPanel: NSPanel {
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
         theme.apply(to: self)
         contentView?.layer?.cornerRadius = theme.panelRadius
-        glassView?.cornerRadius = theme.panelRadius
     }
 
     static func savedFrame(in defaults: UserDefaults) -> NSRect? {

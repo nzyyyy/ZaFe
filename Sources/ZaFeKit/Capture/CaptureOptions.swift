@@ -78,7 +78,7 @@ final class CaptureOptions: NSViewController {
 
     private func applyTheme() {
         let theme = workspaceTheme
-        view.appearance = (theme.appearanceName ?? (inspector ? .darkAqua : nil)).flatMap(NSAppearance.init(named:))
+        view.appearance = theme.appearanceName.flatMap(NSAppearance.init(named:))
         view.wantsLayer = true
         if inspector, let scroll = view as? NSScrollView {
             scroll.backgroundColor = theme.palette?.canvas ?? WorkspaceTheme.Palette.color(0x25272d)

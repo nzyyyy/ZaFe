@@ -277,22 +277,42 @@ struct SettingsPreferenceTests {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)
         #expect(settings.workspaceTheme == .native)
-        #expect(settings.workspaceLayout == .columns)
-        for layout in WorkspaceLayout.allCases {
-            settings.workspaceLayout = layout
+        #expect(settings.sidebarVisible)
+        #expect(settings.liquidGlassEnabled)
+        for visible in [false, true] {
+            settings.sidebarVisible = visible
             for theme in WorkspaceTheme.allCases {
                 settings.workspaceTheme = theme
-                let restored = AppSettings(defaults: defaults)
-                #expect(restored.workspaceLayout == layout)
-                #expect(restored.workspaceTheme == theme)
+                for glass in [false, true] {
+                    settings.liquidGlassEnabled = glass
+                    let restored = AppSettings(defaults: defaults)
+                    #expect(restored.sidebarVisible == visible)
+                    #expect(restored.workspaceTheme == theme)
+                    #expect(restored.liquidGlassEnabled == glass)
+                }
             }
         }
-        defaults.set("unrecognized", forKey: "workspaceTheme")
-        defaults.set("stack", forKey: "workspaceLayout")
-        #expect(AppSettings(defaults: defaults).workspaceLayout == .columns)
-        defaults.set("unknown-layout", forKey: "workspaceLayout")
-        #expect(AppSettings(defaults: defaults).workspaceTheme == .native)
-        #expect(AppSettings(defaults: defaults).workspaceLayout == .columns)
+    }
+
+    @Test func foldMigratesOldPreferencesWithoutOverwritingThem() {
+        for (mode, values) in [(WorkspaceTheme.light, ["paper", "comic", "geometry", "collage"]),
+                               (.dark, ["graphite", "blueprint", "pixel", "deco"]),
+                               (.native, ["native", "unknown"])] {
+            for value in values {
+                let defaults = MemoryDefaults()
+                defaults.set(value, forKey: "workspaceTheme")
+                defaults.set("dual", forKey: "workspaceLayout")
+                let settings = AppSettings(defaults: defaults)
+                #expect(settings.workspaceTheme == mode)
+                #expect(!settings.sidebarVisible)
+                settings.sidebarVisible = true
+                settings.workspaceTheme = .native
+                let restored = AppSettings(defaults: defaults)
+                #expect(restored.sidebarVisible)
+                #expect(restored.workspaceTheme == .native)
+                #expect(defaults.string(forKey: "workspaceTheme") == value)
+            }
+        }
     }
 
     @Test func switchingWorkspaceAppearancePreservesSelectionAndSavesNote() throws {
@@ -311,8 +331,8 @@ struct SettingsPreferenceTests {
         controller.quickSelection = another.id
         store.updateNote(note, title: "样例", body: "保留这段编辑")
 
-        controller.changeWorkspaceLayout(.dual)
-        controller.changeWorkspaceTheme(.blueprint)
+        controller.setSidebarVisible(false)
+        controller.changeWorkspaceTheme(.dark)
 
         #expect(controller.mainFilter == .notes)
         #expect(controller.mainQuery == "样例")
@@ -320,8 +340,8 @@ struct SettingsPreferenceTests {
         #expect(controller.mainSelectedIDs == [note.id, another.id])
         #expect(controller.quickQuery == "最近")
         #expect(controller.quickSelection == another.id)
-        #expect(library.settings.workspaceLayout == .dual)
-        #expect(library.settings.workspaceTheme == .blueprint)
+        #expect(library.settings.sidebarVisible == false)
+        #expect(library.settings.workspaceTheme == .dark)
         let reloaded = try library.store(inMemory: false)
         #expect(reloaded.records.first { $0.id == note.id }?.body == "保留这段编辑")
     }

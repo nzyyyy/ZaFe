@@ -28,19 +28,19 @@ struct NativeSettingsEvidence {
 
         let scenarios: [Scenario] = [
             Scenario(label: "general", page: .general, themes: WorkspaceTheme.allCases),
-            Scenario(label: "history", page: .history, themes: [.native, .graphite]),
-            Scenario(label: "capture", page: .capture, themes: [.native, .comic]),
-            Scenario(label: "translate", page: .translate, themes: [.native, .paper]),
-            Scenario(label: "appearance", page: .appearance, themes: [.native, .deco]),
+            Scenario(label: "history", page: .history, themes: [.native, .dark]),
+            Scenario(label: "capture", page: .capture, themes: [.native, .light]),
+            Scenario(label: "translate", page: .translate, themes: [.native, .light]),
+            Scenario(label: "appearance", page: .appearance, themes: [.native, .dark]),
             Scenario(label: "annotation", page: .annotation, themes: [.native]),
-            Scenario(label: "annotation-general", page: .annotationGeneral, themes: [.native, .blueprint]),
+            Scenario(label: "annotation-general", page: .annotationGeneral, themes: [.native, .dark]),
             Scenario(label: "annotation-tools", page: .tools, themes: [.native]),
             Scenario(label: "annotation-style", page: .style, themes: [.native]),
             Scenario(label: "annotation-behavior", page: .behavior, themes: [.native]),
             Scenario(label: "annotation-palette", page: .palette, themes: [.native]),
             Scenario(label: "annotation-shortcuts", page: .shortcuts, themes: [.native]),
             Scenario(label: "engines", page: .engines, themes: WorkspaceTheme.allCases),
-            Scenario(label: "engine-detail", page: .engineDetail, themes: [.native, .graphite]),
+            Scenario(label: "engine-detail", page: .engineDetail, themes: [.native, .dark]),
         ]
 
         for scenario in scenarios {
@@ -73,7 +73,7 @@ struct NativeSettingsEvidence {
             #expect(pixels.width == Int(nativeWindow.backingScaleFactor * 620))
             #expect(pixels.height == Int(nativeWindow.backingScaleFactor * 460))
         }
-        for theme in [WorkspaceTheme.native, .graphite, .comic] {
+        for theme in [WorkspaceTheme.native, .dark, .light] {
             native.setTheme(theme)
             native.navigate(.capture)
             native.beginRecording(.screenshot)

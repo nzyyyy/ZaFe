@@ -22,6 +22,7 @@ extension NoteDetailHost {
 
 @MainActor protocol QuickSearchHost: AnyObject {
     var controller: AppController { get }
+    var searchField: QuickInput.Field? { get set }
     var currentQuery: String { get }
     func performSearch(_ query: String)
 }
@@ -54,7 +55,7 @@ struct QuickInput: NSViewRepresentable {
         field.placeholderString = prompt
         field.setAccessibilityLabel(prompt)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.font = note == nil ? .systemFont(ofSize: 13) : titleFont
+        field.font = note == nil ? .systemFont(ofSize: 14) : titleFont
         onField(field)
         if focusWhenEmpty, let note, note.title.isEmpty && note.body.isEmpty {
             DispatchQueue.main.async { [weak field] in field?.window?.makeFirstResponder(field) }

@@ -189,15 +189,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.target = self
         }
         app.addItem(.separator())
-        let appearance = NSMenu(title: "界面主题")
-        for theme in WorkspaceTheme.allCases {
-            let item = appearance.addItem(withTitle: theme.title, action: #selector(selectWorkspaceTheme(_:)), keyEquivalent: "")
-            item.representedObject = theme.rawValue
-            item.target = self
-        }
-        let appearanceItem = NSMenuItem(title: "界面主题", action: nil, keyEquivalent: "")
-        appearanceItem.submenu = appearance
-        app.addItem(appearanceItem)
         add("在 Dock 中显示", #selector(toggleDockIcon))
         add("设置…", #selector(showSettings), key: ",")
         app.addItem(.separator())
@@ -223,10 +214,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if menuItem.action == #selector(restorePinLayout) { return controller?.captureTools.canRestorePinLayout == true }
         if menuItem.action == #selector(toggleDockIcon) {
             menuItem.state = controller?.settings.showInDock == true ? .on : .off
-        }
-        if menuItem.action == #selector(selectWorkspaceTheme(_:)) {
-            guard let controller, let raw = menuItem.representedObject as? String else { return false }
-            menuItem.state = controller.settings.workspaceTheme.rawValue == raw ? .on : .off
         }
         if menuItem.action == #selector(toggleDesktopFloatingBall) {
             guard let controller else { return false }
@@ -274,10 +261,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func toggleDockIcon() {
         controller?.settings.showInDock.toggle()
         updateDockIcon()
-    }
-    @objc private func selectWorkspaceTheme(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let theme = WorkspaceTheme(rawValue: raw) else { return }
-        controller?.changeWorkspaceTheme(theme)
     }
     @objc private func showSettings() {
         if statusMenuState != .idle {

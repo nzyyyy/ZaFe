@@ -50,7 +50,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         historyMegabytesDraft = String(settings.historyMegabytes)
         let settingsWindow = SettingsWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 548),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -58,11 +58,9 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         super.init()
         window.delegate = self
         window.title = "设置"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        window.configureFoldTitlebar()
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.moveToActiveSpace)
-        window.backgroundColor = chromeColor(for: settings.workspaceTheme)
         window.center()
 
         settingsWindow.goBack = { [weak self] in self?.goBack() ?? false }
@@ -93,13 +91,6 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         applyTheme(settings.workspaceTheme)
     }
 
-    private func chromeColor(for theme: WorkspaceTheme) -> NSColor {
-        if theme == .native {
-            return NSColor(srgbRed: 244 / 255, green: 245 / 255, blue: 249 / 255, alpha: 1)
-        }
-        return theme.palette?.surface ?? .windowBackgroundColor
-    }
-
     // MARK: - SettingsWindowHost
 
     func show(page target: SettingsPage? = nil) {
@@ -127,8 +118,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
     }
 
     func applyTheme(_ theme: WorkspaceTheme) {
-        theme.apply(to: window, opaque: true)
-        window.backgroundColor = chromeColor(for: theme)
+        theme.applyShell(to: window, glass: controller.settings.liquidGlassEnabled)
     }
 
     private func present() {
@@ -391,9 +381,6 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
 
     // MARK: - Appearance
 
-    func setLayout(_ layout: WorkspaceLayout) {
-        controller.changeWorkspaceLayout(layout)
-    }
 
     func setTheme(_ theme: WorkspaceTheme) {
         controller.changeWorkspaceTheme(theme)

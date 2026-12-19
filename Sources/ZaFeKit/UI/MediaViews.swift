@@ -24,6 +24,7 @@ struct ZoomableImageView: View {
                             }
                         }.allowsHitTesting(false)
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                     .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .center)
                     .accessibilityLabel("已保存的图片，\(image.pixelWidth) 乘 \(image.pixelHeight) 像素")
             }
@@ -34,7 +35,9 @@ struct ZoomableImageView: View {
                 let y = fit.height * zoom * box.midY - proxy.size.height / 2
                 position.scrollTo(x: max(0, x), y: max(0, y))
             }
-            .overlay(alignment: .bottom) { controls(for: image, fit: fit) }
+            .overlay(alignment: .bottom) {
+                controls(for: image, fit: fit, compact: proxy.size.width < 465)
+            }
         }
     }
 
@@ -53,13 +56,13 @@ struct ZoomableImageView: View {
         return CGSize(width: width * scale, height: height * scale)
     }
 
-    private func controls(for image: RecordImage, fit: CGSize) -> some View {
+    private func controls(for image: RecordImage, fit: CGSize, compact: Bool) -> some View {
         HStack(spacing: 8) {
-            Button { zoom = max(0.25, zoom / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
+            Button { zoom = max(0.25, zoom / 1.25) } label: { FoldIcon("minus.magnifyingglass") }
                 .disabled(zoom <= 0.25).help("缩小").accessibilityLabel("缩小图片")
             Text(zoom, format: .percent.precision(.fractionLength(0)))
                 .font(.caption).monospacedDigit().frame(minWidth: 44)
-            Button { zoom = min(8, zoom * 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
+            Button { zoom = min(8, zoom * 1.25) } label: { FoldIcon("plus.magnifyingglass") }
                 .disabled(zoom >= 8).help("放大").accessibilityLabel("放大图片")
             Divider().frame(height: 16)
             Button("适应窗口") { zoom = 1 }.font(.caption)
@@ -67,16 +70,19 @@ struct ZoomableImageView: View {
                 let scale = CGFloat(image.pixelWidth) / fit.width
                 zoom = scale
             }.font(.caption)
-            Divider().frame(height: 16)
-            Text("\(image.pixelWidth)×\(image.pixelHeight)" + (detail.isEmpty ? "" : " · " + detail))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if !compact {
+                Divider().frame(height: 16)
+                Text("\(image.pixelWidth)×\(image.pixelHeight)" + (detail.isEmpty ? "" : " · " + detail))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         .buttonStyle(WorkspaceControlStyle())
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(theme == .native ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(theme.surface),
-                    in: RoundedRectangle(cornerRadius: theme == .native ? 24 : theme.buttonRadius))
-        .overlay { RoundedRectangle(cornerRadius: theme == .native ? 24 : theme.buttonRadius).strokeBorder(theme.line).allowsHitTesting(false) }
-        .padding(12)
+        .lineLimit(1)
+        .padding(.horizontal, compact ? 4 : 12).padding(.vertical, compact ? 2 : 9)
+        .background(theme.surface,
+                    in: RoundedRectangle(cornerRadius: theme.buttonRadius))
+        .overlay { RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.line).allowsHitTesting(false) }
+        .padding(compact ? 4 : 12)
         .frame(maxWidth: .infinity)
     }
 }
@@ -96,7 +102,7 @@ struct ZoomableRecordImageView: View {
             if let loaded {
                 ZoomableImageView(image: loaded, detail: record.subtitle, zoom: $zoom, boxes: boxes)
             } else if failed {
-                ContentUnavailableView("找不到图片", systemImage: "photo.badge.exclamationmark")
+                ContentUnavailableView { Label { Text("找不到图片") } icon: { FoldIcon("photo.badge.exclamationmark", size: 28) } }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -127,47 +133,82 @@ struct ImageDetailView: View {
     let controller: AppController
     let origin: OperationOrigin
     @State private var index = 0
+    @Environment(\.workspaceTheme) private var theme
 
+    private var query: String { origin == .quickPanel ? controller.quickQuery : controller.mainQuery }
+
+    var body: some View {
+        let hit = ImageOCRHit.make(record, query: query, selected: true, index: index)
+        VStack(alignment: .leading, spacing: 4) {
+            if record.deletedAt == nil, let hit {
+                ImageTextActions(record: record, controller: controller, origin: origin, hit: hit, index: $index)
+                    .font(.caption).controlSize(.small).padding(.top, 6)
+                    .frame(maxWidth: .infinity)
+            }
+            ZoomableRecordImageView(record: record, store: controller.store, boxes: hit?.boxes ?? [])
+            if hit == nil && origin == .manager {
+                ViewThatFits(in: .vertical) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(record.displayTitle).font(theme.titleFont(18)).lineLimit(1)
+                        HStack {
+                            Text(record.touchedAt, format: .dateTime.year().month().day().hour().minute())
+                            Text(record.isClipboard ? "·　剪贴板" : "·　ZaFe")
+                            Text("·　" + record.subtitle)
+                        }.font(.system(size: 12)).foregroundStyle(theme.muted)
+                    }.padding(.vertical, 12)
+                    Text(record.displayTitle).lineLimit(1)
+                }
+            }
+        }
+        .onChange(of: record.ocrText) { index = 0 }
+        .onChange(of: query) { index = 0 }
+    }
+}
+
+struct ImageTextActions: View {
+    let record: LibraryRecord
+    let controller: AppController
+    let origin: OperationOrigin
+    var hit: ImageOCRHit?
+    @Binding var index: Int
     private var query: String { origin == .quickPanel ? controller.quickQuery : controller.mainQuery }
     private var selection: UUID? { origin == .quickPanel ? controller.quickSelection : controller.mainSelection }
 
     var body: some View {
         let query = query
         let revision = controller.store.revision
-        let hit = ImageOCRHit.make(record, query: query, selected: true, index: index)
-        VStack(spacing: 4) {
-            if record.deletedAt == nil {
-                HStack {
-                    if let hit {
-                        Button("上一处", systemImage: "chevron.up") { index = (hit.index + hit.count - 1) % hit.count }
-                            .labelStyle(.iconOnly)
-                        Text("\(hit.index + 1) / \(hit.count)").monospacedDigit()
-                        Button("下一处", systemImage: "chevron.down") { index = (hit.index + 1) % hit.count }
-                            .labelStyle(.iconOnly)
-                        Button("复制匹配行") { run("copyImageLine", query, revision, hit.index) }
-                    }
-                    if record.ocrText?.isEmpty == false {
-                        Button("查看文字") { run("viewImageText", query, revision, hit?.index ?? 0) }
-                    } else {
-                        Text(status).lineLimit(1)
-                    }
-                    if controller.store.imageOCR.isPending(record.id) {
-                        ProgressView().controlSize(.small).accessibilityLabel("正在识别")
-                    } else {
-                        Button(record.ocrStateRaw == nil ? "识别文字" : "重新识别") {
-                            if origin == .quickPanel {
-                                (controller.quickHost as? NativeQuickPanelController)?.perform(.index, id: record.id)
-                            } else {
-                                controller.store.imageOCR.enqueue(record.id, source: .manual)
-                            }
-                        }
-                    }
-                }.font(.caption).controlSize(.small).padding(.top, 6)
+        HStack {
+            if let hit {
+                Button { index = (hit.index + hit.count - 1) % hit.count } label: { FoldIcon("chevron.up", size: 14) }
+                    .accessibilityLabel("上一处")
+                Text("\(hit.index + 1) / \(hit.count)").monospacedDigit()
+                Button { index = (hit.index + 1) % hit.count } label: { FoldIcon("chevron.down", size: 14) }
+                    .accessibilityLabel("下一处")
+                Button("复制匹配行") { run("copyImageLine", query, revision, hit.index) }
             }
-            ZoomableRecordImageView(record: record, store: controller.store, boxes: hit?.boxes ?? [])
+            if record.ocrText?.isEmpty == false {
+                Button("查看文字") { run("viewImageText", query, revision, hit?.index ?? 0) }
+            } else if record.ocrStateRaw != nil {
+                Text(status).lineLimit(1).help(status)
+            }
+            if controller.store.imageOCR.isPending(record.id) {
+                ProgressView().controlSize(.small).accessibilityLabel("正在识别")
+            } else {
+                Button {
+                    if origin == .quickPanel {
+                        (controller.quickHost as? NativeQuickPanelController)?.perform(.index, id: record.id)
+                    } else {
+                        controller.store.imageOCR.enqueue(record.id, source: .manual)
+                    }
+                } label: {
+                    if hit == nil && record.ocrStateRaw == nil {
+                        HStack { FoldIcon("text.viewfinder"); Text("识别文字") }
+                    } else {
+                        Text(record.ocrStateRaw == nil ? "识别文字" : "重新识别")
+                    }
+                }
+            }
         }
-        .onChange(of: record.ocrText) { index = 0 }
-        .onChange(of: query) { index = 0 }
     }
 
     private var status: String {
@@ -218,7 +259,7 @@ struct NoteAttachmentPreview: View {
                 ZoomableImageView(image: loaded, detail: "", zoom: $zoom)
                     .workspaceTheme(settings.workspaceTheme)
             } else if failed {
-                ContentUnavailableView("找不到图片", systemImage: "photo.badge.exclamationmark")
+                ContentUnavailableView { Label { Text("找不到图片") } icon: { FoldIcon("photo.badge.exclamationmark", size: 28) } }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }

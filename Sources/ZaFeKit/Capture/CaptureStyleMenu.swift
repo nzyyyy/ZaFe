@@ -20,9 +20,13 @@ struct CaptureStylePreview {
     }
 
     func symbol(_ name: String) -> NSImage? {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
-        return image?.withSymbolConfiguration(.init(pointSize: 15, weight: .medium).applying(.init(paletteColors: [ink])))
+        guard let image = FoldIcon.image(name, size: 16) else { return nil }
+        return NSImage(size: image.size, flipped: false) { [ink] rect in
+            image.draw(in: rect)
+            ink.setFill()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
     }
 
     private func image(for option: any CaptureStyleOption) -> NSImage? {

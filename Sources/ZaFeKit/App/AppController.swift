@@ -38,7 +38,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             image.addRepresentation(representation)
         }
         guard !image.representations.isEmpty else {
-            return NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "ZaFe")
+            return FoldIcon.image("square.stack.3d.up", size: 16)
         }
         image.isTemplate = true
         image.accessibilityDescription = "ZaFe"
@@ -92,7 +92,6 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         set { selection.quickDetailID = newValue }
     }
     var isPinned = false
-    var isAdjustingPanelAppearance = false
     var pendingDeletion: DeleteRequest?
     /// 刚刚复制成功的记录，让面板在原地（行内/详情页）给出反馈，而不是只闪菜单栏图标。
     var copiedRecordID: UUID?
@@ -234,13 +233,22 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             if [36, 76].contains(event.keyCode), modifiers == .command { translation.submit(); return nil }
             return event
         }
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "f", let key = NSApp.keyWindow {
+            let host: (any QuickSearchHost)? = key === windows.mainWindow ? windows.libraryHost as? QuickSearchHost
+                : key === panel && quickDetail == nil ? quickHost as? QuickSearchHost : nil
+            if let field = host?.searchField, field.window === key {
+                field.selectText(nil)
+                return nil
+            }
+        }
         let isEditingText = responder is NSTextView || responder is NSTextField
         if NSApp.keyWindow === windows.mainWindow, windows.libraryHost?.isEditingText == true { return event }
         if NSApp.keyWindow === panel, quickHost?.isEditingText == true { return event }
         if NSApp.keyWindow === panel {
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
             if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
-               !isEditingText, !isAdjustingPanelAppearance, quickDetail == nil, let quickHost {
+               !isEditingText, quickDetail == nil, let quickHost {
                 if !event.isARepeat { quickHost.withHoveredRecord { $0.copyQuickRecord($1) } }
                 return nil
             }
@@ -249,10 +257,6 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 if let text = responder as? NoteTextView, text.isResizingImage || text.hasSelectedImage { return event }
                 panel?.makeFirstResponder(nil)
                 return nil
-            }
-            if isAdjustingPanelAppearance {
-                if event.keyCode == 53 { toggleQuickPanelAppearance(); return nil }
-                return event
             }
             if let detail = quickDetail {
                 if event.keyCode == 53 {
@@ -299,21 +303,17 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         showQuickPanel()
     }
 
-    func toggleQuickPanelAppearance() {
-        panel?.makeFirstResponder(nil)
-        isAdjustingPanelAppearance.toggle()
+    func setSidebarVisible(_ visible: Bool) {
+        guard visible != settings.sidebarVisible, store.flush() else { return }
+        settings.sidebarVisible = visible
     }
 
-    func changeWorkspaceLayout(_ layout: WorkspaceLayout) {
-        guard layout != settings.workspaceLayout else { return }
-        if windows.libraryHost != nil {
-            guard store.flush() else { return }
-            settings.workspaceLayout = layout
-            return
-        }
-        if let mainWindow = windows.mainWindow, !mainWindow.makeFirstResponder(nil) { return }
-        guard store.flush() else { return }
-        settings.workspaceLayout = layout
+    func setLiquidGlass(_ enabled: Bool) {
+        settings.liquidGlassEnabled = enabled
+        captureTools.applyWorkspaceTheme()
+        windows.libraryHost?.applyTheme(settings.workspaceTheme)
+        windows.settingsHost?.applyTheme(settings.workspaceTheme)
+        floatingBall?.applyWorkspaceTheme(settings.workspaceTheme, glass: enabled)
     }
 
     func changeWorkspaceTheme(_ theme: WorkspaceTheme) {
@@ -324,7 +324,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         panel?.applyWorkspaceTheme(theme)
         translation.applyWorkspaceTheme()
         captureTools.applyWorkspaceTheme()
-        floatingBall?.applyWorkspaceTheme(theme)
+        floatingBall?.applyWorkspaceTheme(theme, glass: settings.liquidGlassEnabled)
     }
 
     func showQuickPanel() {
@@ -379,7 +379,6 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         quickHost?.flushPendingNote()
         guard store.flush() else { return false }
         savePanelFrame()
-        isAdjustingPanelAppearance = false
         quickHost?.hide()
         if returnFocus, let previousApplication, previousApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previousApplication.activate()
@@ -435,7 +434,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     private func flashCopyConfirmation() {
         copyFeedbackTask?.cancel()
         guard let button = statusItem?.button else { return }
-        button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "已复制")
+        button.image = FoldIcon.image("checkmark", size: 16)
         copyFeedbackTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(900)) }
             catch { return }
@@ -452,7 +451,6 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             window.makeFirstResponder(nil)
             if !isPinned, store.flush() {
                 savePanelFrame()
-                isAdjustingPanelAppearance = false
                 quickHost?.hide()
             }
         }
@@ -656,7 +654,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         } else {
             if floatingBall == nil {
                 let ball = DesktopFloatingBall(defaults: settings.defaults)
-                ball.applyWorkspaceTheme(settings.workspaceTheme)
+                ball.applyWorkspaceTheme(settings.workspaceTheme, glass: settings.liquidGlassEnabled)
                 ball.onAction = { [weak self] in self?.performShortcut($0) }
                 ball.canDelayCapture = { [weak self] in self?.captureTools.isCapturing == false }
                 ball.onDrop = { [weak self] in self?.captureTools.pinDrop($0) == true }

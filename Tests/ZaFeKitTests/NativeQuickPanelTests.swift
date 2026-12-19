@@ -33,7 +33,7 @@ struct NativeQuickPanelTests {
         let row = try #require(host.rows.dropFirst(9).first)
         try #require(host.listScroll === list)
         func click(_ x: CGFloat) throws {
-            let point = list.contentView.convert(NSPoint(x: x, y: 9 * 55 + 26), to: nil)
+            let point = list.contentView.convert(NSPoint(x: x, y: 9 * 71 + 34), to: nil)
             let view = try #require(panel.contentView)
             let target = try #require(view.hitTest(point) as? QuickRowTarget.Target)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -56,7 +56,7 @@ struct NativeQuickPanelTests {
         _ = try env.store.capture(.text("滚动记录 新增"))
         c.closeQuickDetail()
         try await Task.sleep(for: .milliseconds(100))
-        #expect(list.contentView.bounds.minY == 405)
+        #expect(list.contentView.bounds.minY == 421)
         host.hovered = row.id
         host.withHoveredRecord { $0.copyQuickRecord($1) }
         #expect(env.pasteboard.string(forType: .string) == row.body)
@@ -194,19 +194,22 @@ extension NativeQuickPanelTests {
             c.changeWorkspaceTheme(theme)
             try await capture(theme.rawValue)
         }
-        c.changeWorkspaceTheme(.graphite)
+        c.changeWorkspaceTheme(.dark)
         c.quickQuery = "refused"
         try await capture("search")
         c.showQuickDetail(records[2])
         try await capture("ocr")
         c.closeQuickDetail()
         c.quickQuery = "无匹配项"
-        c.changeWorkspaceTheme(.comic)
+        c.changeWorkspaceTheme(.light)
         try await capture("empty")
         c.quickQuery = ""
         c.changeWorkspaceTheme(.native)
         panel.setContentSize(QuickPanel.minimumSize)
         try await capture("minimum")
+        c.showQuickDetail(records[2])
+        try await capture("image-minimum")
+        c.closeQuickDetail()
         c.showQuickDetail(records[5])
         try await capture("note")
     }

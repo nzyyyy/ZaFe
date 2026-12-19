@@ -20,6 +20,7 @@ final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSea
     let panel: QuickPanel
     var isPresented: Bool { panel.isVisible }
     var isEditingText: Bool { false } // AppController checks the native first responder.
+    @ObservationIgnored weak var searchField: QuickInput.Field?
     @ObservationIgnored weak var titleField: QuickInput.Field?
     @ObservationIgnored weak var editor: NoteTextView?
     var hovered: UUID?
@@ -155,11 +156,6 @@ struct NativeQuickPanel: View {
         let detail = controller.quickDetail
         VStack(spacing: 0) {
             header
-            if controller.isAdjustingPanelAppearance {
-                Picker("主题", selection: Binding(get: { theme }, set: controller.changeWorkspaceTheme)) {
-                    ForEach(WorkspaceTheme.allCases) { Text($0.title).tag($0) }
-                }.frame(width: 170).padding(6)
-            }
             ZStack {
                 // Keep the scroll view mounted, including its fractional row offset.
                 list.opacity(detail == nil ? 1 : 0).allowsHitTesting(detail == nil)
@@ -172,8 +168,9 @@ struct NativeQuickPanel: View {
             footer
         }
         .font(.system(size: 13)).foregroundStyle(style.ink)
-        .padding(style.edge).background(style.glass)
-        .overlay(RoundedRectangle(cornerRadius: theme.panelRadius).strokeBorder(style.separator, lineWidth: style.edge).allowsHitTesting(false))
+        .background(theme.canvas, in: RoundedRectangle(cornerRadius: 14))
+        .padding(style.edge)
+        .foldShell(theme, glass: controller.settings.liquidGlassEnabled && !reduceTransparency)
         .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius))
         .workspaceTheme(theme)
         .ignoresSafeArea()
@@ -192,22 +189,20 @@ struct NativeQuickPanel: View {
     private var header: some View {
         HStack(spacing: 11) {
             let detail = controller.quickDetail != nil
-            Label(detail ? "记录详情" : "快捷面板", systemImage: detail ? "note.text" : "bolt").bold()
-                .padding(.horizontal, theme == .collage ? 10 : 0).padding(.vertical, 4)
-                .background(theme == .collage ? Color(nsColor: WorkspaceTheme.Palette.color(0xdbc2ed)) : .clear)
-                .rotationEffect(.degrees(theme == .collage ? -2 : 0))
+            HStack(spacing: 9) {
+                FoldIcon(detail ? "note.text" : "bolt", size: 21)
+                Text(detail ? "记录详情" : "快捷面板").font(theme.titleFont(18))
+            }
                 .frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
                 .contentShape(Rectangle()).gesture(WindowDragGesture())
             if detail {
                 style.tool("chevron.left", label: "返回列表", action: controller.closeQuickDetail)
             }
-            style.tool("slider.horizontal.3", label: "外观", selected: controller.isAdjustingPanelAppearance, action: controller.toggleQuickPanelAppearance)
             style.tool(controller.isPinned ? "pin.fill" : "pin", label: controller.isPinned ? "取消置顶" : "置顶", selected: controller.isPinned) { controller.isPinned.toggle() }
             style.tool("rectangle.split.3x1", label: "打开内容库", action: controller.showManager)
         }
-        .foregroundStyle(theme == .native ? style.ink : theme.chromeInk)
-        .padding(.horizontal, 13).frame(height: 52 + style.edge).background(style.chrome)
-        .overlay(alignment: .bottom) { style.separator.frame(height: style.edge) }
+        .foregroundStyle(style.ink)
+        .padding(.horizontal, 18).frame(height: 60)
     }
 
     private var list: some View {
@@ -259,9 +254,9 @@ struct NativeQuickPanel: View {
                 if let action = notice.action {
                     Button(action == .retrySave ? "重试保存" : "重新定位") { model.retry(notice) }
                 }
-                Button("关闭提示", systemImage: "xmark") {
+                Button {
                     if controller.store.notice?.id == notice.id { controller.store.clearNotice() }
-                }.labelStyle(.iconOnly)
+                } label: { FoldIcon("xmark", size: 14) }.accessibilityLabel("关闭提示")
             }.font(.caption).padding(8).background(style.control)
         }
     }
@@ -269,19 +264,22 @@ struct NativeQuickPanel: View {
     private var footer: some View {
         HStack(spacing: 12) {
             if controller.quickDetail == nil {
-                Text("\(controller.quickQuery.isEmpty ? "" : "找到 ")\(model.rows.count) 项").font(.system(size: 11)).foregroundStyle(style.muted)
+                ViewThatFits(in: .horizontal) {
+                    Text("↑ ↓  选择　 ↵  查看详情　 ⌘ C  复制")
+                    Text("\(model.rows.count) 条记录")
+                }.font(.system(size: 12)).foregroundStyle(style.muted)
                 if controller.store.imageOCR.pending > 0 {
                     Button("识别中 \(controller.store.imageOCR.pending)") { controller.showSettings(imageOCR: true) }
                         .font(.caption).buttonStyle(.plain)
                 }
             }
             Spacer()
-            style.tool("plus", label: "添加文件", plain: true) { controller.chooseFiles(origin: .quickPanel) }
-            style.tool("note.text", label: "新建便签", plain: true) { controller.newNote() }
-            style.tool("gearshape", label: "设置", plain: true) { controller.showSettings() }
+            style.tool("plus", label: "添加文件") { controller.chooseFiles(origin: .quickPanel) }
+            style.tool("note.text", label: "新建便签") { controller.newNote() }
+            style.tool("gearshape", label: "设置") { controller.showSettings() }
         }
         .padding(.horizontal, 13).frame(height: 45)
-        .background(theme == .native ? style.chrome : theme.surface)
+        .background(style.chrome)
         .overlay(alignment: .top) { style.separator.frame(height: 1) }
     }
 }
@@ -299,7 +297,7 @@ private struct NativeQuickRow: View {
         style.recordRow(record, summary: controller.store.listSummary(for: record), hit: hit,
                         selected: model.keyboardID == record.id, hovered: model.hovered == record.id,
                         copyHovered: copyHover, copied: controller.copiedRecordID == record.id, thumbnail: thumbnail, onCopyHover: { copyHover = $0 })
-            .overlay(QuickRowTarget(model: model, id: record.id, inset: style.metrics.height == 50 ? 7 : 8))
+            .overlay(QuickRowTarget(model: model, id: record.id, inset: 11))
             .onHover { inside in
                 if inside { model.hovered = record.id }
                 else if model.hovered == record.id { model.hovered = nil }

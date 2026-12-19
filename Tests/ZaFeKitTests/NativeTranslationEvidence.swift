@@ -26,7 +26,7 @@ struct NativeTranslationEvidence {
 
         func capture(theme: WorkspaceTheme, label: String) async throws {
             guard full || (theme == .native && label == "input") ||
-                  (theme == .pixel && label == "dictionary") else { return }
+                  (theme == .dark && label == "dictionary") else { return }
             env.controller.changeWorkspaceTheme(theme)
             try await Task.sleep(for: .milliseconds(260))
             root.layoutSubtreeIfNeeded()
@@ -95,7 +95,7 @@ struct NativeTranslationEvidence {
             env.controller.settings.setTranslationEntry(entry.id, enabled: false)
         }
         try await Task.sleep(for: .milliseconds(80))
-        for theme in [WorkspaceTheme.native, .paper] {
+        for theme in [WorkspaceTheme.native, .light] {
             try await capture(theme: theme, label: "no-engines")
         }
         window.orderOut(nil)

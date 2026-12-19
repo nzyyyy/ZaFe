@@ -302,8 +302,9 @@ final class AppSettings {
     var hotKeyCode: UInt32 { didSet { defaults.set(Int(hotKeyCode), forKey: "hotKeyCode") } }
     var hotKeyModifiers: UInt32 { didSet { defaults.set(Int(hotKeyModifiers), forKey: "hotKeyModifiers") } }
     var hotKeyLabel: String { didSet { defaults.set(hotKeyLabel, forKey: "hotKeyLabel") } }
-    var workspaceLayout: WorkspaceLayout { didSet { defaults.set(workspaceLayout.rawValue, forKey: "workspaceLayout") } }
-    var workspaceTheme: WorkspaceTheme { didSet { defaults.set(workspaceTheme.rawValue, forKey: "workspaceTheme") } }
+    var sidebarVisible: Bool { didSet { defaults.set(sidebarVisible, forKey: "sidebarVisible") } }
+    var liquidGlassEnabled: Bool { didSet { defaults.set(liquidGlassEnabled, forKey: "liquidGlassEnabled") } }
+    var workspaceTheme: WorkspaceTheme { didSet { defaults.set(workspaceTheme.rawValue, forKey: "appearanceMode") } }
     var showInDock: Bool { didSet { defaults.set(showInDock, forKey: "showInDock") } }
     var automaticImageOCR: Bool { didSet { defaults.set(automaticImageOCR, forKey: "automaticImageOCR") } }
     var autoPinNotes: Bool { didSet { defaults.set(autoPinNotes, forKey: "autoPinNotes") } }
@@ -347,8 +348,11 @@ final class AppSettings {
         hotKeyCode = UInt32(clamping: defaults.object(forKey: "hotKeyCode") == nil ? 49 : defaults.integer(forKey: "hotKeyCode"))
         hotKeyModifiers = UInt32(clamping: defaults.object(forKey: "hotKeyModifiers") == nil ? 6144 : defaults.integer(forKey: "hotKeyModifiers"))
         hotKeyLabel = defaults.string(forKey: "hotKeyLabel") ?? "⌃⌥Space"
-        workspaceLayout = defaults.string(forKey: "workspaceLayout").flatMap(WorkspaceLayout.init(rawValue:)) ?? .columns
-        workspaceTheme = defaults.string(forKey: "workspaceTheme").flatMap(WorkspaceTheme.init(rawValue:)) ?? .native
+        sidebarVisible = defaults.object(forKey: "sidebarVisible") as? Bool
+            ?? (defaults.string(forKey: "workspaceLayout") != "dual")
+        liquidGlassEnabled = defaults.object(forKey: "liquidGlassEnabled") as? Bool ?? true
+        workspaceTheme = WorkspaceTheme(preference: defaults.string(forKey: "appearanceMode")
+            ?? defaults.string(forKey: "workspaceTheme"))
         captureShortcuts = defaults.data(forKey: "captureShortcuts")
             .flatMap { try? JSONDecoder().decode([UInt32: HotKeyCombination].self, from: $0) } ?? [:]
         translationShortcuts = defaults.data(forKey: "translationShortcuts")

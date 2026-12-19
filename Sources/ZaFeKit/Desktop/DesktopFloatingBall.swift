@@ -32,15 +32,28 @@ final class DesktopFloatingBall: NSPanel {
     private var press: (pointer: CGPoint, center: CGPoint)?
     private var moved = false
 
-    func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
+    func applyWorkspaceTheme(_ theme: WorkspaceTheme, glass: Bool = true) {
         workspaceTheme = theme
         theme.apply(to: self)
         let palette = theme.palette
         surface.wantsLayer = true
         surface.layer?.masksToBounds = true
-        surface.layer?.backgroundColor = palette?.surface.cgColor
+        let useGlass = glass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        if useGlass != (contentView is NSGlassEffectView) {
+            let frame = contentView?.bounds ?? .zero
+            (contentView as? NSGlassEffectView)?.contentView = nil
+            if useGlass {
+                let shell = NSGlassEffectView(frame: frame)
+                shell.contentView = surface
+                contentView = shell
+            } else {
+                contentView = surface
+            }
+            surface.frame = frame
+        }
+        surface.layer?.backgroundColor = palette?.rail.withAlphaComponent(useGlass ? 0.68 : 1).cgColor
         surface.layer?.borderColor = palette?.line.cgColor
-        surface.layer?.borderWidth = palette == nil ? 0 : 1
+        surface.layer?.borderWidth = 1
         handle.contentTintColor = palette?.accent
         countdown.contentTintColor = palette?.ink
         dropLabel.textColor = palette?.ink ?? .labelColor
@@ -99,10 +112,11 @@ final class DesktopFloatingBall: NSPanel {
 
     private func configure(_ button: Button, symbol: String, label: String, action: Selector) {
         button.title = ""
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: button === handle ? 18 : 15, weight: .medium))
+        let image = FoldIcon.image(symbol).copy() as? NSImage
+        image?.size = NSSize(width: 18, height: 18)
+        button.image = button === handle ? FoldBrand.image : image
+        button.imageScaling = .scaleProportionallyDown
         button.imagePosition = .imageOnly
-        button.imageScaling = .scaleNone
         button.bezelStyle = .accessoryBarAction
         button.showsBorderOnlyWhileMouseInside = button !== handle
         button.target = self
@@ -184,8 +198,7 @@ final class DesktopFloatingBall: NSPanel {
         let showingTools = expanded && secondsRemaining == 0 && !dropTargeted
         let wide = expanded || secondsRemaining > 0 || dropTargeted
         let width = wide ? Self.toolbarWidth : diameter
-        let radius = wide && workspaceTheme != .native && workspaceTheme != .geometry
-            ? workspaceTheme.panelRadius : diameter / 2
+        let radius: CGFloat = wide ? 21 : Self.diameter / 2
         surface.layer?.cornerRadius = radius
         (contentView as? NSGlassEffectView)?.cornerRadius = radius
         let opensLeft = anchor.x > visible.midX

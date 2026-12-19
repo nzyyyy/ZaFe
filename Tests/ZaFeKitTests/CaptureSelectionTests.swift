@@ -454,7 +454,7 @@ struct CaptureSelectionTests {
         host.contentView?.addSubview(toolbar)
         let canvas = CaptureCanvas(document: MarkupDocument(image: try CaptureTestSupport.image(width: 100, height: 60)), directEditing: true)
         toolbar.canvas = canvas
-        toolbar.workspaceTheme = .paper
+        toolbar.workspaceTheme = .light
         toolbar.position(over: toolbar.bounds.insetBy(dx: 70, dy: 100), pixels: frame.size)
         func buttons(_ view: NSView) -> [NSButton] {
             view.subviews.compactMap { $0 as? NSButton } + view.subviews.flatMap(buttons)
@@ -509,7 +509,7 @@ struct CaptureSelectionTests {
         }
         let anchor = CGRect(x: 780, y: 36, width: 18, height: 26)
         var frame = CGRect.zero
-        options.workspaceTheme = .paper
+        options.workspaceTheme = .light
         options.onSizeChange = { [weak options] in
             guard let options else { return }
             frame = CaptureToolbar.optionsFrame(size: options.preferredContentSize, anchor: anchor, within: visible)

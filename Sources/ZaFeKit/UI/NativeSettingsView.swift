@@ -11,63 +11,18 @@ struct NativeSettingsView: View {
         WorkspacePanelStyle(theme: theme, scheme: scheme, reduceTransparency: reduceTransparency)
     }
 
-    private var headerInk: Color {
-        [.geometry, .deco].contains(theme) ? theme.chromeInk : style.ink
-    }
-
-    private var dangerColor: Color {
-        switch theme {
-        case .graphite: Color(nsColor: WorkspaceTheme.Palette.color(0xffb3b2))
-        case .pixel: Color(nsColor: WorkspaceTheme.Palette.color(0xffadc7))
-        case .blueprint: Color(nsColor: WorkspaceTheme.Palette.color(0xffb8ae))
-        case .deco: Color(nsColor: WorkspaceTheme.Palette.color(0xffb3a2))
-        default: Color(nsColor: .systemRed)
-        }
-    }
-
-    private var successColor: Color {
-        switch theme {
-        case .graphite: Color(nsColor: WorkspaceTheme.Palette.color(0x99d8ad))
-        case .pixel: Color(nsColor: WorkspaceTheme.Palette.color(0xa1edcc))
-        case .blueprint: Color(nsColor: WorkspaceTheme.Palette.color(0xb2eac9))
-        case .deco: Color(nsColor: WorkspaceTheme.Palette.color(0xbfddb7))
-        case .native: Color(nsColor: WorkspaceTheme.Palette.color(0x236448))
-        default: style.accent
-        }
-    }
-
-    private var groupRadius: CGFloat {
-        switch theme {
-        case .native: 14
-        case .paper: 0
-        case .graphite: 4
-        case .comic: 1
-        case .pixel: 0
-        case .geometry: 0
-        case .collage: 2
-        case .blueprint: 1
-        case .deco: 1
-        }
-    }
-
-    private var groupBorderWidth: CGFloat {
-        switch theme {
-        case .comic: 2
-        case .geometry, .deco: 1.5
-        default: 1
-        }
-    }
-
-    private var groupBorderColor: Color {
-        theme == .comic || theme == .geometry ? style.ink : style.line
-    }
+    private var dangerColor: Color { theme.dangerColor }
+    private var successColor: Color { Color(nsColor: theme.color(0x236448, 0x99d8ad)) }
+    private var groupRadius: CGFloat { 12 }
+    private var groupBorderWidth: CGFloat { 1 }
+    private var groupBorderColor: Color { style.line }
 
     private let settingsTabs: [(page: SettingsPage, title: String, symbol: String)] = [
         (.general, "通用", "gearshape"),
         (.history, "剪贴板历史", "doc.on.clipboard"),
         (.capture, "屏幕捕获", "crop"),
         (.translate, "翻译", "character.bubble"),
-        (.appearance, "外观", "slider.horizontal.3"),
+        (.appearance, "外观", "sun.max"),
     ]
 
     private let annotationPages: [(page: SettingsPage, title: String)] = [
@@ -81,98 +36,56 @@ struct NativeSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
             HStack(spacing: 0) {
-                sidebar
-                    .frame(width: 144)
-                    .overlay(alignment: .trailing) {
-                        Rectangle().fill(style.line).frame(width: theme == .comic ? 2 : 1).allowsHitTesting(false)
-                    }
+                sidebar.frame(width: 184)
                 rightPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.canvas, in: RoundedRectangle(cornerRadius: 15))
+                    .padding([.vertical, .trailing], 7)
             }
             if let notice = controller.store.notice { noticeBar(notice) }
         }
         .font(.system(size: 13))
         .foregroundStyle(style.ink)
-        .background(style.canvas)
+        .foldShell(theme, glass: controller.settings.liquidGlassEnabled && !reduceTransparency)
         .workspaceTheme(theme)
         .ignoresSafeArea()
     }
 
     // MARK: - Chrome
 
-    private var header: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "gearshape")
-            Text("设置").font(.system(size: 13, weight: .bold))
-            Spacer()
-            Button {
-                model.returnToLibrary()
-            } label: {
-                Label("返回内容库", systemImage: "chevron.left")
-            }
-            .buttonStyle(SettingsButtonStyle())
-            .accessibilityLabel("返回内容库")
-        }
-        .foregroundStyle(headerInk)
-        .padding(.horizontal, 13)
-        .frame(height: theme == .graphite ? 43 : 49)
-        .background(style.chrome)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme == .comic || theme == .geometry ? style.ink : style.line)
-                .frame(height: theme == .comic || theme == .geometry ? 2 : 1)
-        }
-    }
-
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
+            FoldBrand().padding(.leading, 6).padding(.bottom, 18)
+                .gesture(WindowDragGesture())
             ForEach(Array(settingsTabs.enumerated()), id: \.offset) { _, tab in
                 let selected = model.path(for: model.page).first == tab.page
-                let selectedFill: Color = theme == .geometry ? style.ink : theme.selection
-                let selectedInk: Color = theme == .geometry
-                    ? Color(nsColor: WorkspaceTheme.Palette.color(0xffe274))
-                    : theme == .comic ? style.ink : style.accent
                 Button {
                     try? model.setSettingsTab(tab.page)
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: tab.symbol).frame(width: 17)
+                        FoldIcon(tab.symbol).foregroundStyle(selected ? theme.highlight : style.ink)
                         Text(tab.title).lineLimit(1)
                         Spacer(minLength: 0)
                     }
-                    .font(.system(size: 13, weight: selected && theme == .geometry ? .bold : .regular))
-                    .foregroundStyle(selected ? selectedInk : style.ink)
-                    .padding(.horizontal, 8)
-                    .frame(height: 32)
-                    .background(selected ? selectedFill : Color.clear, in: RoundedRectangle(cornerRadius: railRadius))
-                    .overlay {
-                        if selected && theme == .paper {
-                            Rectangle().fill(style.accent).frame(width: 2).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(selected ? theme.onBrand : style.ink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 41)
+                    .background(selected ? theme.brand : .clear, in: FoldShape())
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
+            Button { model.returnToLibrary() } label: {
+                HStack { FoldIcon("chevron.left"); Text("返回内容库") }
+            }.buttonStyle(WorkspaceControlStyle())
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 16)
-        .padding(.bottom, 10)
-        .background(theme.rail)
+        .padding(.horizontal, 13).padding(.top, FoldBrand.topInset).padding(.bottom, 10)
     }
 
-    private var railRadius: CGFloat {
-        switch theme {
-        case .native: 999
-        case .paper, .geometry: 0
-        case .graphite: 3
-        case .comic, .pixel, .blueprint, .deco: 1
-        case .collage: 2
-        }
-    }
 
     @ViewBuilder private var rightPane: some View {
         if model.page.parent != nil {
@@ -195,7 +108,7 @@ struct NativeSettingsView: View {
             Button {
                 _ = model.goBack()
             } label: {
-                Image(systemName: "chevron.left")
+                FoldIcon("chevron.left")
             }
             .buttonStyle(SettingsButtonStyle(iconOnly: true))
             .accessibilityLabel("返回上一级")
@@ -245,14 +158,7 @@ struct NativeSettingsView: View {
         }
     }
 
-    private var pageTitleFont: Font {
-        switch theme {
-        case .paper, .collage, .deco: .system(size: 18, weight: .bold, design: .serif)
-        case .pixel, .blueprint: .system(size: 18, weight: .bold, design: .monospaced)
-        case .comic, .geometry: .system(size: 18, weight: .black)
-        default: .system(size: 18, weight: .semibold)
-        }
-    }
+    private var pageTitleFont: Font { theme.titleFont(26) }
 
     private func noticeBar(_ notice: LibraryNotice) -> some View {
         HStack(spacing: 9) {
@@ -262,10 +168,9 @@ struct NativeSettingsView: View {
                 .lineLimit(2)
                 .help(notice.message)
             Spacer(minLength: 0)
-            Button("关闭提示", systemImage: "xmark") {
+            Button {
                 if controller.store.notice?.id == notice.id { controller.store.clearNotice() }
-            }
-            .labelStyle(.iconOnly)
+            } label: { FoldIcon("xmark", size: 14) }.accessibilityLabel("关闭提示")
             .buttonStyle(.plain)
             .foregroundStyle(style.muted)
             .accessibilityLabel("关闭提示")
@@ -431,26 +336,36 @@ struct NativeSettingsView: View {
     }
 
     private var appearanceContent: some View {
-        settingGroup {
-            formRow("内容库布局", last: false) {
-                ThemedMenu(
-                    options: WorkspaceLayout.allCases.map { ($0.rawValue, $0.title) },
-                    selected: controller.settings.workspaceLayout.rawValue,
-                    label: "内容库布局"
-                ) { value in
-                    if let layout = WorkspaceLayout(rawValue: value) { model.setLayout(layout) }
+        VStack(spacing: 22) {
+            HStack(spacing: 9) {
+                ForEach(WorkspaceTheme.allCases) { mode in
+                    let selected = theme == mode
+                    Button { model.setTheme(mode) } label: {
+                        VStack(spacing: 6) {
+                            FoldSample(mode: mode)
+                            Text(mode.title).font(.system(size: 14, weight: .medium))
+                        }
+                        .foregroundStyle(selected ? theme.accent : theme.ink)
+                        .padding(8)
+                        .background(selected ? theme.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(selected ? theme.accent : theme.line) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            formRow("窗口主题", last: true) {
-                ThemedMenu(
-                    options: WorkspaceTheme.allCases.map { ($0.rawValue, $0.title) },
-                    selected: controller.settings.workspaceTheme.rawValue,
-                    label: "窗口主题"
-                ) { value in
-                    if let workspaceTheme = WorkspaceTheme(rawValue: value) { model.setTheme(workspaceTheme) }
+            WorkspaceDivider()
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("使用液态玻璃效果").font(.headline)
+                    Text(reduceTransparency ? "系统已开启降低透明度，当前使用实色背景。" : "应用于边栏和浮动面板外壳，内容保持实色。")
+                        .font(.system(size: 12)).foregroundStyle(theme.muted)
                 }
+                Spacer()
+                toggleControl(title: "使用液态玻璃效果", value: controller.settings.liquidGlassEnabled,
+                              action: controller.setLiquidGlass)
             }
-        }
+        }.padding(.top, 12)
     }
 
     private var annotationDirectory: some View {
@@ -545,7 +460,7 @@ struct NativeSettingsView: View {
             HStack(spacing: 12) {
                 Text("按翻译优先级排列").font(.system(size: 12)).foregroundStyle(style.muted)
                 Spacer(minLength: 0)
-                Button("添加模型", systemImage: "plus") { model.beginAddModel() }
+                Button { model.beginAddModel() } label: { Label { Text("添加模型") } icon: { FoldIcon("plus") } }
                     .buttonStyle(SettingsButtonStyle(prominent: true))
             }
             .padding(.bottom, 14)
@@ -553,9 +468,9 @@ struct NativeSettingsView: View {
             if entries.isEmpty {
                 settingGroup {
                     VStack(spacing: 8) {
-                        Image(systemName: "sparkles").font(.system(size: 24)).foregroundStyle(style.muted)
+                        FoldIcon("sparkles").font(.system(size: 24)).foregroundStyle(style.muted)
                         Text("没有可管理的翻译引擎").font(.system(size: 13, weight: .semibold))
-                        Button("添加模型…", systemImage: "plus") { model.beginAddModel() }
+                        Button { model.beginAddModel() } label: { Label { Text("添加模型…") } icon: { FoldIcon("plus") } }
                             .buttonStyle(SettingsButtonStyle(prominent: true))
                     }
                     .frame(maxWidth: .infinity)
@@ -591,7 +506,7 @@ struct NativeSettingsView: View {
                 Text(stateLabel)
                     .font(.system(size: 11, weight: entry.enabled && available ? .semibold : .regular))
                     .foregroundStyle(entry.enabled ? (available ? style.accent : dangerColor) : style.muted)
-                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(style.muted)
+                FoldIcon("chevron.right").font(.system(size: 11)).foregroundStyle(style.muted)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -722,7 +637,7 @@ struct NativeSettingsView: View {
 
     private func settingGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .background(theme == .paper ? Color.clear : theme.surface)
+            .background(theme.canvas)
             .clipShape(RoundedRectangle(cornerRadius: groupRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: groupRadius)
@@ -743,7 +658,7 @@ struct NativeSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     if let symbol {
-                        Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(style.muted)
+                        FoldIcon(symbol).font(.system(size: 12)).foregroundStyle(style.muted)
                     }
                     Text(title).font(.system(size: 13, weight: .semibold))
                 }
@@ -783,7 +698,7 @@ struct NativeSettingsView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(style.muted)
+                FoldIcon("chevron.right").font(.system(size: 11)).foregroundStyle(style.muted)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -801,7 +716,7 @@ struct NativeSettingsView: View {
     private func toggleControl(title: String, value: Bool, action: @escaping (Bool) -> Void) -> some View {
         Toggle("", isOn: Binding(get: { value }, set: { action($0) }))
             .labelsHidden()
-            .toggleStyle(.checkbox)
+            .toggleStyle(FoldSwitch())
             .tint(style.accent)
             .accessibilityLabel(title)
     }
@@ -834,20 +749,11 @@ struct NativeSettingsView: View {
     }
 
     private func engineIcon(_ tag: String, size: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: theme == .native ? 11 : theme == .deco ? size / 2 : max(1, theme.buttonRadius))
         return Text(tag)
             .font(.system(size: 12, weight: .bold, design: .monospaced))
-            .foregroundStyle(theme == .comic ? style.ink : style.accent)
+            .foregroundStyle(style.accent)
             .frame(width: size, height: size)
-            .background(theme == .pixel || theme == .graphite ? theme.rail : theme.selection, in: shape)
-            .overlay {
-                if theme == .comic || theme == .deco || theme == .blueprint {
-                    shape.strokeBorder(theme == .deco ? style.accent : style.line,
-                                       style: StrokeStyle(lineWidth: theme == .deco ? 2 : 1,
-                                                          dash: theme == .blueprint ? [3, 2] : []))
-                }
-            }
-            .rotationEffect(.degrees(theme == .comic ? -4 : 0))
+            .background(theme.selection, in: FoldShape(radius: 7))
             .accessibilityHidden(true)
     }
 }
@@ -901,7 +807,7 @@ private struct ThemedMenu: View {
     }
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: theme == .native ? 15 : max(2, theme.buttonRadius))
+        RoundedRectangle(cornerRadius: theme.buttonRadius)
     }
 
     var body: some View {
@@ -911,7 +817,7 @@ private struct ThemedMenu: View {
                     onChange(option.id)
                 } label: {
                     if option.id == selected {
-                        Label(option.title, systemImage: "checkmark")
+                        Label { Text(option.title) } icon: { FoldIcon("checkmark") }
                     } else {
                         Text(option.title)
                     }
@@ -921,7 +827,7 @@ private struct ThemedMenu: View {
             HStack(spacing: 6) {
                 Text(selectedTitle).lineLimit(1)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.down").font(.system(size: 9))
+                FoldIcon("chevron.down").font(.system(size: 9))
             }
             .font(.system(size: 12))
             .foregroundStyle(theme.ink)
@@ -942,7 +848,7 @@ private struct SettingsFieldStyle: ViewModifier {
     @Environment(\.workspaceTheme) private var theme
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: theme == .native ? 15 : max(2, theme.buttonRadius))
+        RoundedRectangle(cornerRadius: theme.buttonRadius)
     }
 
     func body(content: Content) -> some View {
@@ -977,32 +883,15 @@ private struct SettingsButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
 
-    private var dangerColor: Color {
-        switch theme {
-        case .graphite: Color(nsColor: WorkspaceTheme.Palette.color(0xffb3b2))
-        case .pixel: Color(nsColor: WorkspaceTheme.Palette.color(0xffadc7))
-        case .blueprint: Color(nsColor: WorkspaceTheme.Palette.color(0xffb8ae))
-        case .deco: Color(nsColor: WorkspaceTheme.Palette.color(0xffb3a2))
-        default: Color(nsColor: .systemRed)
-        }
-    }
-
-    private var onAccent: Color {
-        theme.palette.map { Color(nsColor: $0.onAccent) } ?? .white
-    }
-
-    private var shape: RoundedRectangle {
-        if iconOnly {
-            return RoundedRectangle(cornerRadius: theme == .geometry ? 15 : max(2, theme.buttonRadius))
-        }
-        return RoundedRectangle(cornerRadius: theme == .native ? 999 : max(2, theme.buttonRadius))
-    }
+    private var dangerColor: Color { theme.dangerColor }
+    private var onAccent: Color { theme.onBrand }
+    private var shape: FoldShape { FoldShape() }
 
     func makeBody(configuration: Configuration) -> some View {
         let pressedOrHovered = configuration.isPressed || hovered
         let foreground: Color = destructive ? dangerColor : prominent ? onAccent : theme.ink
         let background: Color = prominent
-            ? theme.accent
+            ? theme.brand
             : pressedOrHovered ? theme.selection : theme.canvas
         configuration.label
             .fixedSize(horizontal: true, vertical: false)
@@ -1012,9 +901,7 @@ private struct SettingsButtonStyle: ButtonStyle {
             .frame(minWidth: iconOnly ? 28 : 30, minHeight: 28)
             .background(background, in: shape)
             .overlay {
-                shape.strokeBorder(prominent ? theme.accent : (theme == .comic ? theme.ink : theme.line),
-                                   style: StrokeStyle(lineWidth: theme == .comic ? 1.5 : 1,
-                                                      dash: theme == .blueprint ? [3, 2] : []))
+                shape.strokeBorder(prominent ? theme.brand : theme.line, lineWidth: 1)
             }
             .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.45)
@@ -1031,5 +918,44 @@ private struct DestinationRowButtonStyle: ButtonStyle {
             .background(hovered || configuration.isPressed ? theme.selection.opacity(configuration.isPressed ? 1 : 0.7) : Color.clear)
             .opacity(configuration.isPressed ? 0.8 : 1)
             .onHover { hovered = $0 }
+    }
+}
+
+private struct FoldSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(configuration.isOn ? Color(nsColor: WorkspaceTheme.Palette.color(0x292530)) : .white)
+                .frame(width: 12, height: 12)
+                .frame(width: 26, alignment: configuration.isOn ? .trailing : .leading)
+                .padding(3)
+                .background(Color(nsColor: WorkspaceTheme.Palette.color(configuration.isOn ? 0xe3f678 : 0x938c9c)),
+                            in: RoundedRectangle(cornerRadius: 6))
+                .padding(.vertical, 6)
+        }.buttonStyle(.plain).accessibilityValue(configuration.isOn ? "开启" : "关闭")
+    }
+}
+
+private struct FoldSample: View {
+    let mode: WorkspaceTheme
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: WorkspaceTheme.Palette.color(0x38303f)))
+                .frame(width: 28)
+                .overlay(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 4).fill(Color(nsColor: WorkspaceTheme.Palette.color(0xe3f678))).frame(height: 14)
+                }
+            VStack(spacing: 8) {
+                ForEach(0..<4) { _ in Capsule().fill(mode.muted.opacity(0.26)).frame(height: 4) }
+            }.padding(5).background(mode.canvas, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .padding(10).frame(height: 78)
+        .background {
+            if mode == .native {
+                LinearGradient(colors: [WorkspaceTheme.light.rail, WorkspaceTheme.dark.rail],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            } else { mode.rail }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 7)).accessibilityHidden(true)
     }
 }

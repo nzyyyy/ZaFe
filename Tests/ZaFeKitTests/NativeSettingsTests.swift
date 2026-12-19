@@ -7,6 +7,36 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeSettingsTests {
+    @Test func foldWindowControlsStayInsideTheShell() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let controller = env.controller
+        controller.showManager()
+        let library = try #require(controller.windows.mainWindow)
+        library.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        controller.showSettings()
+        let settings = try #require(controller.windows.settingsWindow)
+        settings.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+
+        for visible in [true, false] {
+            controller.setSidebarVisible(visible)
+            let size = visible ? NSSize(width: 1110, height: 594) : NSSize(width: 900, height: 520)
+            library.setContentSize(size)
+            try await Task.sleep(for: .milliseconds(80))
+            for window in [library, settings] {
+                window.layoutIfNeeded()
+                let content = try #require(window.contentView)
+                #expect(content.bounds.height == window.frame.height)
+                let close = try #require(window.standardWindowButton(.closeButton))
+                let rect = close.convert(close.bounds, to: nil)
+                #expect((20...32).contains(rect.midX))
+                #expect((20...32).contains(window.frame.height - rect.midY))
+                let zoom = try #require(window.standardWindowButton(.zoomButton))
+                #expect(zoom.convert(zoom.bounds, to: nil).maxX < 96)
+            }
+        }
+    }
+
     @Test func nativeSettingsHostsPagesAndSyncsTheme() async throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }
@@ -36,12 +66,12 @@ struct NativeSettingsTests {
         model.setDesktopFloatingBall(false)
         #expect(!env.store.settings.desktopFloatingBallEnabled)
 
-        model.setLayout(.dual)
-        model.setTheme(.paper)
-        #expect(env.store.settings.workspaceLayout == .dual)
-        #expect(env.store.settings.workspaceTheme == .paper)
-        #expect(AppSettings(defaults: env.defaults).workspaceLayout == .dual)
-        #expect(AppSettings(defaults: env.defaults).workspaceTheme == .paper)
+        controller.setSidebarVisible(false)
+        model.setTheme(.light)
+        #expect(env.store.settings.sidebarVisible == false)
+        #expect(env.store.settings.workspaceTheme == .light)
+        #expect(AppSettings(defaults: env.defaults).sidebarVisible == false)
+        #expect(AppSettings(defaults: env.defaults).workspaceTheme == .light)
         #expect(window.appearance?.name == .aqua)
         #expect(controller.windows.mainWindow === libraryWindow)
         #expect(libraryWindow.appearance?.name == .aqua)
@@ -357,7 +387,7 @@ struct NativeSettingsTests {
         #expect(model.page == .addModel)
         let address = "https://example.test/\(UUID().uuidString)/v1"
         guard case .addModel(var draft) = model.editor else { Issue.record("缺少模型编辑器"); return }
-        model.setTheme(.paper)
+        model.setTheme(.light)
         #expect(model.editor == .addModel(draft))
         draft.name = "测试模型"
         draft.model = "sample-model"

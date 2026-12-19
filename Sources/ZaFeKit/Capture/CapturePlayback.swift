@@ -497,7 +497,7 @@ final class NativePlaybackBar: NSView {
         let statusY = max(0, bounds.height - statusHeight)
         theme.nsSurface.setFill()
         NSRect(x: 0, y: statusY, width: bounds.width, height: statusHeight).fill()
-        let separator = theme == .comic || theme == .geometry ? theme.nsInk : theme.nsLine
+        let separator = theme.nsLine
         separator.setFill()
         NSRect(x: 0, y: statusY - 1, width: bounds.width, height: 1).fill()
     }

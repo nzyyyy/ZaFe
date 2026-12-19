@@ -44,6 +44,7 @@ final class CaptureTools {
         for panel in panels {
             theme.apply(to: panel)
             (panel.contentView as? CaptureSelection)?.workspaceTheme = theme
+            (panel.contentView as? CaptureSelection)?.liquidGlassEnabled = store.settings.liquidGlassEnabled
         }
         ocrWindow?.applyWorkspaceTheme(theme)
         recorder?.workspaceTheme = theme
@@ -96,6 +97,7 @@ final class CaptureTools {
                                              smartSelectionEnabled: smartSelectionEnabled)
             selection.entryHintEnabled = !store.settings.hasCompletedScreenshotSelection
             selection.workspaceTheme = store.settings.workspaceTheme
+            selection.liquidGlassEnabled = store.settings.liquidGlassEnabled
             overlays.append(Overlay(screen: screen, panel: makePanel(frame: screen.frame, selection: selection),
                                     selection: selection))
         }

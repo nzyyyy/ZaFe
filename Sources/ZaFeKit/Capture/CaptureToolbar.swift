@@ -13,7 +13,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
     private var lastOptionsTool: MarkupTool?
     var workspaceTheme: WorkspaceTheme = .native {
         didSet {
-            appearance = NSAppearance(named: workspaceTheme.appearanceName ?? .darkAqua)
+            appearance = workspaceTheme.appearanceName.flatMap(NSAppearance.init(named:))
             bar.applyTheme(workspaceTheme)
             settings.applyTheme(workspaceTheme)
             sizeBadge.applyTheme(workspaceTheme)
@@ -43,7 +43,10 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
     var preferredHeight: CGFloat { settings.isHidden ? 49 : 93 }
     var preferredWidth: CGFloat { max(300, mainRow.fittingSize.width + 14) }
 
-    private let bar = CaptureToolbarSurface(radius: 12, usesPrototypeChrome: true)
+    var liquidGlassEnabled = true {
+        didSet { bar.liquidGlassEnabled = liquidGlassEnabled }
+    }
+    private let bar = CaptureToolbarSurface(radius: 15, glass: true)
     private let settings = CaptureToolbarSurface(radius: 9)
     private let sizeBadge = CaptureToolbarSurface(radius: 6)
     private let mainRow = NSStackView()
@@ -107,7 +110,6 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
     init(frame: CGRect, embedded: Bool) {
         self.embedded = embedded
         super.init(frame: frame)
-        appearance = NSAppearance(named: .darkAqua)
         bar.addSubview(mainRow)
         settings.addSubview(settingsRow)
         sizeBadge.addSubview(pixelLabel)

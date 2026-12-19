@@ -12,56 +12,13 @@ extension WorkspaceTheme {
     var nsSelection: NSColor { palette?.selection ?? .selectedControlColor }
     var nsOnAccent: NSColor { palette?.onAccent ?? .white }
 
-    var nsChrome: NSColor {
-        switch self {
-        case .comic: Palette.color(0xffda56)
-        case .geometry: nsAccent
-        case .paper, .collage: nsCanvas
-        case .pixel, .blueprint, .deco, .graphite: palette?.rail ?? .windowBackgroundColor
-        case .native: nsSurface
-        }
-    }
-
-    var nsChromeInk: NSColor {
-        switch self {
-        case .geometry: .white
-        case .deco: nsAccent
-        default: nsInk
-        }
-    }
-
-    /// Outer stroke width shared by pin windows and the capture panels.
-    var frameBorderWidth: CGFloat {
-        switch self {
-        case .comic, .pixel, .geometry: 2
-        case .deco: 3
-        default: 1
-        }
-    }
-
-    var controlRadius: CGFloat {
-        switch self {
-        case .native: 999
-        case .paper: 2
-        case .graphite: 4
-        case .comic, .geometry: 0
-        case .pixel: 0
-        case .collage: 2
-        case .blueprint, .deco: 1
-        }
-    }
-
+    var nsBrand: NSColor { color(0x292530, 0xe3f678) }
+    var nsChrome: NSColor { nsCanvas }
+    var nsChromeInk: NSColor { nsInk }
+    var frameBorderWidth: CGFloat { 1 }
+    var controlRadius: CGFloat { 9 }
     var dangerColor: Color { Color(nsColor: nsDanger) }
-
-    var nsDanger: NSColor {
-        switch self {
-        case .graphite: Palette.color(0xffb3b2)
-        case .pixel: Palette.color(0xffadc7)
-        case .blueprint: Palette.color(0xffb8ae)
-        case .deco: Palette.color(0xffb3a2)
-        default: .systemRed
-        }
-    }
+    var nsDanger: NSColor { color(0xb33242, 0xffadb5) }
 }
 
 /// Mini/icon buttons used by the capture accessory windows, matching the product button states.
@@ -78,10 +35,10 @@ struct CaptureControlButtonStyle: ButtonStyle {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: theme.controlRadius) }
 
     func makeBody(configuration: Configuration) -> some View {
-        let background: Color = active ? theme.accent : (hovered || configuration.isPressed ? theme.selection : theme.canvas)
-        let border: Color = active ? theme.accent : ([.comic, .geometry].contains(theme) ? theme.ink : theme.line)
+        let background: Color = active ? theme.brand : (hovered || configuration.isPressed ? theme.selection : theme.canvas)
+        let border: Color = active ? theme.brand : theme.line
         return configuration.label
-            .font(.system(size: 12, weight: active || theme == .comic ? .semibold : .medium))
+            .font(.system(size: 12, weight: active ? .semibold : .medium))
             .lineLimit(1)
             .foregroundStyle(active ? Color(nsColor: theme.palette?.onAccent ?? .white) : theme.ink)
             .padding(.horizontal, kind == .icon ? 0 : 8)
@@ -89,14 +46,7 @@ struct CaptureControlButtonStyle: ButtonStyle {
             .frame(minHeight: kind == .icon ? 32 : 28)
             .background(background, in: shape)
             .overlay {
-                shape.strokeBorder(border, style: StrokeStyle(lineWidth: theme == .deco ? 2 : 1,
-                                                              dash: theme == .blueprint ? [3, 2] : []))
-            }
-            .overlay {
-                if theme.hasHardShadow && !configuration.isPressed && !active {
-                    shape.strokeBorder(theme == .comic ? theme.ink : Color(nsColor: WorkspaceTheme.Palette.color(0xbca686)),
-                                       lineWidth: 1).offset(x: 1.5, y: 1.5)
-                }
+                shape.strokeBorder(border, lineWidth: 1)
             }
             .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.54)
@@ -210,33 +160,31 @@ final class CaptureBarButton: NSButton {
         let radius = min(workspaceTheme.controlRadius, bounds.height / 2)
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
         let active = prominent
-        let fill = active ? workspaceTheme.nsAccent
+        let fill = active ? workspaceTheme.nsBrand
             : (hovered || isHighlighted ? workspaceTheme.nsSelection : workspaceTheme.nsCanvas)
         fill.setFill()
         shape.fill()
-        let border = active ? workspaceTheme.nsAccent
-            : ([.comic, .geometry].contains(workspaceTheme) ? workspaceTheme.nsInk : workspaceTheme.nsLine)
+        let border = active ? workspaceTheme.nsBrand
+            : workspaceTheme.nsLine
         border.setStroke()
-        shape.lineWidth = workspaceTheme == .deco ? 2 : 1
-        if workspaceTheme == .blueprint { shape.setLineDash([3, 2], count: 2, phase: 0) }
+        shape.lineWidth = 1
         shape.stroke()
         super.draw(dirtyRect)
     }
 
     private var titleAttributes: [NSAttributedString.Key: Any] {
         [
-            .font: NSFont.systemFont(ofSize: 12, weight: prominent || workspaceTheme == .comic ? .semibold : .medium),
+            .font: NSFont.systemFont(ofSize: 12, weight: prominent ? .semibold : .medium),
             .foregroundColor: prominent ? workspaceTheme.nsOnAccent : workspaceTheme.nsInk,
         ]
     }
 
     private func applyTheme() {
-        font = .systemFont(ofSize: 12, weight: prominent || workspaceTheme == .comic ? .semibold : .medium)
+        font = .systemFont(ofSize: 12, weight: prominent ? .semibold : .medium)
         attributedTitle = NSAttributedString(string: title, attributes: titleAttributes)
         contentTintColor = prominent ? workspaceTheme.nsOnAccent : workspaceTheme.nsInk
         if let iconSymbol {
-            image = NSImage(systemSymbolName: iconSymbol, accessibilityDescription: title)?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            image = FoldIcon.image(iconSymbol, size: 14)
             image?.isTemplate = true
         } else {
             image = nil

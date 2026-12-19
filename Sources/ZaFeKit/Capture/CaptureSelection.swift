@@ -119,6 +119,9 @@ final class CaptureSelection: NSView {
     private var pendingSelection: CGRect?
     private var copyAfterSnapshot = false
     private var tracking: NSTrackingArea?
+    var liquidGlassEnabled = true {
+        didSet { toolbar?.liquidGlassEnabled = liquidGlassEnabled }
+    }
     private var toolbar: CaptureToolbar?
     var workspaceTheme: WorkspaceTheme = .native {
         didSet { toolbar?.workspaceTheme = workspaceTheme; needsDisplay = true }
@@ -234,14 +237,6 @@ final class CaptureSelection: NSView {
             let outline = NSBezierPath(rect: frame.intersection(bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)))
             outline.lineWidth = lineWidth
             outline.stroke()
-            if workspaceTheme == .blueprint, selection != nil {
-                outlineColor.setFill()
-                for x in [frame.minX, frame.maxX] where x >= bounds.minX + 3 && x <= bounds.maxX - 3 {
-                    for y in [frame.minY, frame.maxY] where y >= bounds.minY + 3 && y <= bounds.maxY - 3 {
-                        NSRect(x: x - 3, y: y - 3, width: 6, height: 6).fill()
-                    }
-                }
-            }
         }
         if showsEntryHint { drawEntryHint() }
     }
@@ -431,6 +426,7 @@ final class CaptureSelection: NSView {
         view.frame = rect
         view.captureDate = captureDate
         let toolbar = CaptureToolbar(frame: bounds)
+        toolbar.liquidGlassEnabled = liquidGlassEnabled
         toolbar.workspaceTheme = workspaceTheme
         toolbar.onCommand = { [weak self] in self?.onCommand?($0) }
         toolbar.onCancel = { [weak self] in self?.onCancel?() }

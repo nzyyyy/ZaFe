@@ -129,7 +129,7 @@ final class PinDockTab: NSPanel {
         ignoresMouseEvents = hint
         button.isBordered = false
         button.title = ""
-        button.image = NSImage(systemSymbolName: edge.arrow, accessibilityDescription: nil)
+        button.image = FoldIcon.image(edge.arrow, size: 15)
         button.imagePosition = .imageOnly
         button.setAccessibilityLabel(title)
         button.toolTip = title
@@ -186,7 +186,7 @@ final class PinDockTab: NSPanel {
         button.toolTip = label
         button.setAccessibilityLabel(label)
         guard count > 1 else {
-            button.image = NSImage(systemSymbolName: edge.arrow, accessibilityDescription: nil)
+            button.image = FoldIcon.image(edge.arrow, size: 15)
             return
         }
         let vertical = edge == .left || edge == .right
