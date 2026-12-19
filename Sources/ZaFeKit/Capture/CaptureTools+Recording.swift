@@ -6,8 +6,7 @@ extension CaptureTools {
         guard recorder == nil, let rect = selection.sourceRect, let pixels = selection.pixelSize else { return }
         let frame = host.convertToScreen(selection.convert(rect, to: nil))
         let recorder = CaptureRecording(displayID: selection.displayID, rect: rect, pixelSize: pixels,
-                                        directory: store.directory.appendingPathComponent("Recording Work", isDirectory: true),
-                                        native: nativeControls)
+                                        directory: store.directory.appendingPathComponent("Recording Work", isDirectory: true))
         recorder.workspaceTheme = store.settings.workspaceTheme
         recorder.canceled = { [weak self] in
             self?.recorder = nil
@@ -22,7 +21,7 @@ extension CaptureTools {
     func showPlayback(_ source: URL) {
         recorder = nil
         onCaptureActivityChanged?()
-        let playback = RecordingPlayback(source: source, native: nativeControls)
+        let playback = RecordingPlayback(source: source)
         playback.workspaceTheme = store.settings.workspaceTheme
         playback.onClose = { [weak self] in self?.playbacks.removeValue(forKey: source) }
         playback.onFavorite = { [weak self] file in

@@ -5,7 +5,6 @@ import SwiftData
 import SwiftUI
 import Testing
 import UniformTypeIdentifiers
-import WebKit
 @testable import ZaFeKit
 
 @Suite(.serialized) @MainActor

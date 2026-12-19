@@ -183,11 +183,8 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     var onClose: (() -> Void)?
     var onFavorite: ((URL) -> Void)?
-    let nativeControls: Bool
-
-    init(source: URL, native: Bool = false) {
+    init(source: URL) {
         self.source = source
-        nativeControls = native
         player = AVPlayer(url: source)
         super.init()
     }
@@ -316,13 +313,8 @@ private struct RecordingPlaybackView: View {
             TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                 let position = playback.player.currentTime().seconds
                 let playing = playback.player.rate != 0
-                if playback.nativeControls {
-                    RecordingPlaybackNativeControls(playback: playback, position: position, playing: playing)
-                        .frame(height: 169)
-                } else {
-                    RecordingPlaybackControls(playback: playback, position: position, playing: playing)
-                        .frame(height: 169)
-                }
+                RecordingPlaybackNativeControls(playback: playback, position: position, playing: playing)
+                    .frame(height: 169)
             }
         }
         .workspaceTheme(playback.workspaceTheme)
@@ -341,48 +333,6 @@ private struct RecordingPlayerView: NSViewRepresentable {
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
         if view.player !== player { view.player = player }
-    }
-}
-
-private struct RecordingPlaybackControls: NSViewRepresentable {
-    let playback: RecordingPlayback
-    let position: Double
-    let playing: Bool
-
-    func makeNSView(context: Context) -> CaptureWebControls {
-        let fallback = NSHostingView(rootView: RecordingPlaybackFallback(playback: playback))
-        let web = CaptureWebControls(.playback, frame: .zero, fallback: fallback)
-        web.onAction = { [weak playback] action, value in
-            guard let playback else { return }
-            switch action {
-            case "play":
-                if playback.player.rate == 0 { playback.player.play() }
-                else { playback.player.pause() }
-            case "durationPosition", "clipStart", "clipEnd":
-                guard let seconds = Double(value), seconds.isFinite, playback.duration >= 0.01 else { return }
-                let bounded = min(max(seconds, 0), playback.duration)
-                if action == "clipStart" {
-                    playback.setClipStart(bounded)
-                } else if action == "clipEnd" {
-                    playback.setClipEnd(bounded)
-                } else { playback.seek(to: bounded) }
-            case "format":
-                if let format = RecordingFormat(rawValue: value) { playback.format = format }
-            case "export": playback.export()
-            case "favorite": playback.favorite()
-            default: break
-            }
-        }
-        return web
-    }
-
-    func updateNSView(_ web: CaptureWebControls, context: Context) {
-        web.update([
-            "theme": playback.workspaceTheme.rawValue, "duration": playback.duration,
-            "durationPosition": position.isFinite ? position : 0, "playing": playing,
-            "clipStart": playback.start, "clipEnd": playback.end, "format": playback.format.rawValue,
-            "exporting": playback.exporting, "hasExport": playback.lastExport != nil, "message": playback.message ?? ""
-        ])
     }
 }
 
@@ -631,52 +581,5 @@ private struct RecordingPlaybackNativeControls: NSViewRepresentable {
                    playing: playing, start: playback.start, end: playback.end, format: playback.format,
                    exporting: playback.exporting, hasExport: playback.lastExport != nil,
                    message: playback.message ?? "")
-    }
-}
-
-private struct RecordingPlaybackFallback: View {
-    @Bindable var playback: RecordingPlayback
-
-    var body: some View {
-        let theme = playback.workspaceTheme
-        VStack(alignment: .leading, spacing: 12) {
-            if playback.duration >= 0.01 {
-                HStack {
-                    Text("开始").frame(width: 36, alignment: .leading)
-                    Slider(value: Binding(get: { playback.start }, set: {
-                        playback.start = min($0, max(0, playback.end - 0.01))
-                        playback.seek(to: playback.start)
-                    }), in: 0...playback.duration).accessibilityLabel("剪辑开始")
-                    stamp(playback.start)
-                }
-                HStack {
-                    Text("结束").frame(width: 36, alignment: .leading)
-                    Slider(value: Binding(get: { playback.end }, set: {
-                        playback.end = max($0, min(playback.duration, playback.start + 0.01))
-                        playback.seek(to: playback.end)
-                    }), in: 0...playback.duration).accessibilityLabel("剪辑结束")
-                    stamp(playback.end)
-                }
-            }
-            HStack(spacing: 12) {
-                Picker("格式", selection: $playback.format) {
-                    ForEach(RecordingFormat.allCases) { format in Text(format.rawValue.uppercased()).tag(format) }
-                }.fixedSize()
-                if playback.exporting { ProgressView().controlSize(.small) }
-                if let message = playback.message { Text(message).font(.caption).lineLimit(2) }
-                Spacer()
-                if playback.lastExport != nil { Button("收藏导出文件") { playback.favorite() } }
-                Button("导出…") { playback.export() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(playback.duration < 0.01 || playback.exporting)
-            }
-        }
-        .padding(16)
-        .background(theme.canvas)
-        .workspaceTheme(theme)
-    }
-
-    private func stamp(_ seconds: Double) -> some View {
-        Text(String(format: "%05.2f s", seconds)).monospacedDigit().frame(width: 68, alignment: .trailing)
     }
 }

@@ -4,7 +4,6 @@ import CoreMedia
 import ImageIO
 import Testing
 import Vision
-import WebKit
 @testable import ZaFeKit
 
 @Suite(.serialized)

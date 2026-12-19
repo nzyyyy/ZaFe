@@ -16,7 +16,7 @@ protocol QuickPanelHost: AnyObject {
 @MainActor @Observable
 final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSearchHost {
     let controller: AppController
-    let recordMenu = WebRecordMenu()
+    let recordMenu = RecordMenu()
     let panel: QuickPanel
     var isPresented: Bool { panel.isVisible }
     var isEditingText: Bool { false } // AppController checks the native first responder.
@@ -29,7 +29,7 @@ final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSea
     private var previousQuery = ""
     private var previousFilter = LibraryFilter.all
     private(set) var rows: [LibraryRecord] = []
-    private var observation: WebObservation?
+    private var observation: ViewObservation?
 
     init(controller: AppController, panel: QuickPanel) {
         self.controller = controller
@@ -43,7 +43,7 @@ final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSea
         host.themeProvider = { controller.settings.workspaceTheme }
         host.registerForDraggedTypes([.fileURL])
         panel.contentView = host
-        observation = WebObservation(read: { [weak controller] in
+        observation = ViewObservation(read: { [weak controller] in
             guard let controller else { return }
             _ = controller.quickQuery
             _ = controller.quickFilter
@@ -246,7 +246,7 @@ struct NativeQuickPanel: View {
             HStack {
                 Text("剪贴板记录已暂停")
                 if controller.clipboard.state == .denied {
-                    Button("打开系统设置", action: WebRecordActions.openClipboardSettings)
+                    Button("打开系统设置", action: ClipboardMonitor.openClipboardSettings)
                 } else {
                     Button("恢复记录", action: controller.clipboard.resumeByUser)
                 }

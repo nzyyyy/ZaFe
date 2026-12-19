@@ -126,7 +126,7 @@ extension AppController {
 
     func pinRecord(_ record: LibraryRecord) throws {
         guard store.records.contains(where: { $0 === record }), record.deletedAt == nil, !captureTools.isSelecting else {
-            throw WebActionError.invalidRequest
+            throw AppActionError.invalidRequest
         }
         do {
             let content: ClipboardPayload
@@ -134,10 +134,10 @@ extension AppController {
             case .text: content = .text(record.body)
             case .image: content = .image(try store.imageData(for: record))
             case .files: content = .files(try store.readableFiles(for: record))
-            case .note: throw WebActionError.invalidRequest
+            case .note: throw AppActionError.invalidRequest
             }
             try captureTools.pins.open(content)
-        } catch let error as WebActionError { throw error }
+        } catch let error as AppActionError { throw error }
         catch { store.report(error, record: record) }
     }
 
@@ -165,11 +165,6 @@ extension AppController {
                 }
             }
         } catch { store.notify(error.localizedDescription) }
-    }
-
-    /// 网页列表拖出图片前由桥接调用，准备带正确扩展名的临时文件。
-    func prepareDragURL(for record: LibraryRecord) -> URL? {
-        actions.prepareDragURL(for: record)
     }
 
     func draggingWriters(for record: LibraryRecord) throws -> [NSPasteboardWriting] {

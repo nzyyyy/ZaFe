@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class WebRecordMenu: NSObject {
+final class RecordMenu: NSObject {
     enum Command: String {
         case restore, delete, copy, convert, star
         case preview = "open-preview", pin = "pin-record", save = "save-image", index = "index-image"
@@ -9,10 +9,6 @@ final class WebRecordMenu: NSObject {
         case edit = "open-native-note", desktop = "desktop-note"
     }
     private var command: Command?
-
-    func show(for record: LibraryRecord) -> [String: Any] {
-        ["ok": true, "command": chooseCommand(for: record)?.rawValue ?? ""]
-    }
 
     func chooseCommand(for record: LibraryRecord) -> Command? {
         command = nil

@@ -100,11 +100,6 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var copyHighlightTask: Task<Void, Never>?
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private(set) var quickHost: (any QuickPanelHost)?
-    private let nativeQuick: Bool
-    let nativeLibrary: Bool
-    let nativeSettings: Bool
-    let nativeTranslation: Bool
-    let nativeCaptureControls: Bool
     @ObservationIgnored lazy var desktopNotes = DesktopNoteManager(controller: self)
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored lazy var windows = WindowCoordinator(controller: self)
@@ -116,24 +111,17 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored var onSelectionStart: (() -> Void)?
 
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
-         temporaryContent: TemporaryContentStore = TemporaryContentStore(), nativeQuick: Bool = false,
-         nativeLibrary: Bool = false, nativeSettings: Bool = false, nativeTranslation: Bool = false,
-         nativeCaptureControls: Bool = false, loginItems: LoginItemSettings = LoginItemSettings()) {
+         temporaryContent: TemporaryContentStore = TemporaryContentStore(),
+         loginItems: LoginItemSettings = LoginItemSettings()) {
         self.loginItems = loginItems
-        self.nativeQuick = nativeQuick
-        self.nativeLibrary = nativeLibrary
-        self.nativeSettings = nativeSettings
-        self.nativeTranslation = nativeTranslation
-        self.nativeCaptureControls = nativeCaptureControls
         self.store = store
         self.settings = settings
         self.temporaryContent = temporaryContent
         let clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard)
         self.clipboard = clipboard
         actions = RecordActionService(store: store, clipboard: clipboard, temporaryContent: temporaryContent)
-        captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard,
-                                    nativeControls: nativeCaptureControls)
-        translation = TranslationController(settings: settings, clipboard: clipboard, native: nativeTranslation)
+        captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
+        translation = TranslationController(settings: settings, clipboard: clipboard)
         super.init()
         store.beforeNotesDeleted = { [weak self] ids in
             guard let self else { return true }
@@ -257,7 +245,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 return nil
             }
             guard modifiers.subtracting(.shift).isEmpty else { return event }
-            if nativeQuick, isEditingText, event.keyCode == 53 {
+            if isEditingText, event.keyCode == 53 {
                 if let text = responder as? NoteTextView, text.isResizingImage || text.hasSelectedImage { return event }
                 panel?.makeFirstResponder(nil)
                 return nil
@@ -352,13 +340,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             let window = QuickPanel.makeWindow()
             window.delegate = self
             window.nextResponder = self
-            if nativeQuick {
-                let native = NativeQuickPanelController(controller: self, panel: window)
-                quickHost = native
-                native.install()
-            } else {
-                quickHost = WebQuickPanelController(controller: self, panel: window)
-            }
+            let native = NativeQuickPanelController(controller: self, panel: window)
+            quickHost = native
+            native.install()
             window.applyWorkspaceTheme(settings.workspaceTheme)
             panel = window
             if savedFrame == nil { positionPanel() }
@@ -517,7 +501,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         windows.showSettings(page: imageOCR ? .history : nil)
     }
 
-    /// 翻译引擎管理使用网页列表；模型和凭据编辑仍打开原生安全表单。
+    /// 翻译引擎管理页面；模型和凭据编辑仍打开原生安全表单。
     func openTranslationSettings() {
         guard closeQuickPanel(returnFocus: false) else { return }
         windows.showSettings(page: .engines)
@@ -570,7 +554,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         desktopNotes.show(record)
     }
 
-    /// 富文本便签专用原生编辑器；网页中的“编辑便签”落到这里。
+    /// 富文本便签专用原生编辑器。
     func openNoteEditor(_ record: LibraryRecord) {
         guard record.kind == .note, record.deletedAt == nil else { return }
         if desktopNotes.panels[record.id] != nil {
@@ -584,7 +568,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         selection.reconcile(visible: mainRecords)
     }
 
-    /// 网页内容库的单击/⌘/Shift 多选入口。
+    /// 内容库的单击/⌘/Shift 多选入口。
     func selectRecord(_ id: UUID, extending: Bool = false, toggling: Bool = false) {
         let filter = mainFilter ?? .all
         selection.select(id, extending: extending, toggling: toggling, visible: mainRecords) { id in
@@ -671,7 +655,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             floatingBall?.hide()
         } else {
             if floatingBall == nil {
-                let ball = DesktopFloatingBall(defaults: settings.defaults, native: nativeCaptureControls)
+                let ball = DesktopFloatingBall(defaults: settings.defaults)
                 ball.applyWorkspaceTheme(settings.workspaceTheme)
                 ball.onAction = { [weak self] in self?.performShortcut($0) }
                 ball.canDelayCapture = { [weak self] in self?.captureTools.isCapturing == false }

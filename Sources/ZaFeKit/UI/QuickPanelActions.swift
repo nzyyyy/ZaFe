@@ -28,7 +28,7 @@ extension NativeQuickPanelController {
         }
     }
 
-    func perform(_ command: WebRecordMenu.Command, id: UUID) {
+    func perform(_ command: RecordMenu.Command, id: UUID) {
         guard let record = active(id) else { return }
         switch command {
         case .copy: controller.copyQuickRecord(record)

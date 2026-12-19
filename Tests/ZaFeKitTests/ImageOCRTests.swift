@@ -51,7 +51,7 @@ struct ImageOCRTests {
     }
 
     @Test func legacyDiskMigrationAndReopen() throws {
-        let env = try WebTestEnvironment()
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let root = env.root.appendingPathComponent("old")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -75,7 +75,7 @@ struct ImageOCRTests {
     }
 
     @Test func historyLifecycleAndSnapshotParity() async throws {
-        let env = try WebTestEnvironment()
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let store = env.store, controller = env.controller
         let data = try samplePNG()
@@ -98,14 +98,11 @@ struct ImageOCRTests {
         controller.quickQuery = controller.mainQuery
         controller.mainSelection = image.id
         controller.quickSelection = image.id
-        let main = WebLibrarySnapshotBuilder.make(controller: controller, trashSelection: nil, checkedTrashIDs: [])
-        let quick = WebQuickSnapshotBuilder.make(controller: controller, selectionOnly: true)
-        #expect(main.counts?["image"] == 1 && main.counts?["star"] == 1)
-        #expect(main.records == quick.records)
-        let hit = try #require(main.records.first?.ocrHit)
+        let hit = try #require(ImageOCRHit.make(image, query: "REFUSED", selected: true, index: 0))
         #expect(hit.count == 2 && hit.boxes == [Self.sample.words[0].box])
-        let payload: [String: Any] = ["revision": store.revision, "index": 1, "query": controller.quickQuery]
-        _ = try await controller.imageOCRAction("copyImageLine", record: image, payload: payload, quick: true, selection: image.id)
+        _ = try await controller.imageOCRAction("copyImageLine", record: image, revision: store.revision,
+                                                requestedQuery: controller.quickQuery, index: 1,
+                                                quick: true, selection: image.id)
         #expect(env.pasteboard.string(forType: .string) == "Connection refused!")
         controller.clipboard.poll()
         #expect(store.records.count == 1)
@@ -125,7 +122,7 @@ struct ImageOCRTests {
     }
 
     @Test func cancellationAndRetry() async throws {
-        let env = try WebTestEnvironment()
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let store = env.store
         let queue = store.imageOCR
@@ -165,7 +162,7 @@ struct ImageOCRTests {
     }
 
     @Test func ignoresLateResponseAndPreservesPendingNote() async throws {
-        let env = try WebTestEnvironment()
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let store = env.store
         let image = try store.capture(.image(samplePNG()))

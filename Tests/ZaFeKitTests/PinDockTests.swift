@@ -33,7 +33,7 @@ struct PinDockTests {
         }
     }
 
-    @MainActor @Test(arguments: [false, true]) func dragDockHideRestoreAndDetach(native: Bool) async throws {
+    @MainActor @Test func dragDockHideRestoreAndDetach() async throws {
         _ = NSApplication.shared
         let screen = try #require(NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) })
         let area = screen.visibleFrame
@@ -45,7 +45,7 @@ struct PinDockTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = PinArchive(directory: directory)
-        let shelf = PinShelf(directory: directory, nativeControls: native)
+        let shelf = PinShelf(directory: directory)
         let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
         try shelf.openImage(MarkupDocument.decode(samplePNG()), marks: [], near: frame)
         let window = try #require(NSApp.windows.first { !previous.contains(ObjectIdentifier($0)) && $0.title == "ZaFe 贴图" })
@@ -69,7 +69,7 @@ struct PinDockTests {
         #expect(saved.frame.size == frame.size)
         #expect(FileManager.default.fileExists(atPath: archive.imageURL(id).path))
 
-        let restored = PinShelf(directory: directory, nativeControls: native)
+        let restored = PinShelf(directory: directory)
         defer { restored.stop() }
         let old = Set(NSApp.windows.map(ObjectIdentifier.init))
         restored.restoreOpen()
@@ -90,19 +90,19 @@ struct PinDockTests {
         #expect(closed.closedAt != nil && closed.dockEdge == nil)
     }
 
-    @MainActor @Test(arguments: [false, true]) func hidingBeforeFirstPaintAndEditingAfterExpansion(native: Bool) async throws {
+    @MainActor @Test func hidingBeforeFirstPaintAndEditingAfterExpansion() async throws {
         _ = NSApplication.shared
         let screen = try #require(NSScreen.screens.min { $0.frame.minX < $1.frame.minX })
         let area = screen.visibleFrame
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let shelf = PinShelf(directory: directory, nativeControls: native)
+        let shelf = PinShelf(directory: directory)
         defer { shelf.stop() }
         let old = Set(NSApp.windows.map(ObjectIdentifier.init))
         let frame = CGRect(x: area.midX - 180, y: area.midY - 120, width: 360, height: 240)
         try shelf.openImage(MarkupDocument.decode(samplePNG()), marks: [], near: frame)
         let window = try #require(NSApp.windows.first { !old.contains(ObjectIdentifier($0)) && $0.title == "ZaFe 贴图" })
-        #expect(window.alphaValue == (native ? 1 : 0))
+        #expect(window.alphaValue == 1)
         shelf.setPinsVisible(false)
         for _ in 0..<100 where window.alphaValue == 0 { try await Task.sleep(for: .milliseconds(30)) }
         #expect(!window.isVisible)
@@ -115,7 +115,7 @@ struct PinDockTests {
         docked.dockEdge = .left
         docked.frame = PinDockEdge.left.snapped(frame, in: area)
         try archive.write([docked])
-        let restored = PinShelf(directory: directory, nativeControls: native)
+        let restored = PinShelf(directory: directory)
         defer { restored.stop() }
         let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
         restored.restoreOpen()
@@ -138,7 +138,7 @@ struct PinDockTests {
         panel.close()
     }
 
-    @MainActor @Test(arguments: [false, true]) func lockedPassThroughPinCanStillExpandAndRetract(native: Bool) async throws {
+    @MainActor @Test func lockedPassThroughPinCanStillExpandAndRetract() async throws {
         _ = NSApplication.shared
         let screen = try #require(NSScreen.screens.min { $0.frame.minX < $1.frame.minX })
         let area = screen.visibleFrame
@@ -151,7 +151,7 @@ struct PinDockTests {
                             dockEdge: .left, locked: true, passesMouse: true)
         try archive.write([pin])
         let old = Set(NSApp.windows.map(ObjectIdentifier.init))
-        let shelf = PinShelf(directory: directory, nativeControls: native)
+        let shelf = PinShelf(directory: directory)
         defer { shelf.stop() }
         shelf.restoreOpen()
         let tab = try #require(shelf.tabs[pin.id])

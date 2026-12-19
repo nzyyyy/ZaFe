@@ -5,8 +5,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct NativeTranslationTests {
     @Test func shortcutsReuseNativePanelAndKeepModeFocusAndFrame() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true,
-                                         nativeSettings: true, nativeTranslation: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         let translation = controller.translation
@@ -24,7 +23,6 @@ struct NativeTranslationTests {
         })
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let host = try #require(translation.nativeHost)
-        #expect(findWebView(in: panel.contentView) == nil)
         #expect(panel.frame.size == NSSize(width: 510, height: 560))
         let editor = try await waitForEditor(in: panel)
         #expect(editor.string == "Original text")
@@ -72,7 +70,7 @@ struct NativeTranslationTests {
     }
 
     @Test func oversizedReplacementAndUndoStayInCurrentSession() async throws {
-        let env = try WebTestEnvironment(nativeTranslation: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let translation = env.controller.translation
         translation.open(.input, from: nil, menuAnchor: nil)
@@ -105,8 +103,7 @@ struct NativeTranslationTests {
     }
 
     @Test func languageMenusSelectSourceDetectedLanguageAndTarget() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true,
-                                         nativeSettings: true, nativeTranslation: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let translation = env.controller.translation
         translation.open(.input, from: nil, menuAnchor: nil)
@@ -162,14 +159,13 @@ struct NativeTranslationTests {
     }
 
     @Test func simulatedEnginesKeepOrderedResultsRetryAndIgnoreStaleText() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true,
-                                         nativeSettings: true, nativeTranslation: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let settings = env.store.settings
         let mock = TranslationMockService()
         let model = TranslationModel { job, _ in try await mock.translate(job) }
         let translation = TranslationController(settings: settings, clipboard: env.controller.clipboard,
-                                                model: model, native: true)
+                                                model: model)
         defer { translation.stop() }
         let existingWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
         translation.open(.input, from: nil, menuAnchor: nil)
@@ -264,8 +260,7 @@ struct NativeTranslationTests {
     }
 
     @Test func compositionStaysInEditorUntilCommit() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true,
-                                         nativeSettings: true, nativeTranslation: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let translation = env.controller.translation
         translation.open(.input, from: nil, menuAnchor: nil)
@@ -315,8 +310,7 @@ struct NativeTranslationTests {
     }
 
     @Test func pinDismissAndManageEnginesMatchExistingBehavior() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true,
-                                         nativeSettings: true, nativeTranslation: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         let translation = controller.translation

@@ -28,7 +28,7 @@ enum ClipboardPayload {
 final class LibraryStore {
     private(set) var records: [LibraryRecord] = []
     private(set) var notice: LibraryNotice?
-    /// 任意记录内容变化都会递增，供网页宿主等非 SwiftUI 观察者刷新。
+    /// 任意记录内容变化都会递增，供原生列表观察者刷新。
     private(set) var revision = 0 { didSet { lastSearch = nil } }
     @ObservationIgnored var beforeNotesDeleted: ((Set<UUID>) -> Bool)?
     @ObservationIgnored var onNotesDeleted: ((Set<UUID>) -> Void)?
@@ -288,32 +288,6 @@ final class LibraryStore {
         guard change({ context.insert(draft) }) else { throw LibraryError.invalidRequest }
         saved = true
         notify("便签已在其他窗口修改，\(origin == .quickPanel ? "快捷面板" : "当前窗口")草稿已另存为冲突副本。", level: .warning)
-    }
-
-    // WebKit may deliver a debounced edit after another window has already changed the note.
-    func applyWebNoteEdit(_ record: LibraryRecord, payload: [String: Any], title: Bool) throws {
-        let limit = title ? 10_000 : HistoryLimits.maximumItemBytes
-        guard record.kind == .note, record.deletedAt == nil,
-              let base = payload["base"] as? String, base.utf8.count <= limit,
-              let value = payload[title ? "title" : "body"] as? String, value.utf8.count <= limit else {
-            throw LibraryError.invalidRequest
-        }
-        let current = title ? record.title : record.body
-        guard current != value else { return }
-        let hasAttachments = !title && record.noteDocumentData.map {
-            (try? NoteDocument.decode($0).images.isEmpty) != true
-        } == true
-        if current.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") != base || hasAttachments {
-            let body = title ? record.body : value
-            let draft = try LibraryRecord(kind: .note, isClipboard: false,
-                                          title: "冲突副本 · " + (title ? value : record.displayTitle),
-                                          body: body, byteCount: body.utf8.count)
-            guard change({ context.insert(draft) }) else { throw LibraryError.invalidRequest }
-            notify("便签已在其他窗口修改，网页草稿已另存为冲突副本。", level: .warning)
-            return
-        }
-        if title { updateNote(record, title: value) }
-        else { updateNote(record, body: value) }
     }
 
     func updateNote(_ record: LibraryRecord, title: String? = nil, body: String? = nil) {

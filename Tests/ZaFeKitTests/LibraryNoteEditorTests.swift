@@ -5,7 +5,6 @@ import SwiftData
 import SwiftUI
 import Testing
 import UniformTypeIdentifiers
-import WebKit
 @testable import ZaFeKit
 
 @Suite(.serialized) @MainActor
@@ -237,7 +236,6 @@ struct LibraryNoteEditorTests {
         #expect(textView.handleImageClick(at: center, clickCount: 2))
         let previewWindow = try #require(application.windows.first { $0.title == "inline.png" && !existingWindows.contains(ObjectIdentifier($0)) })
         #expect(previewWindow.title == "inline.png")
-        #expect(findWebView(in: previewWindow.contentView) != nil)
         #expect(previewWindow.level == .statusBar)
         #expect(controller.windowShouldClose(previewWindow))
         previewWindow.close()

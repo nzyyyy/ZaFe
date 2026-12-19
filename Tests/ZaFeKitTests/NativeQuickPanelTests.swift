@@ -1,13 +1,12 @@
 import AppKit
 import SwiftData
-import WebKit
 import Testing
 @testable import ZaFeKit
 
 @MainActor
 struct NativeQuickPanelTests {
     @Test func shortcutSearchBackAndCopy() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let c = env.controller
         let other = try env.store.capture(.text("内容库"))
@@ -18,7 +17,6 @@ struct NativeQuickPanelTests {
         let panel = host.panel
         c.isPinned = true
         panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        #expect(findWebView(in: panel.contentView) == nil)
         host.search("滚动")
         try await Task.sleep(for: .milliseconds(150))
         #expect(host.rows.count == 32)
@@ -70,7 +68,7 @@ struct NativeQuickPanelTests {
 
 extension NativeQuickPanelTests {
     @Test func mixedRecordsAndCommands() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let rows = try env.seedNativeBaseline()
         let c = env.controller
@@ -138,7 +136,7 @@ extension NativeQuickPanelTests {
     }
 
     @Test func staleRichEditPreservesAttachment() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let note = try env.seedNativeBaseline()[5]
         let c = env.controller
@@ -165,68 +163,134 @@ extension NativeQuickPanelTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ZAFE_M1_COMPARE"] == "1"))
     func compareQuickHosts() async throws {
         let output = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent(".build/m1-compare")
+            .deletingLastPathComponent().appendingPathComponent(".build/m6/m1-compare")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for native in [false, true] {
-            let env = try WebTestEnvironment(nativeQuick: native)
-            defer { env.cleanUp() }
-            let records = try env.seedNativeBaseline()
-            let c = env.controller
-            let name = native ? "native" : "web"
-            let start = CACurrentMediaTime()
-            c.performShortcut(.quickPanel)
-            let host = try #require(c.quickHost)
-            let panel = host.panel
-            panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-            for _ in 0..<500 where !host.isPresented { try await Task.sleep(for: .milliseconds(10)) }
-            try #require(host.isPresented)
-            let root = try #require(panel.contentView)
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let records = try env.seedNativeBaseline()
+        let c = env.controller
+        let start = CACurrentMediaTime()
+        c.performShortcut(.quickPanel)
+        let host = try #require(c.quickHost)
+        let panel = host.panel
+        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        for _ in 0..<500 where !host.isPresented { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(host.isPresented)
+        let root = try #require(panel.contentView)
+        root.layoutSubtreeIfNeeded()
+        print("M1", "native", "presented_ms", (CACurrentMediaTime() - start) * 1000)
+        func capture(_ label: String) async throws {
+            try await Task.sleep(for: .milliseconds(260))
             root.layoutSubtreeIfNeeded()
-            print("M1", name, "presented_ms", (CACurrentMediaTime() - start) * 1000)
-            func capture(_ label: String) async throws {
-                try await Task.sleep(for: .milliseconds(260))
-                root.layoutSubtreeIfNeeded()
-                let image: NSImage
-                if let web = findWebView(in: root) {
-                    image = try await WebWorkspaceHost.snapshot(in: web, rect: web.bounds)
-                } else {
-                    root.displayIfNeeded()
-                    let rep = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
-                    root.cacheDisplay(in: root.bounds, to: rep)
-                    image = NSImage(cgImage: try #require(rep.cgImage), size: root.bounds.size)
-                }
-                let pixels = try PixelImage(image: image)
-                try pixels.pngData().write(to: output.appendingPathComponent("\(label)-\(name).png"))
-                if native {
-                    let web = try #require(NSImage(contentsOf: output.appendingPathComponent("\(label)-web.png")))
-                    let reference = try PixelImage(image: web)
-                    try #require(reference.width == pixels.width && reference.height == pixels.height)
-                    let diff = PixelComparison.compare(reference: reference, candidate: pixels)
-                    print("M1", label, pixels.width, pixels.height, diff.differenceCount)
-                    try diff.differenceImage(reference: reference, candidate: pixels).pngData()
-                        .write(to: output.appendingPathComponent("\(label)-diff.png"))
-                }
-            }
-            for theme in WorkspaceTheme.allCases {
-                c.changeWorkspaceTheme(theme)
-                try await capture(theme.rawValue)
-            }
-            c.changeWorkspaceTheme(.graphite)
-            c.quickQuery = "refused"
-            try await capture("search")
-            c.showQuickDetail(records[2])
-            try await capture("ocr")
-            c.closeQuickDetail()
-            c.quickQuery = "无匹配项"
-            c.changeWorkspaceTheme(.comic)
-            try await capture("empty")
-            c.quickQuery = ""
-            c.changeWorkspaceTheme(.native)
-            panel.setContentSize(QuickPanel.minimumSize)
-            try await capture("minimum")
-            c.showQuickDetail(records[5])
-            try await capture("note")
+            root.displayIfNeeded()
+            let rep = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
+            root.cacheDisplay(in: root.bounds, to: rep)
+            let image = NSImage(cgImage: try #require(rep.cgImage), size: root.bounds.size)
+            let pixels = try PixelImage(image: image)
+            try pixels.pngData().write(to: output.appendingPathComponent("\(label)-native.png"))
+            print("M1", label, pixels.width, pixels.height)
         }
+        for theme in WorkspaceTheme.allCases {
+            c.changeWorkspaceTheme(theme)
+            try await capture(theme.rawValue)
+        }
+        c.changeWorkspaceTheme(.graphite)
+        c.quickQuery = "refused"
+        try await capture("search")
+        c.showQuickDetail(records[2])
+        try await capture("ocr")
+        c.closeQuickDetail()
+        c.quickQuery = "无匹配项"
+        c.changeWorkspaceTheme(.comic)
+        try await capture("empty")
+        c.quickQuery = ""
+        c.changeWorkspaceTheme(.native)
+        panel.setContentSize(QuickPanel.minimumSize)
+        try await capture("minimum")
+        c.showQuickDetail(records[5])
+        try await capture("note")
+    }
+
+    @Test func noteAutoPinRespectsPreferenceAndManualPin() throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let controller = env.controller
+        controller.settings.autoPinNotes = false
+        controller.newNote()
+        let note = try #require(controller.quickDetail)
+        #expect(!controller.isPinned)
+        controller.closeQuickDetail()
+        controller.isPinned = true
+        controller.showQuickDetail(note)
+        #expect(controller.isPinned)
+        controller.closeQuickDetail()
+        controller.isPinned = false
+        controller.settings.autoPinNotes = true
+        controller.showQuickDetail(note)
+        #expect(controller.isPinned)
+        controller.closeQuickPanel(returnFocus: false)
+    }
+
+    @Test func opensNativeNoteEditorWindow() throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let note = try #require(env.store.newNote())
+        env.store.updateNote(note, title: "富便签", body: "正文")
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        env.controller.openNoteEditor(note)
+        let window = try #require(NSApp.windows.first {
+            $0.title == "富便签" && !existing.contains(ObjectIdentifier($0))
+        })
+        #expect(window.isVisible)
+        window.close()
+    }
+
+    @Test func quickCopyLeavesListOpenAndConfirmsOnlySuccessfulWrites() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let controller = env.controller
+        let text = try env.store.capture(.text("快捷复制全文"))
+        let note = try #require(env.store.newNote())
+        controller.toggleQuickPanel()
+        let host = try #require(controller.quickHost as? NativeQuickPanelController)
+        controller.isPinned = true
+        host.panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        host.copy(text.id)
+        #expect(env.pasteboard.string(forType: .string) == text.body)
+        #expect(controller.quickDetail == nil)
+        #expect(host.panel.isVisible)
+        #expect(controller.copiedRecordID == text.id)
+        let count = env.pasteboard.changeCount
+        controller.copyQuickRecord(note)
+        #expect(env.pasteboard.changeCount == count)
+        #expect(controller.copiedRecordID == text.id)
+        env.store.updateNote(note, title: "标题", body: "正文")
+        controller.copyQuickRecord(note)
+        #expect(env.pasteboard.string(forType: .string) == "正文")
+        #expect(controller.copiedRecordID == note.id)
+        controller.closeQuickPanel(returnFocus: false)
+    }
+
+    @Test func quickPanelShowsImageSearchAndClearsStaleResults() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let image = try env.store.capture(.image(samplePNG()))
+        let result = ImageOCRTests.sample
+        env.controller.toggleQuickPanel()
+        let host = try #require(env.controller.quickHost as? NativeQuickPanelController)
+        host.panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        host.refresh()
+        #expect(host.rows.contains { $0.id == image.id })
+        host.search("连接")
+        host.refresh()
+        #expect(host.rows.isEmpty)
+        env.store.saveOCR(image, result: result, layout: try result.encodedLayout())
+        host.refresh()
+        #expect(host.rows.map(\.id) == [image.id])
+        env.store.clearOCR()
+        host.refresh()
+        #expect(host.rows.isEmpty)
+        env.controller.closeQuickPanel(returnFocus: false)
     }
 }
 
@@ -234,71 +298,69 @@ extension NativeQuickPanelTests {
     @Test(.enabled(if: ["1", "native"].contains(ProcessInfo.processInfo.environment["ZAFE_M1_BENCH"] ?? "")))
     func measureQuickList() async throws {
         for count in [8, 1_000, 10_000] {
-            for native in [true, false] {
-                if !native && ProcessInfo.processInfo.environment["ZAFE_M1_BENCH"] == "native" { continue }
-                let env = try WebTestEnvironment(nativeQuick: native)
-                defer { env.cleanUp() }
-                let context = ModelContext(env.store.container)
-                for row in try SpikeDemo.records(count - 1) { context.insert(row) }
-                try context.save()
-                // One regular write reloads the batch through LibraryStore's own context.
-                try #require(env.store.newNote() != nil)
-                try #require(env.store.records.count == count)
-                let c = env.controller
-                let name = native ? "native" : "web"
-                let start = CACurrentMediaTime()
-                c.performShortcut(.quickPanel)
-                let host = try #require(c.quickHost)
-                let panel = host.panel
-                panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-                let root = try #require(panel.contentView)
-                let web = findWebView(in: root)
-                func waitForRows(_ expected: Int) async throws {
-                    let deadline = CACurrentMediaTime() + 180
-                    while CACurrentMediaTime() < deadline {
-                        if host.isPresented {
-                            if let web {
-                                if try await web.evaluateJavaScript("document.querySelectorAll('.record-row').length") as? Int == expected { return }
-                            } else if let model = host as? NativeQuickPanelController, model.rows.count == expected {
-                                root.layoutSubtreeIfNeeded()
-                                root.displayIfNeeded()
-                                return
-                            }
-                        }
-                        try await Task.sleep(for: .milliseconds(5))
+            let env = try TestEnvironment()
+            defer { env.cleanUp() }
+            let mode = ProcessInfo.processInfo.environment["ZAFE_M1_DATA"] ?? "short"
+            let mixed = mode == "mixed"
+            try env.seedList(count, mixed: mixed)
+            let c = env.controller
+            let name = "native"
+            let start = CACurrentMediaTime()
+            c.performShortcut(.quickPanel)
+            let host = try #require(c.quickHost)
+            let panel = host.panel
+            panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+            let root = try #require(panel.contentView)
+            func waitForRows(_ expected: Int) async throws {
+                let deadline = CACurrentMediaTime() + 180
+                while CACurrentMediaTime() < deadline {
+                    if host.isPresented, let model = host as? NativeQuickPanelController, model.rows.count == expected {
+                        root.layoutSubtreeIfNeeded()
+                        root.displayIfNeeded()
+                        return
                     }
-                    throw LibraryError.invalidRequest
+                    try await Task.sleep(for: .milliseconds(5))
                 }
-                try await waitForRows(count)
-                print("LIST", name, count, "first_ms", (CACurrentMediaTime() - start) * 1000)
-                for query in ["周五", "", "周五", "", "周五", ""] {
+                throw LibraryError.invalidRequest
+            }
+            try await waitForRows(count)
+            print("LIST", name, mode, count, "first_ms", (CACurrentMediaTime() - start) * 1000)
+            if mode == "cold" { return }
+            if count == 8 {
+                for _ in 1...30 {
+                    try #require(c.closeQuickPanel(returnFocus: false))
                     let t = CACurrentMediaTime()
-                    c.quickQuery = query
-                    try await waitForRows(query.isEmpty ? count : count / 8)
-                    print("LIST", name, count, query.isEmpty ? "reset_ms" : "search_ms", (CACurrentMediaTime() - t) * 1000)
-                }
-                if native {
-                    func targets(_ view: NSView) -> Int {
-                        if view is QuickRowTarget.Target { return 1 }
-                        return view.subviews.reduce(0) { $0 + targets($1) }
-                    }
-                    let t = CACurrentMediaTime()
-                    let visible = c.quickRecords
-                    let fetched = CACurrentMediaTime()
-                    let ids = visible.map(\.id)
-                    let mapped = CACurrentMediaTime()
-                    try #require(ids.count == count)
-                    print("PHASE", count, "repeat_query_ms", (fetched - t) * 1000, "ids_ms", (mapped - fetched) * 1000,
-                          "mounted_rows", targets(root))
+                    c.performShortcut(.quickPanel)
+                    try await waitForRows(count)
+                    print("LIST", name, mode, count, "warm_ms", (CACurrentMediaTime() - t) * 1000)
+                    try await Task.sleep(for: .milliseconds(50))
                 }
             }
+            for query in ["周五", "", "周五", "", "周五", ""] {
+                let t = CACurrentMediaTime()
+                c.quickQuery = query
+                try await waitForRows(query.isEmpty ? count : count / 8 + (mixed ? 1 : 0))
+                print("LIST", name, mode, count, query.isEmpty ? "reset_ms" : "search_ms", (CACurrentMediaTime() - t) * 1000)
+            }
+            func targets(_ view: NSView) -> Int {
+                if view is QuickRowTarget.Target { return 1 }
+                return view.subviews.reduce(0) { $0 + targets($1) }
+            }
+            let t = CACurrentMediaTime()
+            let visible = c.quickRecords
+            let fetched = CACurrentMediaTime()
+            let ids = visible.map(\.id)
+            let mapped = CACurrentMediaTime()
+            try #require(ids.count == count)
+            print("PHASE", count, "repeat_query_ms", (fetched - t) * 1000, "ids_ms", (mapped - fetched) * 1000,
+                  "mounted_rows", targets(root))
         }
     }
 }
 
 extension NativeQuickPanelTests {
     @Test func searchCompositionAndReopen() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let c = env.controller
         _ = try env.store.capture(.text("周五"))

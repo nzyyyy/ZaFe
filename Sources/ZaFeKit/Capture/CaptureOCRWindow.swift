@@ -16,7 +16,6 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     private var task: Task<Void, Never>?
     private var requestID: UUID?
     private var workspaceTheme: WorkspaceTheme = .native
-    private weak var webFooter: CaptureWebControls?
     var onClose: (() -> Void)?
 
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
@@ -36,8 +35,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         updateFooter()
     }
 
-    init(native: Bool = false,
-         recognize: @escaping (CGImage) async throws -> CaptureOCRResult = CaptureOCR.recognize,
+    init(recognize: @escaping (CGImage) async throws -> CaptureOCRResult = CaptureOCR.recognize,
          copyText: @escaping (String) -> Void, favoriteText: @escaping (String) -> Void) {
         self.recognize = recognize
         self.copyText = copyText
@@ -49,10 +47,10 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         isReleasedWhenClosed = false
         contentMinSize = NSSize(width: 560, height: 280)
         delegate = self
-        buildContent(native: native)
+        buildContent()
     }
 
-    private func buildContent(native: Bool) {
+    private func buildContent() {
         imageView.onSelect = { [weak self] range, endpoint in
             self?.select(range ?? NSRange(location: 0, length: 0), reveal: endpoint)
         }
@@ -121,22 +119,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         let container = NSViewController()
         container.view = NSView()
         container.addChild(split)
-        let footer: NSView
-        if native {
-            footer = footerHost
-        } else {
-            let web = CaptureWebControls(.ocr, frame: CGRect(x: 0, y: 0, width: 820, height: 38), fallback: footerHost)
-            web.onAction = { [weak self] action, _ in
-                switch action {
-                case "copySelection": self?.copySelection()
-                case "copyAll": self?.copyAll()
-                case "favorite": self?.favorite()
-                default: break
-                }
-            }
-            webFooter = web
-            footer = web
-        }
+        let footer = footerHost
         for child in [split.view, footer] {
             child.translatesAutoresizingMaskIntoConstraints = false
             container.view.addSubview(child)
@@ -241,9 +224,6 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         footerModel.lineCount = lines
         footerModel.hasSelection = hasSelection
         footerModel.statusText = lines > 0 ? "识别结果 · \(lines) 行" : "识别未完成"
-        webFooter?.update([
-            "theme": workspaceTheme.rawValue, "lineCount": lines, "hasSelection": hasSelection
-        ])
     }
 
     func textViewDidChangeSelection(_ notification: Notification) { syncSelection() }

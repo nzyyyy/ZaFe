@@ -5,7 +5,6 @@ import SwiftData
 import SwiftUI
 import Testing
 import UniformTypeIdentifiers
-import WebKit
 @testable import ZaFeKit
 
 @Suite(.serialized) @MainActor
@@ -92,23 +91,23 @@ struct LibraryQuickPanelTests {
         })
         try await Task.sleep(for: .milliseconds(50))
         #expect(panel.isVisible)
-        let webView = try #require(findWebView(in: panel.contentView))
-        let clipboardFocus = try? await webView.evaluateJavaScript(
-            "document.activeElement?.matches('[data-field=\"translationText\"]') ?? false"
-        )
-        #expect((clipboardFocus as? Bool) != true)
+        let host = try #require(controller.translation.nativeHost)
+        for _ in 0..<120 where host.editor == nil {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let editor = try #require(host.editor)
+        #expect(panel.firstResponder !== editor)
 
         controller.performShortcut(.translateInput)
         #expect(controller.translation.model.origin == .input)
         #expect(controller.translation.model.text == "Original text")
         #expect(pasteboard.string(forType: .string) == "Original text")
-        let focused = try await waitForBool(webView, attempts: 200, script: "document.activeElement?.matches('[data-field=\"translationText\"]') ?? false")
-        #expect(focused)
-        let caret = try? await webView.evaluateJavaScript("""
-        (() => { const el = document.querySelector('[data-field="translationText"]');
-          return el ? el.selectionStart + ',' + el.selectionEnd : ''; })()
-        """)
-        #expect(caret as? String == "13,13")
+        for _ in 0..<120 where panel.firstResponder !== editor {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(panel.firstResponder === editor)
+        #expect(editor.selectedRange() == NSRange(location: 13, length: 0))
 
         var requested = false
         controller.translation.requestSelectionAccess = { requested = true; return false }
@@ -333,11 +332,10 @@ struct LibraryQuickPanelTests {
             let container = try #require(panel.contentView)
             #expect(!container.isOpaque)
             #expect(container.layer?.cornerRadius == QuickPanel.cornerRadius)
-            let webView = try #require(findWebView(in: container))
-            #expect(webView.alphaValue == 1)
+            #expect(container.alphaValue == 1)
             panel.setFrame(target, display: false)
             container.layoutSubtreeIfNeeded()
-            #expect(webView.frame == container.bounds)
+            #expect(!container.subviews.isEmpty && container.bounds.size == target.size)
             controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
             #expect(QuickPanel.savedFrame(in: library.settings.defaults) == target)
             controller.newNote()
@@ -361,7 +359,7 @@ struct LibraryQuickPanelTests {
             #expect(panel.isVisible)
             let down = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                    windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 125))
-            #expect(controller.handleKey(down) === down)
+            #expect(controller.handleKey(down) == nil)
             #expect(controller.quickSelection == selection)
             controller.isAdjustingPanelAppearance = true
             controller.closeQuickPanel(returnFocus: false)
@@ -449,26 +447,24 @@ struct LibraryQuickPanelTests {
         controller.toggleQuickPanelAppearance()
         try await Task.sleep(for: .milliseconds(50))
         #expect(controller.isAdjustingPanelAppearance)
-        #expect(panel.firstResponder === panel || panel.firstResponder is WKWebView)
+        #expect(panel.firstResponder === panel)
         controller.toggleQuickPanelAppearance()
         #expect(!controller.isAdjustingPanelAppearance)
-        #expect(panel.firstResponder === panel || panel.firstResponder is WKWebView)
+        #expect(panel.firstResponder === panel)
         try await Task.sleep(for: .milliseconds(50))
-        #expect(panel.firstResponder === panel || panel.firstResponder is WKWebView)
+        #expect(panel.firstResponder === panel)
         #expect(controller.quickFilter == .text)
 
         controller.showQuickDetail(files)
         try await Task.sleep(for: .milliseconds(50))
         #expect(controller.quickDetail?.id == files.id)
-        #expect(panel.firstResponder === panel || panel.firstResponder is WKWebView)
+        #expect(panel.firstResponder === panel)
         controller.closeQuickDetail()
 
         controller.newNote()
         try await Task.sleep(for: .milliseconds(50))
         #expect(controller.quickDetail != nil)
-        #expect(!(panel.firstResponder is NSTextView))
-        #expect(!(panel.firstResponder is NSTextField))
-        #expect(!(panel.firstResponder is NSButton))
+        #expect(panel.firstResponder is NSTextView)
         controller.closeQuickDetail()
         try await Task.sleep(for: .milliseconds(50))
         #expect(!(panel.firstResponder is NSTextView))

@@ -207,7 +207,6 @@ final class CaptureRecording {
     private let sourceRect: CGRect
     private let pixelSize: CGSize
     private let destination: URL
-    let nativeControls: Bool
     private(set) var phase: Phase = .ready {
         didSet {
             updateRecorderAppearance()
@@ -237,13 +236,11 @@ final class CaptureRecording {
     @ObservationIgnored private var elapsedBeforeResume: TimeInterval = 0
     @ObservationIgnored private var resumedAt: Date?
 
-    init(displayID: CGDirectDisplayID, rect: CGRect, pixelSize: CGSize, directory: URL,
-         native: Bool = false) {
+    init(displayID: CGDirectDisplayID, rect: CGRect, pixelSize: CGSize, directory: URL) {
         self.displayID = displayID
         sourceRect = rect
         self.pixelSize = pixelSize
         destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
-        nativeControls = native
     }
 
     func show(near frame: CGRect) {
@@ -263,49 +260,30 @@ final class CaptureRecording {
         self.outline = outline
         outline.orderFrontRegardless()
 
-        let size = RecordingBar.size
+        let size = NativeRecordingBar.size
         let windowFrame = CGRect(x: frame.minX, y: frame.minY - size.height - 5, width: size.width, height: size.height)
         let panel = CapturePanel(contentRect: PinShelf.visibleFrame(windowFrame), styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
-        if nativeControls {
-            let bar = NativeRecordingBar(frame: CGRect(origin: .zero, size: size))
-            bar.onCancel = { [weak self] in self?.cancel() }
-            bar.onStart = { [weak self] in self?.start() }
-            bar.onPause = { [weak self] in self?.togglePause() }
-            bar.onStop = { [weak self] in self?.finish() }
-            bar.onSystemAudio = { [weak self] value in
-                guard let self, phase == .ready else { return }
-                systemAudio = value
-            }
-            bar.onMicrophone = { [weak self] value in
-                guard let self, phase == .ready else { return }
-                microphone = value
-            }
-            bar.onShowMouseClicks = { [weak self] value in
-                guard let self, phase == .ready else { return }
-                showMouseClicks = value
-            }
-            bar.autoresizingMask = [.width, .height]
-            panel.contentView = bar
-            nativeBar = bar
-        } else {
-            let view = NSHostingView(rootView: RecordingBar(recording: self))
-            let web = CaptureWebControls(.recording, frame: CGRect(origin: .zero, size: size), fallback: view)
-            web.onAction = { [weak self] action, value in
-                guard let self else { return }
-                switch action {
-                case "start": start()
-                case "cancel": cancel()
-                case "pause": togglePause()
-                case "stop": finish()
-                case "systemAudio" where phase == .ready: systemAudio = value == "true"
-                case "microphone" where phase == .ready: microphone = value == "true"
-                case "showMouseClicks" where phase == .ready: showMouseClicks = value == "true"
-                default: break
-                }
-            }
-            panel.contentView = web
+        let bar = NativeRecordingBar(frame: CGRect(origin: .zero, size: size))
+        bar.onCancel = { [weak self] in self?.cancel() }
+        bar.onStart = { [weak self] in self?.start() }
+        bar.onPause = { [weak self] in self?.togglePause() }
+        bar.onStop = { [weak self] in self?.finish() }
+        bar.onSystemAudio = { [weak self] value in
+            guard let self, phase == .ready else { return }
+            systemAudio = value
         }
+        bar.onMicrophone = { [weak self] value in
+            guard let self, phase == .ready else { return }
+            microphone = value
+        }
+        bar.onShowMouseClicks = { [weak self] value in
+            guard let self, phase == .ready else { return }
+            showMouseClicks = value
+        }
+        bar.autoresizingMask = [.width, .height]
+        panel.contentView = bar
+        nativeBar = bar
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -332,17 +310,9 @@ final class CaptureRecording {
     private func updateRecorderAppearance() {
         let seconds = max(0, Int(elapsed(at: .now)))
         let clock = String(format: "%02d:%02d", seconds / 60, seconds % 60)
-        if let web = panel?.contentView as? CaptureWebControls {
-            web.update([
-                "theme": workspaceTheme.rawValue, "phase": phase.rawValue, "systemAudio": systemAudio,
-                "microphone": microphone, "showMouseClicks": showMouseClicks,
-                "clock": clock, "message": message ?? ""
-            ])
-        } else {
-            nativeBar?.update(theme: workspaceTheme, phase: phase, systemAudio: systemAudio,
-                              microphone: microphone, showMouseClicks: showMouseClicks,
-                              clock: clock, message: message ?? "")
-        }
+        nativeBar?.update(theme: workspaceTheme, phase: phase, systemAudio: systemAudio,
+                          microphone: microphone, showMouseClicks: showMouseClicks,
+                          clock: clock, message: message ?? "")
     }
 
     private func updateRecordingClock() {
@@ -496,6 +466,7 @@ final class CaptureRecording {
 
 @MainActor
 final class NativeRecordingBar: NSView {
+    static let size = CGSize(width: 600, height: 82)
     var onCancel: (() -> Void)?
     var onStart: (() -> Void)?
     var onPause: (() -> Void)?
@@ -699,105 +670,5 @@ final class NativeRecordingBar: NSView {
         messageLabel.frame = CGRect(x: 8, y: rowY + rowHeight + 4,
                                     width: max(0, bounds.width - 16),
                                     height: max(0, bounds.height - (rowY + rowHeight + 4) - 6))
-    }
-}
-
-private struct RecordingBar: View {
-    static let size = CGSize(width: 600, height: 82)
-    @Bindable var recording: CaptureRecording
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        let theme = recording.workspaceTheme
-        let busy = recording.phase == .starting || recording.phase == .finishing
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 7) {
-                switch recording.phase {
-                case .ready, .starting:
-                    Image(systemName: "record.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(theme.accent)
-                        .accessibilityHidden(true)
-                    Text(recording.phase == .starting ? "正在启动…" : "录屏选项")
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                    option("系统声音", $recording.systemAudio, theme: theme, disabled: busy)
-                    option("麦克风", $recording.microphone, theme: theme, disabled: busy)
-                    option("显示点击", $recording.showMouseClicks, theme: theme, disabled: busy)
-                    Spacer(minLength: 0)
-                    Button("取消") { recording.cancel() }
-                        .buttonStyle(CaptureControlButtonStyle())
-                        .disabled(busy)
-                    Button("开始录屏") { recording.start() }
-                        .buttonStyle(CaptureControlButtonStyle(prominent: true))
-                        .disabled(busy)
-                case .recording, .paused, .finishing:
-                    Circle()
-                        .fill(Color(nsColor: NSColor(srgbRed: 0xd3 / 255, green: 0x4c / 255, blue: 0x62 / 255, alpha: 1)))
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                    Text(recording.phase == .finishing ? "正在保存…" : recording.phase == .paused ? "已暂停" : "录制中")
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let seconds = max(0, Int(recording.elapsed(at: context.date)))
-                        Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
-                            .font(.system(size: 12, design: .monospaced))
-                            .monospacedDigit()
-                            .accessibilityLabel("已录制 \(seconds / 60) 分 \(seconds % 60) 秒")
-                    }
-                    Spacer(minLength: 0)
-                    Button(recording.phase == .paused ? "继续" : "暂停") { recording.togglePause() }
-                        .buttonStyle(CaptureControlButtonStyle())
-                        .disabled(busy)
-                    Button("停止") { recording.finish() }
-                        .buttonStyle(CaptureControlButtonStyle(prominent: true))
-                        .disabled(busy)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let message = recording.message, !message.isEmpty {
-                Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.dangerColor)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(message)
-            }
-        }
-        .foregroundStyle(theme.ink)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-        .frame(width: Self.size.width, height: Self.size.height, alignment: .leading)
-        .background(theme == .native
-                    ? AnyShapeStyle(reduceTransparency ? AnyShapeStyle(theme.canvas) : AnyShapeStyle(.regularMaterial))
-                    : AnyShapeStyle(theme.surface),
-                    in: RoundedRectangle(cornerRadius: theme.panelRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: theme.panelRadius)
-                .strokeBorder(theme == .native ? Color.white.opacity(0.55) : theme.line,
-                              lineWidth: theme == .deco || theme == .comic ? 2 : 1)
-                .allowsHitTesting(false)
-        }
-        .workspaceTheme(theme)
-    }
-
-    private func option(_ title: String, _ value: Binding<Bool>, theme: WorkspaceTheme, disabled: Bool) -> some View {
-        let radius: CGFloat = theme == .native ? 999 : 5
-        return Toggle(title, isOn: value)
-            .toggleStyle(.checkbox)
-            .font(.system(size: 11))
-            .foregroundStyle(theme.muted)
-            .tint(theme.accent)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(theme.palette.map { Color(nsColor: $0.control) } ?? Color.primary.opacity(0.06),
-                        in: RoundedRectangle(cornerRadius: radius))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius).strokeBorder(theme.line, lineWidth: 1)
-            }
-            .opacity(disabled ? 0.54 : 1)
-            .disabled(disabled)
-            .accessibilityLabel(title)
     }
 }

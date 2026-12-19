@@ -45,7 +45,7 @@ final class LibrarySelectionModel {
         if mainSelectedIDs.isEmpty, let first = visible.first { mainSelection = first.id }
     }
 
-    /// 网页内容库的单击/⌘/Shift 多选入口。
+    /// 内容库的单击/⌘/Shift 多选入口。
     func select(_ id: UUID, extending: Bool = false, toggling: Bool = false,
                 visible: [LibraryRecord], isVisible: (UUID) -> Bool) {
         if !extending && !toggling {

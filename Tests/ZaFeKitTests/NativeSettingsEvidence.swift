@@ -1,6 +1,5 @@
 import AppKit
 import Testing
-import WebKit
 @testable import ZaFeKit
 
 @MainActor
@@ -16,27 +15,16 @@ struct NativeSettingsEvidence {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ZAFE_M3_COMPARE"] == "1"))
     func compareSettings() async throws {
-        let output = repo.appendingPathComponent(".build/m3-compare")
+        let output = repo.appendingPathComponent(".build/m6/m3-compare")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let nativeEnv = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true, nativeSettings: true)
-        let webEnv = try WebTestEnvironment()
-        defer {
-            nativeEnv.cleanUp()
-            webEnv.cleanUp()
-        }
+        let nativeEnv = try TestEnvironment()
+        defer { nativeEnv.cleanUp() }
 
         nativeEnv.controller.showSettings()
         let nativeWindow = try #require(nativeEnv.controller.windows.settingsWindow)
         nativeWindow.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let native = try #require(nativeEnv.controller.windows.settingsHost as? NativeSettingsController)
         let nativeRoot = try #require(nativeWindow.contentView)
-
-        webEnv.controller.showSettings()
-        let webWindow = try #require(webEnv.controller.windows.settingsWindow)
-        webWindow.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        let webSettings = try #require(webEnv.controller.windows.settingsWeb)
-        let webView = try #require(findWebView(in: webWindow.contentView))
-        try #require(await waitForBool(webView, script: "window.ZaFeViews?.state.settingsInitialized === true"))
 
         let scenarios: [Scenario] = [
             Scenario(label: "general", page: .general, themes: WorkspaceTheme.allCases),
@@ -51,29 +39,19 @@ struct NativeSettingsEvidence {
             Scenario(label: "annotation-behavior", page: .behavior, themes: [.native]),
             Scenario(label: "annotation-palette", page: .palette, themes: [.native]),
             Scenario(label: "annotation-shortcuts", page: .shortcuts, themes: [.native]),
-            Scenario(label: "engines", page: .engines, themes: [.native, .pixel]),
+            Scenario(label: "engines", page: .engines, themes: WorkspaceTheme.allCases),
             Scenario(label: "engine-detail", page: .engineDetail, themes: [.native, .graphite]),
         ]
 
         for scenario in scenarios {
             for theme in scenario.themes {
                 nativeEnv.controller.changeWorkspaceTheme(theme)
-                webEnv.controller.changeWorkspaceTheme(theme)
-                try await navigate(scenario.page, native: native, web: webSettings, webView: webView)
-                try #require(await waitForBool(webView, script: "document.documentElement.dataset.theme === '\(theme.rawValue)'"))
+                navigate(scenario.page, native: native)
                 try await Task.sleep(for: .milliseconds(260))
                 nativeRoot.layoutSubtreeIfNeeded()
                 nativeRoot.displayIfNeeded()
                 let name = "\(scenario.label)-\(theme.rawValue)"
-                let candidate = try captureNative(nativeRoot, name: "\(name)-native", output: output)
-                let reference = try await captureWeb(webView, name: "\(name)-web", output: output)
-                #expect(reference.width == candidate.width && reference.height == candidate.height)
-                if reference.width == candidate.width, reference.height == candidate.height {
-                    let diff = PixelComparison.compare(reference: reference, candidate: candidate)
-                    print("M3DIFF", name, candidate.width, candidate.height, diff.differenceCount)
-                    try diff.differenceImage(reference: reference, candidate: candidate).pngData()
-                        .write(to: output.appendingPathComponent("\(name)-diff.png"))
-                }
+                _ = try captureNative(nativeRoot, name: "\(name)-native", output: output)
             }
         }
 
@@ -132,7 +110,6 @@ struct NativeSettingsEvidence {
         _ = try captureNative(content, name: "delete-confirmation", output: output)
         nativeWindow.endSheet(sheet, returnCode: .alertFirstButtonReturn)
         nativeWindow.orderOut(nil)
-        webWindow.orderOut(nil)
     }
 
     private func residentMB() -> Double {
@@ -147,11 +124,10 @@ struct NativeSettingsEvidence {
         return Double(info.resident_size) / 1048576
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["ZAFE_M3_BENCH"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ZAFE_M3_BENCH"] == "native"))
     func measureSettings() async throws {
-        let name = try #require(ProcessInfo.processInfo.environment["ZAFE_M3_BENCH"])
-        let native = name == "native"
-        let env = try WebTestEnvironment(nativeQuick: native, nativeLibrary: native, nativeSettings: native)
+        let name = "native"
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let c = env.controller
         func sample(_ label: String, _ value: Double) {
@@ -163,22 +139,9 @@ struct NativeSettingsEvidence {
         let window = try #require(c.windows.settingsWindow)
         window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
         let root = try #require(window.contentView)
-        let web = findWebView(in: root)
-        let host = c.windows.settingsHost as? NativeSettingsController
-        try #require((host != nil) == native && (web == nil) == native)
+        let host = try #require(c.windows.settingsHost as? NativeSettingsController)
         func ready(_ page: SettingsPage) async throws {
-            if let web {
-                let deadline = CACurrentMediaTime() + 10
-                while CACurrentMediaTime() < deadline {
-                    if window.alphaValue > 0,
-                       try await web.evaluateJavaScript("window.ZaFeViews?.state.settingsInitialized && window.ZaFeViews.state.settingsTab === '\(page.rawValue)'") as? Bool == true {
-                        return
-                    }
-                    try await Task.sleep(for: .milliseconds(1))
-                }
-                throw LibraryError.invalidRequest
-            }
-            try #require(host?.page == page)
+            try #require(host.page == page)
             root.layoutSubtreeIfNeeded()
             root.displayIfNeeded()
         }
@@ -198,11 +161,7 @@ struct NativeSettingsEvidence {
         for _ in 0..<5 {
             for page in [SettingsPage.style, .engines] {
                 let t = CACurrentMediaTime()
-                if let host { host.navigate(page) }
-                else if let settings = c.windows.settingsWeb {
-                    let result = await settings.handle(["action":"setSettingsTab", "payload":["tab":page.rawValue]])
-                    try #require(result["ok"] as? Bool == true)
-                }
+                host.navigate(page)
                 try await ready(page)
                 sample(page.rawValue + "_ms", (CACurrentMediaTime() - t) * 1000)
                 try await Task.sleep(for: .milliseconds(200))
@@ -213,21 +172,11 @@ struct NativeSettingsEvidence {
         sample("closed_mb", residentMB())
     }
 
-    private func navigate(_ page: SettingsPage, native: NativeSettingsController,
-                          web: WebSettingsController, webView: WKWebView) async throws {
+    private func navigate(_ page: SettingsPage, native: NativeSettingsController) {
         if page == .engineDetail {
-            let engines = await web.handle(["action": "setSettingsTab", "payload": ["tab": "engines"]])
-            #expect(engines["ok"] as? Bool == true)
-            try #require(await waitForBool(webView, script: "window.ZaFeViews.state.settingsTab === 'engines'"))
-            let detail = await web.handle(["action": "openEngine", "payload": ["id": TranslationEngineID.builtIn(.deepL).webID]])
-            #expect(detail["ok"] as? Bool == true)
             native.openEngine(.builtIn(.deepL))
-            try #require(await waitForBool(webView, script: "window.ZaFeViews.state.settingsTab === 'engineDetail'"))
         } else {
-            let result = await web.handle(["action": "setSettingsTab", "payload": ["tab": page.rawValue]])
-            #expect(result["ok"] as? Bool == true)
             native.navigate(page)
-            try #require(await waitForBool(webView, script: "window.ZaFeViews.state.settingsTab === '\(page.rawValue)'"))
         }
     }
 
@@ -235,13 +184,6 @@ struct NativeSettingsEvidence {
         let rep = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
         root.cacheDisplay(in: root.bounds, to: rep)
         let image = NSImage(cgImage: try #require(rep.cgImage), size: root.bounds.size)
-        let pixels = try PixelImage(image: image)
-        try pixels.pngData().write(to: output.appendingPathComponent("\(name).png"))
-        return pixels
-    }
-
-    private func captureWeb(_ webView: WKWebView, name: String, output: URL) async throws -> PixelImage {
-        let image = try await WebWorkspaceHost.snapshot(in: webView, rect: webView.bounds)
         let pixels = try PixelImage(image: image)
         try pixels.pngData().write(to: output.appendingPathComponent("\(name).png"))
         return pixels

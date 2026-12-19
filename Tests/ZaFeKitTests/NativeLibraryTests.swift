@@ -6,8 +6,24 @@ import Testing
 
 @MainActor
 struct NativeLibraryTests {
+    // Only dispatch to the fixture window. Coordinates are in points at the fixed test sizes below.
+    private func click(_ window: NSWindow, x: CGFloat, y: CGFloat) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+        }
+    }
+
+    private func fixturePNG() throws -> Data {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        return try Data(contentsOf: repo.appendingPathComponent("Resources/IconDesign/ZaFe-AppIcon.png"))
+    }
+
     @Test func nativeWindowFiltersScopeAndSearch() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let rows = try env.seedNativeBaseline()
         let controller = env.controller
@@ -15,7 +31,6 @@ struct NativeLibraryTests {
         let host = try #require(controller.windows.libraryHost as? NativeLibraryController)
         let window = host.window
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        #expect(findWebView(in: window.contentView) == nil)
         #expect(window.isVisible)
         try await Task.sleep(for: .milliseconds(120))
         #expect(host.rows.count == 6)
@@ -65,7 +80,7 @@ struct NativeLibraryTests {
     }
 
     @Test func multiSelectionTrashAndFileReferences() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let rows = try env.seedNativeBaseline()
         let controller = env.controller
@@ -126,22 +141,43 @@ struct NativeLibraryTests {
     }
 
     @Test func sharedDetailOCRPreviewAndFileActions() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
-        let rows = try env.seedNativeBaseline()
+        let rows = try env.seedNativeBaseline(imageData: fixturePNG())
         let controller = env.controller
         controller.showManager()
         let host = try #require(controller.windows.libraryHost as? NativeLibraryController)
         host.window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         try await Task.sleep(for: .milliseconds(120))
 
+        controller.changeWorkspaceTheme(.graphite)
+        host.window.setContentSize(NSSize(width: 1110, height: 594))
         host.search("refused")
         host.select(rows[2].id)
         #expect(host.selectedRecord === rows[2])
-        _ = try await controller.imageOCRAction("copyImageLine", record: rows[2], revision: env.store.revision,
-                                               requestedQuery: "refused", index: 0, quick: false,
-                                               selection: controller.mainSelection)
-        #expect(env.pasteboard.string(forType: .string)?.localizedCaseInsensitiveContains("refused") == true)
+        let hit = try #require(ImageOCRHit.make(rows[2], query: "refused", selected: true, index: 0))
+        #expect(hit.match == "Refused")
+        #expect(hit.boxes.first?.width ?? 0 > 0)
+        try await Task.sleep(for: .milliseconds(300))
+        // Compare the image alone, excluding the counter, buttons and list.
+        func overlay() throws -> PixelImage {
+            let view = try #require(host.window.contentView)
+            let rect = view.convert(NSRect(x: 690, y: 145, width: 270, height: 280), from: nil)
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: rect))
+            view.cacheDisplay(in: rect, to: bitmap)
+            return try PixelImage(image: NSImage(cgImage: #require(bitmap.cgImage), size: rect.size))
+        }
+        let first = try overlay()
+        try click(host.window, x: 753, y: 478) // 下一处
+        try await Task.sleep(for: .milliseconds(120))
+        let diff = try PixelComparison.compare(reference: first, candidate: overlay())
+        let bounds = try #require(diff.differenceBounds)
+        #expect(bounds.minY < first.height / 3 && bounds.maxY > first.height * 2 / 3)
+        try click(host.window, x: 814, y: 478) // 复制匹配行
+        for _ in 0..<100 where env.pasteboard.string(forType: .string) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(env.pasteboard.string(forType: .string) == "Connection refused!")
 
         host.search("")
         host.perform(.path, id: rows[3].id)
@@ -158,14 +194,13 @@ struct NativeLibraryTests {
         let preview = try #require(controller.windows.notePreviewWindow)
         for _ in 0..<100 where preview.title != "插图.png" { try await Task.sleep(for: .milliseconds(10)) }
         #expect(preview.title == "插图.png")
-        #expect(findWebView(in: preview.contentView) == nil)
         preview.close()
         try await Task.sleep(for: .milliseconds(50))
         #expect(controller.windows.previewHost == nil)
     }
 
     @Test func noteEditingConflictAndSaveFailureProtection() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let rows = try env.seedNativeBaseline()
         let note = rows[5]
@@ -216,7 +251,7 @@ struct NativeLibraryTests {
     }
 
     @Test func rowTargetReceivesClicks() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         _ = try env.seedNativeBaseline()
         let controller = env.controller
@@ -255,7 +290,7 @@ struct NativeLibraryTests {
 
 extension NativeLibraryTests {
     @Test func draftSurvivesNavigationAndCrossWindowDeletion() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let note = try env.seedNativeBaseline()[5]
         let c = env.controller
@@ -310,7 +345,7 @@ extension NativeLibraryTests {
     }
 
     @Test func changedProtectionRequiresNewConsentEvenWithSameCount() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let records = try env.seedNativeBaseline()
         let c = env.controller
@@ -335,7 +370,7 @@ extension NativeLibraryTests {
     }
 
     @Test func conflictAttachmentRetryAndIndependentQueries() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let note = try env.seedNativeBaseline()[5]
         let c = env.controller
@@ -384,7 +419,7 @@ extension NativeLibraryTests {
         let note = try #require(store.newNote())
         let board = NSPasteboard(name: .init("ZaFeTests-" + UUID().uuidString))
         defer { board.releaseGlobally() }
-        let c = AppController(store: store, settings: library.settings, pasteboard: board, nativeQuick: true, nativeLibrary: true)
+        let c = AppController(store: store, settings: library.settings, pasteboard: board)
         defer { c.stop() }
         c.showManager()
         let host = try #require(c.windows.libraryHost as? NativeLibraryController)
@@ -402,7 +437,7 @@ extension NativeLibraryTests {
     }
 
     @Test func keyboardRangeScrollAndImageResolution() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         for i in 0..<24 { _ = try env.store.capture(.text("键盘测试 \(i)")) }
         let c = env.controller
@@ -461,5 +496,82 @@ extension NativeLibraryTests {
         try await Task.sleep(for: .milliseconds(200))
         let near = scroll.contentView.bounds.origin
         #expect(near.x < 10 && near.y < 10)
+    }
+}
+
+extension NativeLibraryTests {
+    @Test func recordMenuTracksKindFavoriteAndDeletion() throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let text = try env.store.capture(.text("菜单测试"), favorite: true)
+        let menu = RecordMenu()
+        let items = menu.makeMenu(for: text).items
+        #expect(items.compactMap { $0.representedObject as? String } == ["copy", "open-preview", "pin-record", "convert", "star", "delete"])
+        #expect(items.contains { $0.title == "取消收藏" })
+        try #require(env.store.delete(text))
+        #expect(menu.makeMenu(for: text).items.map(\.title) == ["恢复", "彻底删除…"])
+        let note = try #require(env.store.newNote())
+        #expect(menu.makeMenu(for: note).items.compactMap { $0.representedObject as? String } == ["open-native-note", "desktop-note", "star", "delete"])
+    }
+
+    @Test func pinRecordsWithoutCopying() throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let store = env.store
+        let file = env.root.appendingPathComponent("reference.txt")
+        try Data("file".utf8).write(to: file)
+        let text = try store.capture(.text("原文"))
+        let image = try store.capture(.image(samplePNG()))
+        let files = try store.capture(.files([file]))
+        let changeCount = env.pasteboard.changeCount
+        for record in [text, image, files] {
+            try env.controller.pinRecord(record)
+        }
+        #expect(env.pasteboard.changeCount == changeCount)
+        try #require(store.delete(text))
+        #expect(throws: AppActionError.self) { try env.controller.pinRecord(text) }
+        let pins = try PinArchive(directory: env.root.appendingPathComponent("Pins")).load()
+        try #require(pins.count == 3)
+        guard case .text("原文") = pins[0].content, case .image = pins[1].content,
+              case .file = pins[2].content else {
+            Issue.record("贴图内容与原记录不符")
+            return
+        }
+    }
+
+    @Test func notePreviewShowsAttachmentNameAndTheme() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let note = try #require(env.store.newNote())
+        let attachment = try env.store.addNoteAttachment(to: note, data: fixturePNG(), originalName: "pixel.png")
+        #expect(env.store.updateNote(note, document: NoteDocument(blocks: [.image(attachment)])))
+        env.controller.previewNoteAttachment(note, attachmentID: attachment.id, origin: .manager)
+        let preview = try #require(env.controller.windows.notePreviewWindow)
+        preview.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        #expect(preview.title == "pixel.png")
+        #expect(preview.level == .statusBar)
+        #expect(preview.contentView is PanelHostingView<NoteAttachmentPreview>)
+        preview.setContentSize(NSSize(width: 710, height: 506))
+        func imageScroll(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for child in view.subviews {
+                if let scroll = imageScroll(child) { return scroll }
+            }
+            return nil
+        }
+        let root = try #require(preview.contentView)
+        for _ in 0..<100 where imageScroll(root) == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let scroll = try #require(imageScroll(root))
+        let doc = try #require(scroll.documentView)
+        let height = doc.frame.height
+        try #require(height > 400)
+        try click(preview, x: 296, y: 36) // 放大图片
+        try await Task.sleep(for: .milliseconds(180))
+        #expect(abs(doc.frame.height - height * 1.25) < 2)
+        env.controller.changeWorkspaceTheme(.paper)
+        #expect(preview.appearance?.name == .aqua)
+        preview.close()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(env.controller.windows.previewHost == nil)
     }
 }

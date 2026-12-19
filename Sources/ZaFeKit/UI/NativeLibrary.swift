@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor @Observable
 final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelegate, NoteDetailHost, QuickSearchHost {
     let controller: AppController
-    let recordMenu = WebRecordMenu()
+    let recordMenu = RecordMenu()
     let window: NSWindow
 
     private(set) var rows: [LibraryRecord] = []
@@ -22,7 +22,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     @ObservationIgnored weak var listScroll: NSScrollView?
     private var previousQuery = ""
     private var previousFilter = LibraryFilter.all
-    private var observation: WebObservation?
+    private var observation: ViewObservation?
 
     static let railGroups: [(label: String?, filters: [LibraryFilter])] = [
         ("快捷访问", [.all, .favorites]),
@@ -59,7 +59,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         host.themeProvider = { [weak controller] in controller?.settings.workspaceTheme ?? .native }
         host.registerForDraggedTypes([.fileURL])
         window.contentView = host
-        observation = WebObservation(read: { [weak self] in
+        observation = ViewObservation(read: { [weak self] in
             guard let self else { return }
             _ = controller.store.records
             _ = controller.store.revision
@@ -371,7 +371,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         }
     }
 
-    func perform(_ command: WebRecordMenu.Command, id: UUID) {
+    func perform(_ command: RecordMenu.Command, id: UUID) {
         guard let record = record(id) else { return }
         switch command {
         case .restore: restore([id])
@@ -833,7 +833,7 @@ struct NativeLibraryView: View {
                     Text(clipboard == .needsConsent ? "等待剪贴板授权" : "剪贴板访问被拒绝")
                     Button(clipboard == .needsConsent ? "开启记录" : "重试") { controller.clipboard.resumeByUser() }
                         .buttonStyle(WorkspaceControlStyle()).font(.system(size: 11))
-                    Button("系统设置") { WebRecordActions.openClipboardSettings() }
+                    Button("系统设置") { ClipboardMonitor.openClipboardSettings() }
                         .buttonStyle(WorkspaceControlStyle()).font(.system(size: 11))
                 }
                 if let notice = controller.store.notice {

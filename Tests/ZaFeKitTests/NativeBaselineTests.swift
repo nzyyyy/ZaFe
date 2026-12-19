@@ -1,8 +1,9 @@
 import AppKit
+import CryptoKit
 import Testing
 @testable import ZaFeKit
 
-extension WebTestEnvironment {
+extension TestEnvironment {
     /// 所有附件都在临时目录。只移除本函数刚创建的文件来模拟失效书签。
     @MainActor
     func seedNativeBaseline(imageData: Data? = nil) throws -> [LibraryRecord] {
@@ -39,11 +40,11 @@ extension WebTestEnvironment {
 @MainActor
 struct NativeBaselineTests {
     @Test func isolatedMixedRecords() throws {
-        let env = try WebTestEnvironment()
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let store = env.store
         #expect(store.visibleRecords(query: "", filter: .all).isEmpty)
-        #expect(env.pasteboard.name.rawValue.hasPrefix("ZaFeWebTest-"))
+        #expect(env.pasteboard.name.rawValue.hasPrefix("ZaFeTest-"))
         let rows = try env.seedNativeBaseline()
         #expect(store.visibleRecords(query: "", filter: .all).map(\.id) == rows.map(\.id))
         #expect(store.visibleRecords(query: "refused", filter: .images).first?.id == rows[2].id)
@@ -56,17 +57,51 @@ struct NativeBaselineTests {
         #expect(throws: (any Error).self) { try missing.resolved() }
     }
 
-    @Test func quickPanelHostsAreExclusive() throws {
-        let env = try WebTestEnvironment()
+    @Test func quickPanelUsesNativeHostExclusively() throws {
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
-        let native = QuickPanel.makeWindow()
-        native.installBaseline(rows: try SpikeDemo.records(8))
-        #expect(native.contentView is PanelHostingView<SpikeDemo>)
-        #expect(findWebView(in: native.contentView) == nil)
-        let product = QuickPanel.makeWindow()
-        let web = WebQuickPanelController(controller: env.controller, panel: product)
-        defer { web.close() }
-        #expect(findWebView(in: product.contentView) != nil)
-        #expect(!(product.contentView is PanelHostingView<SpikeDemo>))
+        let controller = env.controller
+        controller.toggleQuickPanel()
+        defer { controller.closeQuickPanel(returnFocus: false) }
+        #expect(controller.quickHost is NativeQuickPanelController)
+        let panel = try #require(controller.quickHost?.panel)
+        #expect(panel.contentView is QuickHostingView)
+        #expect(controller.windows.settingsHost == nil)
+    }
+
+    @Test func revisionAdvancesForNoteAndClipboardMutations() throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let store = env.store
+        let note = try #require(store.newNote())
+        let initial = store.revision
+        store.updateNote(note, title: "标题")
+        #expect(store.revision > initial)
+        let afterTitle = store.revision
+        store.updateNote(note, body: "正文")
+        #expect(store.revision > afterTitle)
+        let afterBody = store.revision
+        _ = try store.capture(.text("重复内容"))
+        let afterFirstCapture = store.revision
+        #expect(afterFirstCapture > afterBody)
+        _ = try store.capture(.text("重复内容"))
+        #expect(store.revision > afterFirstCapture)
+    }
+
+    @Test func relativeTimeFormatting() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = Date.now
+        #expect(LibraryTime.string(for: now.addingTimeInterval(30), now: now, calendar: calendar).contains(":"))
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
+        #expect(LibraryTime.string(for: yesterday, now: now, calendar: calendar) == "昨天")
+    }
+
+    @Test func designReferenceMatchesBaselineHash() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appendingPathComponent("ZaFe-交互设计稿.html"))
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(digest == "474e704eeebd79046de2dae958cc689a08f8b88a10259624222b490d25fce8df")
     }
 }

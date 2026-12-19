@@ -73,7 +73,6 @@ final class WindowCoordinator {
     var libraryHost: (any LibraryWindowHost)?
     var settingsWindow: NSWindow?
     var settingsHost: (any SettingsWindowHost)?
-    var settingsWeb: WebSettingsController?
     var noteEditorID: UUID?
     var noteEditorWindow: NSWindow?
     var noteEditorHost: NoteWindowHost?
@@ -91,9 +90,7 @@ final class WindowCoordinator {
         guard let controller else { return }
         settingsHost?.cancelFrontRequest()
         if libraryHost == nil {
-            let host: any LibraryWindowHost = controller.nativeLibrary
-                ? NativeLibraryController(controller: controller)
-                : WebLibraryController(controller: controller)
+            let host: any LibraryWindowHost = NativeLibraryController(controller: controller)
             libraryHost = host
             mainWindow = host.window
         }
@@ -103,12 +100,9 @@ final class WindowCoordinator {
     func showSettings(page: SettingsPage? = nil) {
         guard let controller else { return }
         if settingsHost == nil {
-            let host: any SettingsWindowHost = controller.nativeSettings
-                ? NativeSettingsController(controller: controller)
-                : WebSettingsController(controller: controller)
+            let host: any SettingsWindowHost = NativeSettingsController(controller: controller)
             settingsHost = host
             settingsWindow = host.window
-            settingsWeb = host as? WebSettingsController
         }
         settingsHost?.show(page: page)
     }
@@ -161,9 +155,7 @@ final class WindowCoordinator {
             notePreviewReturnResponder = returnWindow?.firstResponder
         }
         if previewHost == nil || notePreviewWindow == nil {
-            let host: any NotePreviewHost = controller.nativeLibrary
-                ? NativeNotePreviewController(store: controller.store, settings: controller.settings)
-                : WebPreviewController(store: controller.store, settings: controller.settings)
+            let host: any NotePreviewHost = NativeNotePreviewController(store: controller.store, settings: controller.settings)
             host.window.delegate = controller
             previewHost = host
             notePreviewWindow = host.window
@@ -206,7 +198,6 @@ final class WindowCoordinator {
         noteEditorHost = nil
         settingsHost?.close()
         settingsHost = nil
-        settingsWeb = nil
         settingsWindow = nil
         libraryHost?.close()
         libraryHost = nil

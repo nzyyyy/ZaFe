@@ -186,16 +186,40 @@ struct PixelComparison {
     }
 }
 
-enum SnapshotArtifacts {
-    static var directory: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("zafe-web-baseline", isDirectory: true)
+@MainActor
+struct SnapshotTests {
+    @Test func onePixelShiftFailsTheComparison() throws {
+        let image = PixelImage(width: 2, height: 1, bytesPerRow: 8, data: Data([0, 0, 0, 255, 255, 255, 255, 255]))
+        #expect(PixelComparison.compare(reference: image, candidate: image).passed)
+        let shifted = image.shiftedByOnePixel()
+        let diff = PixelComparison.compare(reference: image, candidate: shifted)
+        #expect(diff.differenceCount == image.height)
+        #expect(diff.differenceBounds?.maxX == 1)
+        #expect(try !diff.differenceImage(reference: image, candidate: shifted).pngData().isEmpty)
     }
 
-    static func write(_ image: PixelImage, name: String, in folder: String) throws -> URL {
-        let directory = directory.appendingPathComponent(folder, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent(name)
-        try image.pngData().write(to: url)
-        return url
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ZAFE_REFERENCE"] != nil))
+    func compareHistoricalSnapshots() throws {
+        let reference = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["ZAFE_REFERENCE"]))
+        let output = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/m6")
+        for (index, expected) in [14, 24, 29, 30, 7].enumerated() {
+            let folder = "m\(index + 1)-compare"
+            let files = try FileManager.default.contentsOfDirectory(at: reference.appendingPathComponent(folder),
+                                                                     includingPropertiesForKeys: nil)
+            let web = files.filter { $0.lastPathComponent.hasSuffix("-web.png") }
+            try #require(web.count == expected)
+            for file in web {
+                let prefix = output.appendingPathComponent(folder)
+                    .appendingPathComponent(String(file.lastPathComponent.dropLast(8)))
+                let old = try PixelImage(image: #require(NSImage(contentsOf: file)))
+                let new = try PixelImage(image: #require(NSImage(contentsOfFile: prefix.path + "-native.png")))
+                let diff = PixelComparison.compare(reference: old, candidate: new)
+                try #require(diff.totalPixels > 0, "\(prefix.path) \(diff.message)")
+                try diff.differenceImage(reference: old, candidate: new).pngData()
+                    .write(to: URL(fileURLWithPath: prefix.path + "-diff.png"))
+                print("M6DIFF", folder, prefix.lastPathComponent, diff.message)
+            }
+        }
     }
 }

@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
+import Translation
 
-/// 原生翻译浮窗宿主：复用 TranslationController、TranslationModel 和系统翻译会话，替换 Web 快照与网页桥。
+/// 原生翻译浮窗宿主：复用 TranslationController、TranslationModel 和系统翻译会话。
 @MainActor @Observable
 final class NativeTranslationPanelController: NSObject {
     private weak var translation: TranslationController?
@@ -1173,5 +1174,39 @@ final class NativeTranslationTextView: NSTextView {
         let padding = textContainer?.lineFragmentPadding ?? 5
         let origin = NSPoint(x: textContainerInset.width + padding, y: textContainerInset.height)
         (placeholder as NSString).draw(at: origin, withAttributes: attributes)
+    }
+}
+
+
+/// 保留系统 Apple 翻译的 `translationTask`，界面只负责展示状态和结果。
+struct TranslationAppleSessionHost: View {
+    @Bindable var model: TranslationModel
+
+    var body: some View {
+        Group {
+            if let run = model.run(for: .builtIn(.apple)), run.isRunning {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .translationTask(
+                        source: run.job.source,
+                        target: run.job.target,
+                        action: Self.translate(run.job, model: model)
+                    )
+                    .id(run.job.id)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private nonisolated static func translate(_ job: TranslationJob, model: TranslationModel) -> @Sendable (TranslationSession) async -> Void {
+        { session in
+            guard !Task.isCancelled, await model.run(for: job.engineID)?.job == job else { return }
+            do {
+                let response = try await session.translate(job.text)
+                await model.complete(job, output: TranslationOutput(text: response.targetText))
+            } catch {
+                await model.fail(job, error: error)
+            }
+        }
     }
 }

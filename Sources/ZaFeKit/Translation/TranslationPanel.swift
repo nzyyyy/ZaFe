@@ -21,9 +21,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     var isPinned = false
     @ObservationIgnored var onManageEngines: (() -> Void)?
     @ObservationIgnored private let clipboard: ClipboardMonitor
-    @ObservationIgnored private let useNativeHost: Bool
     @ObservationIgnored private var panel: QuickPanel?
-    @ObservationIgnored private var web: WebTranslationPanelController?
     @ObservationIgnored private var native: NativeTranslationPanelController?
     @ObservationIgnored private var isDismissing = false
     @ObservationIgnored private var returnApplication: NSRunningApplication?
@@ -42,12 +40,10 @@ final class TranslationController: NSObject, NSWindowDelegate {
         case clipboardEmpty, clipboardDenied
     }
 
-    init(settings: AppSettings, clipboard: ClipboardMonitor, model: TranslationModel = TranslationModel(),
-         native: Bool = false) {
+    init(settings: AppSettings, clipboard: ClipboardMonitor, model: TranslationModel = TranslationModel()) {
         self.settings = settings
         self.clipboard = clipboard
         self.model = model
-        useNativeHost = native
     }
 
     func applyWorkspaceTheme() {
@@ -56,7 +52,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     }
 
     var isKey: Bool { panel?.isKeyWindow == true }
-    var isComposing: Bool { native?.isComposing == true || web?.isComposing == true }
+    var isComposing: Bool { native?.isComposing == true }
     var nativeHost: NativeTranslationPanelController? { native }
 
     func open(_ origin: TranslationOrigin, from application: NSRunningApplication?, menuAnchor: CGRect?) {
@@ -199,8 +195,6 @@ final class TranslationController: NSObject, NSWindowDelegate {
 
     func stop() {
         dismiss(returnFocus: false)
-        web?.close()
-        web = nil
         native?.close()
         native = nil
         panel?.contentView = nil
@@ -272,13 +266,8 @@ final class TranslationController: NSObject, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.delegate = self
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
-            if useNativeHost {
-                let native = NativeTranslationPanelController(translation: self, panel: window)
-                self.native = native
-            } else {
-                let web = WebTranslationPanelController(translation: self, panel: window)
-                self.web = web
-            }
+            let native = NativeTranslationPanelController(translation: self, panel: window)
+            self.native = native
             window.applyWorkspaceTheme(settings.workspaceTheme)
             panel = window
         }
@@ -291,7 +280,6 @@ final class TranslationController: NSObject, NSWindowDelegate {
                                           pointer: point), display: true)
             } else { panel.center() }
         }
-        web?.prepare()
         native?.prepare()
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()

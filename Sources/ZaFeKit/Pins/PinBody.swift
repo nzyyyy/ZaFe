@@ -15,11 +15,9 @@ final class PinBody: NSView {
         // Keep the resize edges and native close button under AppKit's control.
         guard bounds.insetBy(dx: 8, dy: 8).contains(point) else { return false }
         if showsChrome && point.y >= bounds.maxY - header {
-            if let chrome = chrome as? PinChromeView {
-                if chrome.interceptsMouse(at: chrome.convert(point, from: self)) { return false }
-                return point.x > 58 && point.x < bounds.maxX - 8
-            }
-            return point.x > 58 && point.x < bounds.maxX - 108
+            if let chrome = chrome as? PinChromeView,
+               chrome.interceptsMouse(at: chrome.convert(point, from: self)) { return false }
+            return point.x > 58 && point.x < bounds.maxX - 8
         }
         if point.x < 45 && point.y > bounds.maxY - 40 { return false }
         return imageSize != nil && tools == nil

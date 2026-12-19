@@ -18,12 +18,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         do {
             let settings = AppSettings()
             let store = try LibraryStore(directory: LibraryStore.applicationDirectory(), settings: settings)
-            let controller = AppController(store: store, settings: settings,
-                                           nativeQuick: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeQuick") as? Bool == true,
-                                           nativeLibrary: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeLibrary") as? Bool == true,
-                                           nativeSettings: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeSettings") as? Bool == true,
-                                           nativeTranslation: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeTranslation") as? Bool == true,
-                                           nativeCaptureControls: Bundle.main.object(forInfoDictionaryKey: "ZaFeNativeCaptureControls") as? Bool == true)
+            let controller = AppController(store: store, settings: settings)
             self.controller = controller
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             item.button?.image = AppController.statusIcon
@@ -101,7 +96,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func showStatusDropPanel(below anchor: NSRect, in visible: NSRect) {
         guard controller?.captureTools.isSelecting != true else { return }
-        let panel = statusDropPanel ?? StatusDropPanel(native: controller?.nativeCaptureControls == true)
+        let panel = statusDropPanel ?? StatusDropPanel()
         panel.applyWorkspaceTheme(controller?.settings.workspaceTheme ?? .native)
         panel.delegate = self
         statusDropPanel = panel

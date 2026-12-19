@@ -44,31 +44,24 @@ struct ImageOCRHit: Encodable, Equatable {
 
 @MainActor
 extension AppController {
-    func imageOCRAction(_ action: String, record: LibraryRecord, payload: [String: Any], quick: Bool,
-                        selection: UUID?) async throws -> Int? {
-        try await imageOCRAction(action, record: record, revision: payload["revision"] as? Int,
-                                 requestedQuery: payload["query"] as? String, index: payload["index"] as? Int,
-                                 quick: quick, selection: selection)
-    }
-
     func imageOCRAction(_ action: String, record: LibraryRecord, revision: Int?, requestedQuery: String?,
                         index: Int?, quick: Bool, selection: UUID?) async throws -> Int? {
         let query = quick ? quickQuery : mainQuery
         let filter = quick ? quickFilter : mainFilter ?? .all
         guard record.kind == .image,
               record.matches(query, filter: filter, options: quick ? .init() : mainOptions) else {
-            throw WebActionError.invalidRequest
+            throw AppActionError.invalidRequest
         }
         if action == "indexImage" {
-            guard record.deletedAt == nil else { throw WebActionError.invalidRequest }
+            guard record.deletedAt == nil else { throw AppActionError.invalidRequest }
             store.imageOCR.enqueue(record.id, source: .manual)
             return nil
         }
         guard record.id == selection, let text = record.ocrText,
-              revision == store.revision, requestedQuery == query, let index else { throw WebActionError.invalidRequest }
+              revision == store.revision, requestedQuery == query, let index else { throw AppActionError.invalidRequest }
         let ranges = ImageOCRHit.ranges(in: text, query: query)
         if action == "moveImageHit", ranges.indices.contains(index) { return index }
-        guard record.deletedAt == nil else { throw WebActionError.invalidRequest }
+        guard record.deletedAt == nil else { throw AppActionError.invalidRequest }
         if action == "copyImageLine", ranges.indices.contains(index) {
             let string = text as NSString
             let line = string.substring(with: string.lineRange(for: ranges[index])).trimmingCharacters(in: .newlines)
@@ -79,7 +72,7 @@ extension AppController {
         }
         guard action == "viewImageText", let url = store.imageURL(for: record),
               ranges.indices.contains(index) || (ranges.isEmpty && index == 0) else {
-            throw WebActionError.invalidRequest
+            throw AppActionError.invalidRequest
         }
         let id = record.id
         let manager = store.imageOCR
@@ -94,7 +87,7 @@ extension AppController {
               record.deletedAt == nil, record.ocrText == text else { return nil }
         let result = CaptureOCRResult(text: text, layout: record.ocrLayout)
             ?? CaptureOCRResult(words: [CaptureWord(text: text, box: .zero, line: 0)])
-        let window = manager.viewer?.window ?? CaptureOCRWindow(native: nativeCaptureControls, copyText: { [weak self] value in
+        let window = manager.viewer?.window ?? CaptureOCRWindow(copyText: { [weak self] value in
             do { try self?.clipboard.copyTextWithoutHistory(value) }
             catch { self?.store.notify("复制失败") }
         }, favoriteText: { [weak self] value in

@@ -8,7 +8,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct NativeSettingsTests {
     @Test func nativeSettingsHostsPagesAndSyncsTheme() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true, nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         controller.showManager()
@@ -18,8 +18,6 @@ struct NativeSettingsTests {
         let window = try #require(controller.windows.settingsWindow)
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let model = try #require(controller.windows.settingsHost as? NativeSettingsController)
-        #expect(controller.windows.settingsWeb == nil)
-        #expect(findWebView(in: window.contentView) == nil)
         #expect(window === model.window)
         #expect(window.title == "设置")
         #expect(window.isVisible)
@@ -59,7 +57,7 @@ struct NativeSettingsTests {
     }
 
     @Test func recordsHotKeysCancelsAndSurfacesConflicts() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true, nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         controller.showSettings()
@@ -149,7 +147,7 @@ struct NativeSettingsTests {
             if fail { throw CocoaError(.fileWriteNoPermission) }
             status = enabled ? .requiresApproval : .notRegistered
         })
-        let env = try WebTestEnvironment(nativeSettings: true, loginItems: login)
+        let env = try TestEnvironment(loginItems: login)
         defer { env.cleanUp() }
         env.controller.showSettings()
         let model = try #require(env.controller.windows.settingsHost as? NativeSettingsController)
@@ -166,7 +164,7 @@ struct NativeSettingsTests {
     }
 
     @Test func historyConfirmsOnlyCurrentUnprotectedRecords() async throws {
-        let env = try WebTestEnvironment(nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let rows = try env.seedNativeBaseline()
         let image = try #require(env.store.imageURL(for: rows[2]))
@@ -201,21 +199,8 @@ struct NativeSettingsTests {
         #expect(FileManager.default.fileExists(atPath: original.path))
     }
 
-    @Test func webRollbackRejectsInvalidRetention() async throws {
-        let env = try WebTestEnvironment()
-        defer { env.cleanUp() }
-        env.controller.showSettings()
-        let web = try #require(env.controller.windows.settingsWeb)
-        let previous = env.store.settings.historyDays
-        for bad in [0, -1, 3651, true, 1.5] as [Any] {
-            let result = await web.handle(["action": "applyHistory", "payload": ["days": bad, "count": 1, "mb": 1]])
-            #expect(result["ok"] as? Bool == false)
-            #expect(env.store.settings.historyDays == previous)
-        }
-    }
-
     @Test func historyRetentionAndOCRControlsApplyPreferences() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true, nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         controller.showSettings()
@@ -305,7 +290,7 @@ struct NativeSettingsTests {
     }
 
     @Test func engineManagementReordersEditsAndProtectsDrafts() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true, nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         controller.openTranslationSettings()
@@ -424,7 +409,7 @@ struct NativeSettingsTests {
     @Test func annotationPagesReadAndValidatePreferences() async throws {
         let original = CaptureAnnotationPreferences.current
         defer { CaptureAnnotationPreferences.current = original }
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true, nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         controller.showSettings()
@@ -495,7 +480,7 @@ struct NativeSettingsTests {
     }
 
     @Test func dirtyEditorProtectsCloseAndLibraryNavigation() async throws {
-        let env = try WebTestEnvironment(nativeLibrary: true, nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         env.controller.openTranslationSettings()
         let model = try #require(env.controller.windows.settingsHost as? NativeSettingsController)
@@ -518,7 +503,7 @@ struct NativeSettingsTests {
     }
 
     @Test func returnToLibraryReusesWindowAndPreservesSearch() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true, nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         controller.mainQuery = "保留搜索"
@@ -531,19 +516,17 @@ struct NativeSettingsTests {
         let library = try #require(controller.windows.mainWindow)
         #expect(library.isVisible && !settings.isVisible)
         #expect(controller.mainQuery == "保留搜索")
-        #expect(findWebView(in: library.contentView) == nil)
     }
 
 
     @Test func rendersEverySettingsPageAndTheme() async throws {
-        let env = try WebTestEnvironment(nativeQuick: true, nativeLibrary: true, nativeSettings: true)
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
         controller.showSettings()
         let window = try #require(controller.windows.settingsWindow)
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let model = try #require(controller.windows.settingsHost as? NativeSettingsController)
-        #expect(findWebView(in: window.contentView) == nil)
 
         let pages: [SettingsPage] = [
             .general, .history, .capture, .translate, .appearance, .annotation,
@@ -632,5 +615,69 @@ struct NativeSettingsTests {
 
     enum TestError: Error {
         case sheetNotFound, noAvailableCombination
+    }
+}
+
+extension NativeSettingsTests {
+    @Test func settingsRoutesScreenshotBeforeMenusAndTracksPopupMenus() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let controller = env.controller
+        let keys = controller.hotKey
+        let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        for key in [kVK_F18, kVK_F19, kVK_F20, kVK_F17] {
+            let combo = HotKeyCombination(code: UInt32(key), modifiers: modifiers, label: "Test")
+            if (try? keys.register(.screenshot, shortcut: combo)) != nil { break }
+        }
+        let combo = try #require(keys.registeredShortcut(for: .screenshot))
+        var received: [HotKeyAction] = []
+        keys.onPress = { received.append($0) }
+        controller.showSettings()
+        let window = try #require(controller.windows.settingsWindow)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.flags,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "x",
+            charactersIgnoringModifiers: "x", isARepeat: false, keyCode: UInt16(combo.code)))
+        window.sendEvent(key)
+        #expect(received == [.screenshot])
+        let menu = NSMenu()
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(controller.captureTools.trackingMenu === menu)
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        #expect(controller.captureTools.trackingMenu == nil)
+        window.orderOut(nil)
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(controller.captureTools.trackingMenu == nil)
+    }
+
+    @Test func oneSettingsRequestRestoresWindowOrderAfterMenuDismissal() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let controller = env.controller
+        controller.showSettings()
+        let window = try #require(controller.windows.settingsWindow)
+        let other = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        defer { other.close() }
+        func isInFront() -> Bool {
+            let numbers = NSWindow.windowNumbers(options: [])?.map(\.intValue) ?? []
+            guard let settingsIndex = numbers.firstIndex(of: window.windowNumber),
+                  let otherIndex = numbers.firstIndex(of: other.windowNumber) else { return false }
+            return settingsIndex < otherIndex
+        }
+        other.orderFrontRegardless()
+        controller.showSettings()
+        #expect(isInFront())
+        other.makeKeyAndOrderFront(nil)
+        other.orderFrontRegardless()
+        #expect(!isInFront())
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(isInFront())
+        #expect(controller.windows.settingsWindow === window)
+        controller.showSettings()
+        window.close()
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(!window.isVisible)
     }
 }

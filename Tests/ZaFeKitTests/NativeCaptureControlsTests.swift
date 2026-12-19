@@ -4,18 +4,16 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeCaptureControlsTests {
-    @Test func m5FlagWiresNativeControlsIntoCaptureTools() throws {
-        let env = try WebTestEnvironment(nativeCaptureControls: true)
+    @Test func captureToolsUseNativeControlsByDefault() throws {
+        let env = try TestEnvironment()
         defer { env.cleanUp() }
-        #expect(env.controller.nativeCaptureControls)
-        #expect(env.controller.captureTools.nativeControls)
-        #expect(env.controller.captureTools.pins.nativeControls)
+        #expect(env.controller.captureTools.pins.workspaceTheme == env.store.settings.workspaceTheme)
+        #expect(env.controller.captureTools.pins.workspaceTheme == .native)
     }
 
     @Test func dropPanelUsesNativeHostWithoutInterceptingEvents() throws {
-        let panel = StatusDropPanel(native: true)
+        let panel = StatusDropPanel()
         defer { panel.orderOut(nil) }
-        #expect(findWebView(in: panel.contentView) == nil)
         #expect(panel.alphaValue == 1)
         let anchor = CGRect(x: 500, y: 700, width: 24, height: 24)
         let visible = CGRect(x: 0, y: 0, width: 1200, height: 900)
@@ -44,7 +42,7 @@ struct NativeCaptureControlsTests {
         let visible = screen.visibleFrame
         let center = CGPoint(x: visible.midX + 150, y: visible.midY)
         defaults.set(NSStringFromPoint(center), forKey: "desktopFloatingBallPosition")
-        let ball = DesktopFloatingBall(defaults: defaults, native: true)
+        let ball = DesktopFloatingBall(defaults: defaults)
         defer {
             ball.hide()
             defaults.removePersistentDomain(forName: names)
@@ -52,7 +50,6 @@ struct NativeCaptureControlsTests {
         ball.applyWorkspaceTheme(theme)
         ball.show()
         ball.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        #expect(findWebView(in: ball.contentView) == nil)
         let glass = try #require(ball.contentView as? NSGlassEffectView)
         #expect(glass.cornerRadius == 21)
         #expect(ball.frame.size == CGSize(width: 42, height: 42))
@@ -91,14 +88,13 @@ struct NativeCaptureControlsTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let recorder = CaptureRecording(displayID: 0, rect: CGRect(x: 0, y: 0, width: 100, height: 100),
-                                        pixelSize: CGSize(width: 100, height: 100), directory: directory, native: true)
+                                        pixelSize: CGSize(width: 100, height: 100), directory: directory)
         var canceled = 0
         recorder.canceled = { canceled += 1 }
         defer { recorder.stop() }
         recorder.show(near: CGRect(x: -20_000, y: -19_800, width: 100, height: 100))
         let window = try #require(recorder.panel)
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        #expect(findWebView(in: window.contentView) == nil)
         #expect(window.frame.size == CGSize(width: 600, height: 82))
         let bar = try #require(window.contentView as? NativeRecordingBar)
         bar.layoutSubtreeIfNeeded()
@@ -181,7 +177,7 @@ struct NativeCaptureControlsTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appendingPathComponent("native-source.mov")
         try await CaptureTestSupport.makeVideo(at: source)
-        let playback = RecordingPlayback(source: source, native: true)
+        let playback = RecordingPlayback(source: source)
         defer { playback.stop() }
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         playback.show()
@@ -189,7 +185,6 @@ struct NativeCaptureControlsTests {
             $0.title == "录屏回放" && !existing.contains(ObjectIdentifier($0))
         })
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        #expect(findWebView(in: window.contentView) == nil)
         #expect(window.contentView?.bounds.size == CGSize(width: 700, height: 528))
         #expect(window.minSize == CGSize(width: 435, height: 360))
         try await waitUntil { playback.duration >= 0.01 }
@@ -256,14 +251,13 @@ struct NativeCaptureControlsTests {
         let result = CaptureOCRResult(words: [
             CaptureWord(text: "示例文字", box: CGRect(x: 0.1, y: 0.4, width: 0.8, height: 0.2), line: 0)
         ])
-        let window = CaptureOCRWindow(native: true, recognize: { _ in result },
+        let window = CaptureOCRWindow(recognize: { _ in result },
                                       copyText: { copied = $0 }, favoriteText: { favorited = $0 })
         defer { window.close() }
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         window.orderFrontRegardless()
         let image = try #require(MarkupDocument.bitmap(width: 100, height: 80)?.makeImage())
         await window.load(image).value
-        #expect(findWebView(in: window.contentView) == nil)
         #expect(window.footerModel.statusText == "识别结果 · 1 行")
         #expect(window.footerModel.lineCount == 1)
         #expect(!window.footerModel.hasSelection)
@@ -284,7 +278,7 @@ struct NativeCaptureControlsTests {
         #expect(window.footerModel.theme == .pixel)
         #expect(window.appearance?.name == .darkAqua)
 
-        let empty = CaptureOCRWindow(native: true, recognize: { _ in CaptureOCRResult(words: []) },
+        let empty = CaptureOCRWindow(recognize: { _ in CaptureOCRResult(words: []) },
                                      copyText: { _ in }, favoriteText: { _ in })
         defer { empty.close() }
         empty.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
@@ -297,7 +291,7 @@ struct NativeCaptureControlsTests {
     @Test func nativeImagePinOpensWithoutSelectingTitleButtons() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let shelf = PinShelf(directory: directory, nativeControls: true)
+        let shelf = PinShelf(directory: directory)
         defer {
             shelf.stop()
             try? FileManager.default.removeItem(at: directory)
@@ -328,7 +322,7 @@ struct NativeCaptureControlsTests {
     @Test func nativePinChromeSupportsActionsDragRegionsAndLiveSource() throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let shelf = PinShelf(directory: directory, nativeControls: true)
+        let shelf = PinShelf(directory: directory)
         defer {
             shelf.stop()
             try? FileManager.default.removeItem(at: directory)
@@ -342,7 +336,6 @@ struct NativeCaptureControlsTests {
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let body = try #require(window.contentView as? PinBody)
         body.layoutSubtreeIfNeeded()
-        #expect(findWebView(in: body) == nil)
         #expect(window.alphaValue == 1 && !window.ignoresMouseEvents)
         let chrome = try #require(descendants(body).compactMap { $0 as? PinChromeView }.first)
         #expect(!chrome.isHidden)
@@ -425,7 +418,7 @@ struct NativeCaptureControlsTests {
 
     @Test func ocrFailureRetryAndCloseDiscardPendingResult() async throws {
         var attempts = 0
-        let window = CaptureOCRWindow(native: true, recognize: { _ in
+        let window = CaptureOCRWindow(recognize: { _ in
             attempts += 1
             if attempts == 1 { throw URLError(.cannotDecodeContentData) }
             return CaptureOCRResult(words: [CaptureWord(text: "成功", box: .zero, line: 0)])
@@ -445,6 +438,66 @@ struct NativeCaptureControlsTests {
         window.close()
         await pending.value
         #expect(window.footerModel.lineCount == 0 && window.textView.string.isEmpty)
+    }
+
+    @Test func imagePinDragRegionsAndFrameAcrossTitleBarThreshold() throws {
+        let pin = PinBody(frame: CGRect(x: 0, y: 0, width: 620, height: 158))
+        let chrome = PinChromeView()
+        pin.addSubview(chrome)
+        pin.chrome = chrome
+        let image = NSView()
+        pin.addSubview(image)
+        pin.body = image
+        pin.imageSize = pin.bounds.size
+        pin.theme = .comic
+        pin.layoutSubtreeIfNeeded()
+        #expect(!pin.showsChrome)
+        #expect(image.frame == pin.bounds)
+        #expect(pin.canDragWindow(at: CGPoint(x: 310, y: 79)))
+        #expect(!pin.canDragWindow(at: CGPoint(x: 16, y: 142)))
+
+        pin.setFrameSize(CGSize(width: 620, height: 242))
+        pin.needsLayout = true
+        pin.layoutSubtreeIfNeeded()
+        #expect(pin.showsChrome)
+        #expect(image.frame.minX == 2 && image.frame.maxX == 618)
+        #expect(pin.canDragWindow(at: CGPoint(x: 310, y: 220)))
+        #expect(pin.canDragWindow(at: CGPoint(x: 310, y: 100)))
+        #expect(!pin.canDragWindow(at: CGPoint(x: 550, y: 220)))
+        for point in [CGPoint(x: 310, y: 241), CGPoint(x: 310, y: 1),
+                      CGPoint(x: 1, y: 120), CGPoint(x: 619, y: 120)] {
+            #expect(!pin.canDragWindow(at: point))
+        }
+        let tools = CaptureToolbar(frame: .zero, embedded: true)
+        pin.addSubview(tools)
+        pin.tools = tools
+        #expect(!pin.canDragWindow(at: CGPoint(x: 310, y: 100)))
+    }
+
+    @Test func screenshotToolbarKeepsNativeBackgroundAcrossThemes() throws {
+        let frame = CGRect(x: 0, y: 0, width: 800, height: 460)
+        let pixels = try #require(MarkupDocument.bitmap(width: 800, height: 460)?.makeImage())
+        let selection = CaptureSelection(displayID: 0, frame: frame, snapshot: pixels, windowRects: [])
+        let host = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { host.orderOut(nil); host.contentView = nil }
+        host.contentView = selection
+        host.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        host.orderFrontRegardless()
+        selection.select(CGRect(x: 45, y: 40, width: 640, height: 260))
+        let toolbar = try #require(selection.subviews.compactMap { $0 as? CaptureToolbar }.first)
+        let row = try #require(toolbar.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSStackView }.first {
+            $0.arrangedSubviews.last?.accessibilityLabel() == "复制 (⌘C)"
+        })
+        let surface = try #require(row.superview)
+        let copy = try #require(row.arrangedSubviews.last as? NSButton)
+        for theme in WorkspaceTheme.allCases {
+            selection.workspaceTheme = theme
+            #expect((surface.layer?.backgroundColor?.alpha ?? 0) > 0)
+            #expect(surface.subviews.compactMap { $0 as? NSVisualEffectView }.first?.isHidden == true)
+        }
+        selection.workspaceTheme = .native
+        #expect(copy.contentTintColor == .white)
+        #expect(surface.layer?.cornerRadius == 19)
     }
 
     // MARK: - Helpers

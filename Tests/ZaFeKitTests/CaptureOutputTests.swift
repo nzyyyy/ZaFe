@@ -4,7 +4,6 @@ import CoreMedia
 import ImageIO
 import Testing
 import Vision
-import WebKit
 @testable import ZaFeKit
 
 @Suite(.serialized)
@@ -155,7 +154,7 @@ struct CaptureOutputTests {
         #expect(try Data(contentsOf: existing) == contents)
     }
 
-    @Test @MainActor func recordingPlaybackWebTrimUpdatesTheNativeClip() async throws {
+    @Test @MainActor func recordingPlaybackTrimUpdatesTheNativeClip() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -169,27 +168,10 @@ struct CaptureOutputTests {
             $0.title == "录屏回放" && !existing.contains(ObjectIdentifier($0))
         })
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-
-        func webView(in view: NSView?) -> WKWebView? {
-            if let webView = view as? WKWebView { return webView }
-            return view?.subviews.lazy.compactMap { webView(in: $0) }.first
-        }
-        var controls: WKWebView?
-        for _ in 0..<200 {
-            if let view = webView(in: window.contentView),
-               (try? await view.evaluateJavaScript("document.querySelector('[data-playback-field=\"clipStart\"]')?.disabled === false")) as? Bool == true {
-                controls = view
-                break
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        let view = try #require(controls)
-        _ = try await view.evaluateJavaScript("""
-        const start = document.querySelector('[data-playback-field="clipStart"]');
-        start.value = '0.23';
-        start.dispatchEvent(new Event('input', {bubbles: true}));
-        """)
-        for _ in 0..<50 where abs(playback.start - 0.23) > 0.001 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(300))
+        playback.setClipStart(0.23)
         #expect(abs(playback.start - 0.23) < 0.001)
+        playback.setClipEnd(0.5)
+        #expect(abs(playback.end - 0.5) < 0.001)
     }
 }

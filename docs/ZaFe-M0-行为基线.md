@@ -1,6 +1,8 @@
 # M0 行为基线与原生测试清单
 
-行为基准为 `99bc4bb45ac0e4f197a76a6f51762ec479bc55d0`。以正式产品为准，历史设计稿仅辅助视觉核对。清单依据 [AppDelegate](../Sources/ZaFeKit/App/AppDelegate.swift)、[AppController](../Sources/ZaFeKit/App/AppController.swift)、[Web 控制器](../Sources/ZaFeKit/Web/)、[翻译控制器](../Sources/ZaFeKit/Translation/WebTranslationPanelController.swift)、[页面动作](../web/scripts/app.js) 和 [测试](../Tests/ZaFeKitTests/) 整理。动作名用于追踪旧入口。末列是迁移后应验证的行为，未表示已经实现。
+旧控制器与测试的路径均以历史提交为准。当前覆盖及实机检查见 [M6 交付记录](ZaFe-M6-交付记录.md)。
+
+行为基准为 `99bc4bb45ac0e4f197a76a6f51762ec479bc55d0`。以正式产品为准，历史设计稿仅辅助视觉核对。清单依据 [AppDelegate](../Sources/ZaFeKit/App/AppDelegate.swift)、[AppController](../Sources/ZaFeKit/App/AppController.swift)、Web 控制器（历史路径 `Sources/ZaFeKit/Web/`）、翻译控制器（历史路径 `Sources/ZaFeKit/Translation/WebTranslationPanelController.swift`）、[页面动作](../web/scripts/app.js) 和 [测试](../Tests/ZaFeKitTests/) 整理。动作名用于追踪旧入口。末列是迁移后应验证的行为，未表示已经实现。
 
 所有记录命令按来源窗口和 UUID 重新查找，失效时不得转作用于下一条。异步操作还须匹配查询、版本和选中项。菜单取消无副作用。跨窗口切换前先提交输入法和便签草稿，保存失败保留原窗口与重试入口。
 

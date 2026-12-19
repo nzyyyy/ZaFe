@@ -62,7 +62,7 @@ open dist/ZaFe.app
 
 拖动便签标题栏到屏幕外沿，出现蓝色箭头后松手即可停靠。移入标签展开，移出自动收起。在编辑标题或正文时，便签会保持展开，切到其他窗口后恢复收纳。向屏幕内拖出，或点击工具栏的「解除边缘停靠」即可取消。便签保留独立标签，不参与贴图堆叠和平铺。
 
-桌面和内容库共用一条记录。如果网页提交的标题或正文已在其他窗口修改，ZaFe 会把冲突的网页草稿另存为「冲突副本」，原记录保留最新修改及图片。
+桌面和内容库共用一条记录。如果当前窗口提交的标题或正文已在其他窗口修改，ZaFe 会把冲突草稿另存为「冲突副本」，原记录保留最新修改及图片。
 
 ## 贴图边缘停靠
 
@@ -134,7 +134,7 @@ open dist/ZaFe.app
 
 ## 开发与测试
 
-用 Xcode 打开 [Package.swift](Package.swift)。应用入口在 [Sources/ZaFe](Sources/ZaFe/)，应用逻辑和原生界面在 [Sources/ZaFeKit](Sources/ZaFeKit/)，Web 界面资源在 [web](web/)。[构建脚本](scripts/build.sh) 会将可执行文件、图标与界面资源组装为 `dist/ZaFe.app` 并签名。
+用 Xcode 打开 [Package.swift](Package.swift)。应用入口在 [Sources/ZaFe](Sources/ZaFe/)，应用逻辑和原生界面在 [Sources/ZaFeKit](Sources/ZaFeKit/)。[构建脚本](scripts/build.sh) 会将可执行文件、图标与原生资源组装为 `dist/ZaFe.app` 并签名，不包含网页运行时资源。仓库中的 [web](web/) 与 [交互设计稿](ZaFe-交互设计稿.html) 仅作为历史原型和视觉参考保留，不参与构建。
 
 在仓库根目录运行 [Swift Testing 测试](Tests/ZaFeKitTests/)：
 

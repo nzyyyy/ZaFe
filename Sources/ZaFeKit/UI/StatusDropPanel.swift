@@ -4,11 +4,10 @@ import SwiftUI
 final class StatusDropPanel: NSPanel {
     private static let size = NSSize(width: 256, height: 94)
     private let feedback = DropFeedback()
-    private weak var web: CaptureWebControls?
     var isTargeted: Bool { feedback.isTargeted }
     var dropTheme: WorkspaceTheme { feedback.theme }
 
-    init(native: Bool = false) {
+    init() {
         super.init(contentRect: NSRect(origin: .zero, size: Self.size),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
@@ -18,24 +17,12 @@ final class StatusDropPanel: NSPanel {
         isFloatingPanel = true
         level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        if native {
-            let host = NonInteractiveHostingView(rootView: StatusDropView(feedback: feedback))
-            host.safeAreaRegions = []
-            host.frame = NSRect(origin: .zero, size: Self.size)
-            host.autoresizingMask = [.width, .height]
-            contentView = host
-            alphaValue = 1
-        } else {
-            let content = NSHostingView(rootView: StatusDropView(feedback: feedback))
-            content.safeAreaRegions = []
-            let controls = CaptureWebControls(.drop, frame: NSRect(origin: .zero, size: Self.size),
-                                              fallback: content, interactive: false)
-            contentView = controls
-            web = controls
-            // Order the panel for WebKit without briefly showing the native fallback.
-            alphaValue = 0
-            controls.onFirstPaint = { [weak self] in self?.alphaValue = 1 }
-        }
+        let host = NonInteractiveHostingView(rootView: StatusDropView(feedback: feedback))
+        host.safeAreaRegions = []
+        host.frame = NSRect(origin: .zero, size: Self.size)
+        host.autoresizingMask = [.width, .height]
+        contentView = host
+        alphaValue = 1
         registerForDraggedTypes([.fileURL])
     }
 
@@ -67,19 +54,11 @@ final class StatusDropPanel: NSPanel {
     func setTargeted(_ targeted: Bool) {
         guard feedback.isTargeted != targeted || !isVisible else { return }
         feedback.isTargeted = targeted
-        updateDropAppearance()
     }
 
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
         theme.apply(to: self)
         feedback.theme = theme
-        if isVisible { updateDropAppearance() }
-    }
-
-    private func updateDropAppearance() {
-        web?.update([
-            "theme": feedback.theme.rawValue, "targeted": feedback.isTargeted
-        ])
     }
 }
 

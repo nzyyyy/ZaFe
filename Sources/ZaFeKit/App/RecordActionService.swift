@@ -64,12 +64,6 @@ final class RecordActionService {
         _ = try temporaryContent.exportImage(record, to: url, store: store)
     }
 
-    /// 网页列表拖出图片前由桥接调用，准备带正确扩展名的临时文件。
-    func prepareDragURL(for record: LibraryRecord) -> URL? {
-        guard record.deletedAt == nil, record.kind == .image else { return nil }
-        return try? temporaryContent.url(for: record, store: store)
-    }
-
     func draggingWriters(for record: LibraryRecord) throws -> [NSPasteboardWriting] {
         guard record.deletedAt == nil else { return [] }
         switch record.kind {
