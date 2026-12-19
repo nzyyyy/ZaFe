@@ -1,8 +1,8 @@
 # M5 六处混合控件交付记录
 
-> 历史记录。以下开关和命令适用于本阶段提交。当前版本仅支持原生构建，重放方法见 [M6 交付记录](ZaFe-M6-交付记录.md)。
+> 历史记录。以下开关和命令适用于本阶段提交。当前版本仅支持原生构建，重放方法见 [M6 交付记录](../ZaFe-M6-交付记录.md)。
 
-2026-12-19 · 基于 `codex/native-quick-panel-spike` 的 `0edf2d7`（M4 验收提交）。对应[全原生迁移方案](ZaFe-全原生迁移方案.md)和[M0 行为清单](ZaFe-M0-行为基线.md)。**原生混合控件已完成审查整改、自动化回归和代表状态对照，用户已确认八组手工验收全部通过。**
+2026-12-19 · 基于 `codex/native-quick-panel-spike` 的 `0edf2d7`（M4 验收提交）。对应[全原生迁移方案](../ZaFe-全原生迁移方案.md)和[M0 行为清单](../ZaFe-M0-行为基线.md)。**原生混合控件已完成审查整改、自动化回归和代表状态对照，用户已确认八组手工验收全部通过。**
 
 [运行与回退](#运行与回退) · [实现范围](#实现范围) · [自动化验证](#自动化验证) · [离屏对照](#审查整改与离屏对照) · [性能采样](#release-性能采样) · [打包与签名](#打包与签名) · [复测方法](#复测方法) · [手工验收清单](#手工验收清单)
 
@@ -31,7 +31,7 @@ M5 包与正式包共用 `dev.zafe.local` 与日常资料库，内部通过签�
 
 ## 自动化验证
 
-[NativeCaptureControlsTests](../Tests/ZaFeKitTests/NativeCaptureControlsTests.swift) 包含 11 项专项场景（悬浮球用例按两种主题执行）：
+[NativeCaptureControlsTests](../../Tests/ZaFeKitTests/NativeCaptureControlsTests.swift) 包含 11 项专项场景（悬浮球用例按两种主题执行）：
 
 1. M5 开关贯通 `AppController`、`CaptureTools` 与 `PinShelf`。
 2. 拖放面板使用原生宿主、显示立即可用、装饰层不命中、目标态与主题同步、再次打开时重置目标态。
@@ -45,7 +45,7 @@ M5 包与正式包共用 `dev.zafe.local` 与日常资料库，内部通过签�
 10. OCR 失败后重试、关闭后丢弃未完成的识别结果。
 11. 新建和恢复图片贴图时，标题栏按钮不自动取得焦点；系统允许按钮获得焦点时，主动聚焦仍可用。
 
-[停靠](../Tests/ZaFeKitTests/PinDockTests.swift)、[堆叠与桌面便签](../Tests/ZaFeKitTests/PinManagementTests.swift)、[画中画](../Tests/ZaFeKitTests/WindowPinTests.swift) 的 8 项既有用例分别以关闭和开启 M5 开关执行。覆盖边缘停靠及编辑、锁定穿透、堆叠恢复、桌面便签收纳与保留、画中画聚焦及最小化、停止后的画面保留。桌面便签沿用原实现。
+[停靠](../../Tests/ZaFeKitTests/PinDockTests.swift)、[堆叠与桌面便签](../../Tests/ZaFeKitTests/PinManagementTests.swift)、[画中画](../../Tests/ZaFeKitTests/WindowPinTests.swift) 的 8 项既有用例分别以关闭和开启 M5 开关执行。覆盖边缘停靠及编辑、锁定穿透、堆叠恢复、桌面便签收纳与保留、画中画聚焦及最小化、停止后的画面保留。桌面便签沿用原实现。
 
 贴图焦点反馈前，启用 `ZAFE_M5_COMPARE=1` 复跑全量 Debug 测试，耗时 83.280 秒。**36 套共 271 项，执行 260 项、按配置跳过 11 项，0 项失败，3 条已知问题**（均为 `CaptureWebControlsTests` 录屏选项的既有 WebKit 1 色阶合成差异，与 M5 原生路径无关）。
 
@@ -61,7 +61,7 @@ M5 包与正式包共用 `dev.zafe.local` 与日常资料库，内部通过签�
 - 回放仅在内容变化时重设按钮标题、图标和滑条值。计时刷新不再强制整条重绘，拖动期间保留滑条值。Web 与原生共用裁剪边界逻辑。悬停消息可看全文。
 - 离屏检查发现贴图及录屏标题被省略，已加宽并重新截图确认。录屏无消息时控件行垂直居中。
 
-[对照与采样入口](../Tests/ZaFeKitTests/NativeCaptureEvidence.swift) 使用固定测试状态，输出到仓库根目录下的 `.build/m5-compare/`，不随 Git 提交。每组含 `-web.png`、`-native.png`、`-diff.png` 三份，共 21 张。两个渲染器对应尺寸相同，像素差异仅作定位。
+[对照与采样入口](../../Tests/ZaFeKitTests/NativeCaptureEvidence.swift) 使用固定测试状态，输出到仓库根目录下的 `.build/m5-compare/`，不随 Git 提交。每组含 `-web.png`、`-native.png`、`-diff.png` 三份，共 21 张。两个渲染器对应尺寸相同，像素差异仅作定位。
 
 | 文件名前缀 | 2× 图像尺寸 | 检查与可见差异 |
 |---|---|---|

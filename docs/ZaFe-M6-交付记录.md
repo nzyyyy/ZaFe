@@ -6,11 +6,13 @@
 
 ## 运行与回退
 
+> 验收后本地只保留 `dist/ZaFe.app`。历史签名包、阶段截图、日志、临时测试库及一次性验证脚本已清理。下文的本地路径记录验收时的产物位置。可运行 `bash scripts/m6-visual.sh` 和 `bash scripts/m6-performance.sh` 重新采集截图和性能数据，原始采样和签名无法原样恢复。
+
 | 构建命令 | 产物 | 界面与控件 |
 |---|---|---|
 | `bash scripts/build.sh` | `dist/ZaFe.app` | 全部原生 SwiftUI / AppKit |
 
-已清除 `ZAFE_NATIVE_M0` 至 `ZAFE_NATIVE_M5`、`ZAFE_NATIVE_DEMO` 构建分支和 Info.plist 中的 `ZaFeNative*` 开关。正式包不再包含 `web/`，也不再创建 `WKWebView` 或安装脚本消息处理器。回退使用上一份已签名的稳定包（如 M5 验收包 `dist/ZaFe-M5.app`）；本次未变更资料库格式，回退不覆盖用户资料库、不删除附件、不重置偏好。
+已清除 `ZAFE_NATIVE_M0` 至 `ZAFE_NATIVE_M5`、`ZAFE_NATIVE_DEMO` 构建分支和 Info.plist 中的 `ZaFeNative*` 开关。正式包不再包含 `web/`，也不再创建 `WKWebView` 或安装脚本消息处理器。如需重建 M5，请在独立目录导出提交 `7111918`，在该目录执行 `ZAFE_NATIVE_M5=1 bash scripts/build.sh` 并验签。本次未变更资料库格式，回退不覆盖用户资料库、不删除附件、不重置偏好。
 
 ## 实现范围
 
@@ -20,7 +22,7 @@
 - **入口去开关**：[AppController](../Sources/ZaFeKit/App/AppController.swift)、[AppDelegate](../Sources/ZaFeKit/App/AppDelegate.swift)、[WindowCoordinator](../Sources/ZaFeKit/App/WindowCoordinator.swift) 不再按开关选择宿主；快捷面板、内容库、设置、翻译浮窗、附件预览、拖放面板、悬浮球、录屏、回放、OCR 底栏、贴图标题栏统一使用原生实现。
 - **清除试用入口**：删除 `NativeQuickDemo.swift`、`NativeQuickSpike.swift`、`WebSnapshotHarness.swift` 和 `scripts/quick-spike.sh`；`main.swift` 固定使用 `AppDelegate`；模拟记录生成迁入测试支持。
 - **打包与资源**：[build.sh](../scripts/build.sh) 只构建 `dist/ZaFe.app`，不复制 `web/`，不再写入 `ZaFeNative*` 键；打包前先移除旧 `.app`，避免 `ditto` 合并残留已删除的网页资源。保留应用图标、原生资源 bundle 和 `libwebp` 许可文件。
-- **文档**：[README](../README.md) 更新开发说明与便签冲突文案；`web/` 与 `ZaFe-交互设计稿.html` 仅作为历史原型和视觉参考保留在仓库，不参与构建。
+- **文档**：[README](../README.md) 更新开发说明与便签冲突文案；[Web 原型](archive/web/) 与 `ZaFe-交互设计稿.html` 仅作为历史原型和视觉参考保留在仓库，不参与构建。
 
 ## 测试迁移
 
@@ -86,11 +88,9 @@ test ! -e dist/ZaFe.app/Contents/Resources/web
 
 ```sh
 bash scripts/m6-visual.sh
-# 复用同一台机器上的历史结果时，将参数替换为上一次打印的 Reference 路径
-bash scripts/m6-visual.sh .build/m6-reference.zWUGrL/.build
 ```
 
-本次日志见 `.build/m6-final-visual.log`，本机对照索引在 `.build/m6/index.html`。输出在 `.build/m6/m1-compare` 至 `m5-compare`。原生截图依次为 14、24、63、30、55 张，共 186 张。历史 Web 可配对 14、24、29、30、7 张，共 104 组。维度不符、参考图数量不符或文件缺失会使测试失败。差异图以红色标出变化，另有 1 像素偏移负对照。时间、临时文件路径、系统材质可能变化，不能据差异像素数直接判断通过。
+输出在 `.build/m6/m1-compare` 至 `m5-compare`。原生截图依次为 14、24、63、30、55 张，共 186 张。历史 Web 可配对 14、24、29、30、7 张，共 104 组。维度不符、参考图数量不符或文件缺失会使测试失败。差异图以红色标出变化，另有 1 像素偏移负对照。时间、临时文件路径、系统材质可能变化，不能据差异像素数直接判断通过。
 
 已检查九主题离屏总览，重点抽查 OCR 标记、预览缩放条、翻译空态和悬浮球。原生预览默认适应窗口，旧 Web 预览采用可滚动原图；标题、关闭与缩放控件位置不同。悬浮球的透明背景和图标风格不同。快捷面板 OCR 测试图片是 2×2 白色图，标记位置以内容库大图核对。未发现整窗空白或主要操作区缺失。交互态、日夜材质和辅助功能另见实机验收。离屏截图保留作视觉参考，未逐张确认像素基线。
 
@@ -125,7 +125,7 @@ bash scripts/m6-visual.sh .build/m6-reference.zWUGrL/.build
 
 **2026-12-19 用户确认以下五组验收通过，M6 关闭。** 本次确认覆盖正式包使用体验。未收到单独的 Instruments 轨迹或首帧计时数据，性能量化结果以上述 Release 采样为准。以下保留复验步骤。
 
-**请在隔离的 macOS 测试账户中操作。** M5 与 M6 使用同一标识和当前账户的 `~/Library/Application Support/ZaFe/`。复制应用或把资料库放到任意临时目录不会切换数据源。仅用合成记录及测试文件，不替换日常资料库、不删除仓库的 `web/`。每次换包前提交输入法和草稿、等待附件写完、结束录制后完全退出。保存失败则留在原窗口重试。
+**请在隔离的 macOS 测试账户中操作。** M5 与 M6 使用同一标识和当前账户的 `~/Library/Application Support/ZaFe/`。复制应用或把资料库放到任意临时目录不会切换数据源。仅用合成记录及测试文件，不替换日常资料库、保留仓库的 `docs/archive/web/`。每次换包前提交输入法和草稿、等待附件写完、结束录制后完全退出。保存失败则留在原窗口重试。
 
 1. 在空白测试账户中将签名 M6 复制到仓库外并启动。确认菜单栏图标、快捷面板、内容库、设置和翻译浮窗正常，可创建记录、退出并重开。
 2. 在另一干净测试账户或恢复到干净测试快照，先用 M5 建立收藏文本、图片、图文便签、文件引用，改主题、布局及快捷键。退出后用 M6 打开，逐项查看并修改便签、新建记录。退出后回到 M5，确认新旧内容、附件、文件、偏好和实际快捷键均可用。

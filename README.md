@@ -134,7 +134,7 @@ open dist/ZaFe.app
 
 ## 开发与测试
 
-用 Xcode 打开 [Package.swift](Package.swift)。应用入口在 [Sources/ZaFe](Sources/ZaFe/)，应用逻辑和原生界面在 [Sources/ZaFeKit](Sources/ZaFeKit/)。[构建脚本](scripts/build.sh) 会将可执行文件、图标与原生资源组装为 `dist/ZaFe.app` 并签名，不包含网页运行时资源。仓库中的 [web](web/) 与 [交互设计稿](ZaFe-交互设计稿.html) 仅作为历史原型和视觉参考保留，不参与构建。
+用 Xcode 打开 [Package.swift](Package.swift)。应用入口在 [Sources/ZaFe](Sources/ZaFe/)，应用逻辑和原生界面在 [Sources/ZaFeKit](Sources/ZaFeKit/)。[构建脚本](scripts/build.sh) 会将可执行文件、图标与原生资源组装为 `dist/ZaFe.app` 并签名，不包含网页运行时资源。仓库中的 [旧版 Web 界面](docs/archive/web/) 与 [交互设计稿](ZaFe-交互设计稿.html) 仅作为历史原型和视觉参考保留，不参与构建。
 
 在仓库根目录运行 [Swift Testing 测试](Tests/ZaFeKitTests/)：
 

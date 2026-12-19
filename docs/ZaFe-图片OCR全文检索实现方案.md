@@ -62,7 +62,7 @@
 | [CaptureOCRWindow.swift](../Sources/ZaFeKit/CaptureOCRWindow.swift) | 已支持图文联动选择与复制 | 增加展示已有结果并选中指定范围的入口，避免重新识别 |
 | [Models.swift](../Sources/ZaFeKit/Models.swift)、[LibraryStore.swift](../Sources/ZaFeKit/LibraryStore.swift) | SwiftData 保存记录，图片文件单独存放，重复内容按指纹更新，按时间排序 | 保存派生数据，统一查询，成功入库并完成清理后调度 |
 | [WebLibrarySnapshot.swift](../Sources/ZaFeKit/WebLibrarySnapshot.swift)、[WebQuickSnapshot.swift](../Sources/ZaFeKit/WebQuickSnapshot.swift) | 主列表、侧栏数量和仅选中项更新有不同路径。增量刷新依赖 store.revision | 同步匹配规则，传递摘要及所选图片的当前命中框 |
-| [WebRecordMenu.swift](../Sources/ZaFeKit/WebRecordMenu.swift)、[views.js](../web/scripts/views.js)、[app.js](../web/scripts/app.js) | 两个面板使用原生菜单。生产数据由 Swift 过滤，网页另有示例数据过滤逻辑 | 增加图片操作和高亮展示。生产搜索不再经过第二次 JS 过滤 |
+| [WebRecordMenu.swift](../Sources/ZaFeKit/WebRecordMenu.swift)、历史脚本 `views.js`、[app.js](archive/web/scripts/app.js) | 两个面板使用原生菜单。生产数据由 Swift 过滤，网页另有示例数据过滤逻辑 | 增加图片操作和高亮展示。生产搜索不再经过第二次 JS 过滤 |
 | [WebSettingsSnapshot.swift](../Sources/ZaFeKit/WebSettingsSnapshot.swift)、[WebSettingsController.swift](../Sources/ZaFeKit/WebSettingsController.swift) | 将设置与操作桥接到网页 | 增加开关、计数、补识别、重试和清除操作 |
 
 ### 为什么先沿用 SwiftData
@@ -122,7 +122,7 @@ flowchart LR
 - **统一匹配**。在 `LibraryRecord.matches` 中保留最近删除、分类、来源和收藏条件。通过条件后，原字段命中或图片 OCR 文本命中均返回同一条记录。空查询绕过 OCR，排序保持不变。侧栏计数、主列表、快捷面板和仅选中项查询必须使用同一规则。
 - **定位**。使用原始字符串的本地化范围查找，直接从原串转换为 UTF-16 范围。不要先小写化再套回原偏移。将命中范围与词范围求交，合并同一行相邻框。现有 OCR 有整行回退，无法细分时高亮整行，不能假造字符级位置。
 - **传输**。列表仅带转义后的展示片段及强调范围，避免发送所有 OCR 全文和坐标。详情按需读取当前选中项的命中序号、总数和当前框。增量快照与完整快照输出一致。网页把 OCR 当作纯文本，禁止拼接未转义 HTML。
-- **绘制**。现有 [product.css](../web/styles/product.css) 图片使用 `object-fit: contain` 和最大高度。按图片实际绘制区域计算比例与居中偏移，叠加层不拦截鼠标。图片加载、窗口缩放和选中项变化时重算，原图缺失时不绘制。
+- **绘制**。现有 [product.css](archive/web/styles/product.css) 图片使用 `object-fit: contain` 和最大高度。按图片实际绘制区域计算比例与居中偏移，叠加层不拦截鼠标。图片加载、窗口缩放和选中项变化时重算，原图缺失时不绘制。
 - **复制**。网页只传记录 ID、操作和匹配序号。原生端校验当前面板选中项、查询、版本、可见性与序号，再从原文截取命中行。复用 [ClipboardMonitor.swift](../Sources/ZaFeKit/ClipboardMonitor.swift) 的写入与变更跟踪机制，避免自动生成第二条文本历史。常规复制图片和既有截图 OCR 的行为不变。
 
 ## 7. 实施顺序与验收
