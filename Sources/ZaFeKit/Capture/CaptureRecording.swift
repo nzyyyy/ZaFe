@@ -207,6 +207,7 @@ final class CaptureRecording {
     private let sourceRect: CGRect
     private let pixelSize: CGSize
     private let destination: URL
+    let nativeControls: Bool
     private(set) var phase: Phase = .ready {
         didSet {
             updateRecorderAppearance()
@@ -230,16 +231,19 @@ final class CaptureRecording {
     @ObservationIgnored private var writer: ScreenRecordingWriter?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var controlClock: Task<Void, Never>?
-    @ObservationIgnored private var panel: NSPanel?
+    @ObservationIgnored private(set) var panel: NSPanel?
+    @ObservationIgnored private weak var nativeBar: NativeRecordingBar?
     @ObservationIgnored private var outline: NSPanel?
     @ObservationIgnored private var elapsedBeforeResume: TimeInterval = 0
     @ObservationIgnored private var resumedAt: Date?
 
-    init(displayID: CGDirectDisplayID, rect: CGRect, pixelSize: CGSize, directory: URL) {
+    init(displayID: CGDirectDisplayID, rect: CGRect, pixelSize: CGSize, directory: URL,
+         native: Bool = false) {
         self.displayID = displayID
         sourceRect = rect
         self.pixelSize = pixelSize
         destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
+        nativeControls = native
     }
 
     func show(near frame: CGRect) {
@@ -259,26 +263,49 @@ final class CaptureRecording {
         self.outline = outline
         outline.orderFrontRegardless()
 
-        let view = NSHostingView(rootView: RecordingBar(recording: self))
         let size = RecordingBar.size
         let windowFrame = CGRect(x: frame.minX, y: frame.minY - size.height - 5, width: size.width, height: size.height)
         let panel = CapturePanel(contentRect: PinShelf.visibleFrame(windowFrame), styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
-        let web = CaptureWebControls(.recording, frame: CGRect(origin: .zero, size: size), fallback: view)
-        web.onAction = { [weak self] action, value in
-            guard let self else { return }
-            switch action {
-            case "start": start()
-            case "cancel": cancel()
-            case "pause": togglePause()
-            case "stop": finish()
-            case "systemAudio" where phase == .ready: systemAudio = value == "true"
-            case "microphone" where phase == .ready: microphone = value == "true"
-            case "showMouseClicks" where phase == .ready: showMouseClicks = value == "true"
-            default: break
+        if nativeControls {
+            let bar = NativeRecordingBar(frame: CGRect(origin: .zero, size: size))
+            bar.onCancel = { [weak self] in self?.cancel() }
+            bar.onStart = { [weak self] in self?.start() }
+            bar.onPause = { [weak self] in self?.togglePause() }
+            bar.onStop = { [weak self] in self?.finish() }
+            bar.onSystemAudio = { [weak self] value in
+                guard let self, phase == .ready else { return }
+                systemAudio = value
             }
+            bar.onMicrophone = { [weak self] value in
+                guard let self, phase == .ready else { return }
+                microphone = value
+            }
+            bar.onShowMouseClicks = { [weak self] value in
+                guard let self, phase == .ready else { return }
+                showMouseClicks = value
+            }
+            bar.autoresizingMask = [.width, .height]
+            panel.contentView = bar
+            nativeBar = bar
+        } else {
+            let view = NSHostingView(rootView: RecordingBar(recording: self))
+            let web = CaptureWebControls(.recording, frame: CGRect(origin: .zero, size: size), fallback: view)
+            web.onAction = { [weak self] action, value in
+                guard let self else { return }
+                switch action {
+                case "start": start()
+                case "cancel": cancel()
+                case "pause": togglePause()
+                case "stop": finish()
+                case "systemAudio" where phase == .ready: systemAudio = value == "true"
+                case "microphone" where phase == .ready: microphone = value == "true"
+                case "showMouseClicks" where phase == .ready: showMouseClicks = value == "true"
+                default: break
+                }
+            }
+            panel.contentView = web
         }
-        panel.contentView = web
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -304,12 +331,18 @@ final class CaptureRecording {
 
     private func updateRecorderAppearance() {
         let seconds = max(0, Int(elapsed(at: .now)))
-        (panel?.contentView as? CaptureWebControls)?.update([
-            "theme": workspaceTheme.rawValue, "phase": phase.rawValue, "systemAudio": systemAudio,
-            "microphone": microphone, "showMouseClicks": showMouseClicks,
-            "clock": String(format: "%02d:%02d", seconds / 60, seconds % 60),
-            "message": message ?? ""
-        ])
+        let clock = String(format: "%02d:%02d", seconds / 60, seconds % 60)
+        if let web = panel?.contentView as? CaptureWebControls {
+            web.update([
+                "theme": workspaceTheme.rawValue, "phase": phase.rawValue, "systemAudio": systemAudio,
+                "microphone": microphone, "showMouseClicks": showMouseClicks,
+                "clock": clock, "message": message ?? ""
+            ])
+        } else {
+            nativeBar?.update(theme: workspaceTheme, phase: phase, systemAudio: systemAudio,
+                              microphone: microphone, showMouseClicks: showMouseClicks,
+                              clock: clock, message: message ?? "")
+        }
     }
 
     private func updateRecordingClock() {
@@ -461,49 +494,310 @@ final class CaptureRecording {
     }
 }
 
+@MainActor
+final class NativeRecordingBar: NSView {
+    var onCancel: (() -> Void)?
+    var onStart: (() -> Void)?
+    var onPause: (() -> Void)?
+    var onStop: (() -> Void)?
+    var onSystemAudio: ((Bool) -> Void)?
+    var onMicrophone: ((Bool) -> Void)?
+    var onShowMouseClicks: ((Bool) -> Void)?
+
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let systemAudioToggle = NSButton(checkboxWithTitle: "系统声音", target: nil, action: nil)
+    private let microphoneToggle = NSButton(checkboxWithTitle: "麦克风", target: nil, action: nil)
+    private let showMouseClicksToggle = NSButton(checkboxWithTitle: "显示点击", target: nil, action: nil)
+    private let dot = NSView()
+    private let clockLabel = NSTextField(labelWithString: "00:00")
+    private let messageLabel = NSTextField(wrappingLabelWithString: "")
+    private lazy var cancelButton = CaptureBarButton(title: "取消") { [weak self] in self?.onCancel?() }
+    private lazy var startButton = CaptureBarButton(title: "开始录屏", symbol: "record.circle", prominent: true) {
+        [weak self] in self?.onStart?()
+    }
+    private lazy var pauseButton = CaptureBarButton(title: "暂停", symbol: "pause.fill") { [weak self] in self?.onPause?() }
+    private lazy var stopButton = CaptureBarButton(title: "停止", symbol: "stop.fill", prominent: true) {
+        [weak self] in self?.onStop?()
+    }
+    private var theme: WorkspaceTheme = .native
+    private var phase: CaptureRecording.Phase = .ready
+    private let toggleTitles = ["系统声音", "麦克风", "显示点击"]
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        iconView.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 16, weight: .semibold))
+        iconView.image?.isTemplate = true
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.setAccessibilityElement(false)
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        clockLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        clockLabel.setAccessibilityLabel("录制时长")
+        messageLabel.font = .systemFont(ofSize: 11)
+        messageLabel.maximumNumberOfLines = 2
+        messageLabel.lineBreakMode = .byWordWrapping
+        messageLabel.isHidden = true
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 4
+        dot.layer?.backgroundColor = NSColor(srgbRed: 0xd3 / 255, green: 0x4c / 255, blue: 0x62 / 255, alpha: 1).cgColor
+        let toggles = [systemAudioToggle, microphoneToggle, showMouseClicksToggle]
+        for (index, toggle) in toggles.enumerated() {
+            toggle.tag = index
+            toggle.target = self
+            toggle.action = #selector(toggleOption(_:))
+            toggle.controlSize = .small
+            toggle.setAccessibilityLabel(toggleTitles[index])
+        }
+        for view in [iconView, titleLabel, systemAudioToggle, microphoneToggle, showMouseClicksToggle,
+                     dot, clockLabel, cancelButton, startButton, pauseButton, stopButton, messageLabel] as [NSView] {
+            addSubview(view)
+        }
+        applyTheme()
+        update(theme: .native, phase: .ready, systemAudio: true, microphone: false,
+               showMouseClicks: false, clock: "00:00", message: "")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func update(theme: WorkspaceTheme, phase: CaptureRecording.Phase, systemAudio: Bool, microphone: Bool,
+                showMouseClicks: Bool, clock: String, message: String) {
+        let themeChanged = self.theme != theme
+        self.theme = theme
+        self.phase = phase
+        systemAudioToggle.state = systemAudio ? .on : .off
+        microphoneToggle.state = microphone ? .on : .off
+        showMouseClicksToggle.state = showMouseClicks ? .on : .off
+        clockLabel.stringValue = clock
+        messageLabel.stringValue = message
+        messageLabel.isHidden = message.isEmpty
+        let preparing = phase == .ready || phase == .starting
+        let busy = phase == .starting || phase == .finishing
+        let toggles = [systemAudioToggle, microphoneToggle, showMouseClicksToggle]
+        if preparing {
+            titleLabel.stringValue = phase == .starting ? "正在启动…" : "录屏选项"
+            cancelButton.setTitle("取消")
+            startButton.setTitle("开始录屏", symbol: "record.circle")
+            cancelButton.isEnabled = !busy
+            startButton.isEnabled = !busy
+            for toggle in toggles {
+                toggle.isHidden = false
+                toggle.isEnabled = !busy
+                toggle.alphaValue = busy ? 0.54 : 1
+            }
+            iconView.isHidden = false
+            cancelButton.isHidden = false
+            startButton.isHidden = false
+            dot.isHidden = true
+            clockLabel.isHidden = true
+            pauseButton.isHidden = true
+            stopButton.isHidden = true
+        } else {
+            titleLabel.stringValue = phase == .finishing ? "正在保存…" : phase == .paused ? "已暂停" : "录制中"
+            let paused = phase == .paused
+            pauseButton.setTitle(paused ? "继续" : "暂停", symbol: paused ? "play.fill" : "pause.fill")
+            stopButton.setTitle("停止", symbol: "stop.fill")
+            pauseButton.isEnabled = !busy
+            stopButton.isEnabled = !busy
+            for toggle in toggles { toggle.isHidden = true }
+            iconView.isHidden = true
+            cancelButton.isHidden = true
+            startButton.isHidden = true
+            dot.isHidden = false
+            clockLabel.isHidden = false
+            pauseButton.isHidden = false
+            stopButton.isHidden = false
+        }
+        if themeChanged { applyTheme() }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    private func applyTheme() {
+        titleLabel.textColor = theme.nsInk
+        clockLabel.textColor = theme.nsInk
+        messageLabel.textColor = theme.nsDanger
+        iconView.contentTintColor = theme.nsAccent
+        let toggles = [systemAudioToggle, microphoneToggle, showMouseClicksToggle]
+        for (index, toggle) in toggles.enumerated() {
+            toggle.attributedTitle = NSAttributedString(
+                string: toggleTitles[index],
+                attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: theme.nsMuted]
+            )
+            toggle.contentTintColor = theme.nsAccent
+        }
+        for button in [cancelButton, startButton, pauseButton, stopButton] {
+            button.workspaceTheme = theme
+        }
+        needsDisplay = true
+    }
+
+    @objc private func toggleOption(_ sender: NSButton) {
+        let value = sender.state == .on
+        switch sender.tag {
+        case 0: onSystemAudio?(value)
+        case 1: onMicrophone?(value)
+        default: onShowMouseClicks?(value)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                                 xRadius: theme.panelRadius, yRadius: theme.panelRadius)
+        let fill = theme.palette?.surface ?? NSColor.windowBackgroundColor.withAlphaComponent(0.95)
+        fill.setFill()
+        shape.fill()
+        let border = theme.palette?.line ?? NSColor.white.withAlphaComponent(0.55)
+        border.setStroke()
+        shape.lineWidth = theme == .deco || theme == .comic ? 2 : 1
+        shape.stroke()
+    }
+
+    override func layout() {
+        super.layout()
+        let rowHeight: CGFloat = 28
+        let rowY: CGFloat = messageLabel.isHidden ? floor((bounds.height - rowHeight) / 2) : 8
+        let right = bounds.width - 8
+        let preparing = phase == .ready || phase == .starting
+        if preparing {
+            var x: CGFloat = 8
+            iconView.frame = CGRect(x: x, y: rowY + (rowHeight - 16) / 2, width: 16, height: 16)
+            x += 16 + 7
+            let titleWidth = min(ceil(titleLabel.intrinsicContentSize.width) + 8, 130)
+            titleLabel.frame = CGRect(x: x, y: rowY + (rowHeight - 18) / 2, width: titleWidth, height: 18)
+            x += titleWidth + 7
+            for toggle in [systemAudioToggle, microphoneToggle, showMouseClicksToggle] where !toggle.isHidden {
+                let size = toggle.fittingSize
+                let height = max(18, size.height)
+                toggle.frame = CGRect(x: x, y: rowY + (rowHeight - height) / 2, width: ceil(size.width), height: height)
+                x += ceil(size.width) + 7
+            }
+            let startWidth = startButton.intrinsicContentSize.width
+            startButton.frame = CGRect(x: right - startWidth, y: rowY, width: startWidth, height: rowHeight)
+            let cancelWidth = cancelButton.intrinsicContentSize.width
+            cancelButton.frame = CGRect(x: startButton.frame.minX - 7 - cancelWidth, y: rowY,
+                                        width: cancelWidth, height: rowHeight)
+        } else {
+            var x: CGFloat = 8
+            dot.frame = CGRect(x: x, y: rowY + (rowHeight - 8) / 2, width: 8, height: 8)
+            x += 8 + 7
+            let titleWidth = min(ceil(titleLabel.intrinsicContentSize.width) + 8, 130)
+            titleLabel.frame = CGRect(x: x, y: rowY + (rowHeight - 18) / 2, width: titleWidth, height: 18)
+            x += titleWidth + 7
+            let clockWidth = ceil(clockLabel.intrinsicContentSize.width)
+            clockLabel.frame = CGRect(x: x, y: rowY + (rowHeight - 16) / 2, width: clockWidth, height: 16)
+            let stopWidth = stopButton.intrinsicContentSize.width
+            stopButton.frame = CGRect(x: right - stopWidth, y: rowY, width: stopWidth, height: rowHeight)
+            let pauseWidth = pauseButton.intrinsicContentSize.width
+            pauseButton.frame = CGRect(x: stopButton.frame.minX - 7 - pauseWidth, y: rowY,
+                                       width: pauseWidth, height: rowHeight)
+        }
+        messageLabel.frame = CGRect(x: 8, y: rowY + rowHeight + 4,
+                                    width: max(0, bounds.width - 16),
+                                    height: max(0, bounds.height - (rowY + rowHeight + 4) - 6))
+    }
+}
+
 private struct RecordingBar: View {
     static let size = CGSize(width: 600, height: 82)
     @Bindable var recording: CaptureRecording
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let theme = recording.workspaceTheme
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
+        let busy = recording.phase == .starting || recording.phase == .finishing
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 7) {
                 switch recording.phase {
                 case .ready, .starting:
-                    Toggle("系统声", isOn: $recording.systemAudio)
-                        .disabled(recording.phase == .starting)
-                    Toggle("麦克风", isOn: $recording.microphone)
-                        .disabled(recording.phase == .starting)
-                    Toggle("显示点击", isOn: $recording.showMouseClicks)
-                        .disabled(recording.phase == .starting)
-                    Spacer()
+                    Image(systemName: "record.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .accessibilityHidden(true)
+                    Text(recording.phase == .starting ? "正在启动…" : "录屏选项")
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    option("系统声音", $recording.systemAudio, theme: theme, disabled: busy)
+                    option("麦克风", $recording.microphone, theme: theme, disabled: busy)
+                    option("显示点击", $recording.showMouseClicks, theme: theme, disabled: busy)
+                    Spacer(minLength: 0)
                     Button("取消") { recording.cancel() }
-                    Button("开始录屏") { recording.start() }.buttonStyle(.borderedProminent)
-                        .disabled(recording.phase == .starting)
+                        .buttonStyle(CaptureControlButtonStyle())
+                        .disabled(busy)
+                    Button("开始录屏") { recording.start() }
+                        .buttonStyle(CaptureControlButtonStyle(prominent: true))
+                        .disabled(busy)
                 case .recording, .paused, .finishing:
-                    Image(systemName: "record.circle.fill").foregroundStyle(.red)
-                        .accessibilityLabel("正在录屏")
+                    Circle()
+                        .fill(Color(nsColor: NSColor(srgbRed: 0xd3 / 255, green: 0x4c / 255, blue: 0x62 / 255, alpha: 1)))
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                    Text(recording.phase == .finishing ? "正在保存…" : recording.phase == .paused ? "已暂停" : "录制中")
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let seconds = max(0, Int(recording.elapsed(at: context.date)))
-                        Text(String(format: "%02d:%02d", seconds / 60, seconds % 60)).monospacedDigit()
+                        Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
+                            .font(.system(size: 12, design: .monospaced))
+                            .monospacedDigit()
+                            .accessibilityLabel("已录制 \(seconds / 60) 分 \(seconds % 60) 秒")
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     Button(recording.phase == .paused ? "继续" : "暂停") { recording.togglePause() }
-                        .disabled(recording.phase == .finishing)
-                    Button("停止") { recording.finish() }.buttonStyle(.borderedProminent)
-                        .disabled(recording.phase == .finishing)
+                        .buttonStyle(CaptureControlButtonStyle())
+                        .disabled(busy)
+                    Button("停止") { recording.finish() }
+                        .buttonStyle(CaptureControlButtonStyle(prominent: true))
+                        .disabled(busy)
                 }
             }
-            if let message = recording.message {
-                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let message = recording.message, !message.isEmpty {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.dangerColor)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(message)
             }
         }
-        .padding(12)
-        .frame(width: Self.size.width, height: Self.size.height)
-        .background(theme == .native ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(theme.surface),
+        .foregroundStyle(theme.ink)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .leading)
+        .background(theme == .native
+                    ? AnyShapeStyle(reduceTransparency ? AnyShapeStyle(theme.canvas) : AnyShapeStyle(.regularMaterial))
+                    : AnyShapeStyle(theme.surface),
                     in: RoundedRectangle(cornerRadius: theme.panelRadius))
-        .overlay { RoundedRectangle(cornerRadius: theme.panelRadius).strokeBorder(theme.line).allowsHitTesting(false) }
+        .overlay {
+            RoundedRectangle(cornerRadius: theme.panelRadius)
+                .strokeBorder(theme == .native ? Color.white.opacity(0.55) : theme.line,
+                              lineWidth: theme == .deco || theme == .comic ? 2 : 1)
+                .allowsHitTesting(false)
+        }
         .workspaceTheme(theme)
+    }
+
+    private func option(_ title: String, _ value: Binding<Bool>, theme: WorkspaceTheme, disabled: Bool) -> some View {
+        let radius: CGFloat = theme == .native ? 999 : 5
+        return Toggle(title, isOn: value)
+            .toggleStyle(.checkbox)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.muted)
+            .tint(theme.accent)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(theme.palette.map { Color(nsColor: $0.control) } ?? Color.primary.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: radius))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius).strokeBorder(theme.line, lineWidth: 1)
+            }
+            .opacity(disabled ? 0.54 : 1)
+            .disabled(disabled)
+            .accessibilityLabel(title)
     }
 }

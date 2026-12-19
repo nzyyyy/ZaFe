@@ -6,6 +6,7 @@ final class CaptureTools {
     let clipboard: ClipboardMonitor
     let pasteboard: NSPasteboard
     let pins: PinShelf
+    let nativeControls: Bool
     private var panels: [CapturePanel] = []
     var windowPicker: WindowPinPicker?
     private var captureTask: Task<Void, Never>?
@@ -26,11 +27,12 @@ final class CaptureTools {
         let selection: CaptureSelection
     }
 
-    init(store: LibraryStore, clipboard: ClipboardMonitor, pasteboard: NSPasteboard) {
+    init(store: LibraryStore, clipboard: ClipboardMonitor, pasteboard: NSPasteboard, nativeControls: Bool = false) {
         self.store = store
         self.clipboard = clipboard
         self.pasteboard = pasteboard
-        pins = PinShelf(directory: store.directory.appendingPathComponent("Pins", isDirectory: true))
+        self.nativeControls = nativeControls
+        pins = PinShelf(directory: store.directory.appendingPathComponent("Pins", isDirectory: true), nativeControls: nativeControls)
         pins.workspaceTheme = store.settings.workspaceTheme
         pins.report = { [weak self] error in self?.store.notify(error.localizedDescription) }
         pins.onCommand = { [weak self] command, canvas, window in self?.perform(command, canvas: canvas, host: window) }
@@ -306,7 +308,7 @@ final class CaptureTools {
         let image = try canvas.document.renderedImage()
         let screen = host.screen
         let restore = restoreFocusAfterCapture
-        let window = ocrWindow ?? CaptureOCRWindow(copyText: { [weak self] text in
+        let window = ocrWindow ?? CaptureOCRWindow(native: nativeControls, copyText: { [weak self] text in
             guard let self else { return }
             do {
                 try clipboard.copyCapture(.text(text))

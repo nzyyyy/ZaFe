@@ -1,0 +1,464 @@
+import AppKit
+import Testing
+@testable import ZaFeKit
+
+@Suite(.serialized) @MainActor
+struct NativeCaptureControlsTests {
+    @Test func m5FlagWiresNativeControlsIntoCaptureTools() throws {
+        let env = try WebTestEnvironment(nativeCaptureControls: true)
+        defer { env.cleanUp() }
+        #expect(env.controller.nativeCaptureControls)
+        #expect(env.controller.captureTools.nativeControls)
+        #expect(env.controller.captureTools.pins.nativeControls)
+    }
+
+    @Test func dropPanelUsesNativeHostWithoutInterceptingEvents() throws {
+        let panel = StatusDropPanel(native: true)
+        defer { panel.orderOut(nil) }
+        #expect(findWebView(in: panel.contentView) == nil)
+        #expect(panel.alphaValue == 1)
+        let anchor = CGRect(x: 500, y: 700, width: 24, height: 24)
+        let visible = CGRect(x: 0, y: 0, width: 1200, height: 900)
+        panel.show(below: anchor, in: visible)
+        #expect(panel.alphaValue == 1)
+        #expect(panel.frame == StatusDropPanel.frame(below: anchor, in: visible))
+        #expect(panel.contentView?.hitTest(NSPoint(x: 10, y: 10)) == nil)
+        #expect(panel.contentView?.hitTest(NSPoint(x: 128, y: 47)) == nil)
+        panel.setTargeted(true)
+        panel.applyWorkspaceTheme(.comic)
+        #expect(panel.isTargeted)
+        #expect(panel.dropTheme == .comic)
+        #expect(panel.appearance?.name == .aqua)
+        #expect(!panel.canBecomeKey && !panel.canBecomeMain)
+        panel.orderOut(nil)
+        panel.show(below: anchor, in: visible)
+        #expect(panel.isVisible)
+        #expect(!panel.isTargeted)
+    }
+
+    @Test(arguments: [WorkspaceTheme.native, .comic])
+    func floatingBallNativeControlsLayoutAndActions(theme: WorkspaceTheme) throws {
+        let names = "ZaFeNativeCapture-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: names))
+        let screen = try #require(NSScreen.main)
+        let visible = screen.visibleFrame
+        let center = CGPoint(x: visible.midX + 150, y: visible.midY)
+        defaults.set(NSStringFromPoint(center), forKey: "desktopFloatingBallPosition")
+        let ball = DesktopFloatingBall(defaults: defaults, native: true)
+        defer {
+            ball.hide()
+            defaults.removePersistentDomain(forName: names)
+        }
+        ball.applyWorkspaceTheme(theme)
+        ball.show()
+        ball.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        #expect(findWebView(in: ball.contentView) == nil)
+        let glass = try #require(ball.contentView as? NSGlassEffectView)
+        #expect(glass.cornerRadius == 21)
+        #expect(ball.frame.size == CGSize(width: 42, height: 42))
+        let buttons = descendants(ball.contentView).compactMap { $0 as? NSButton }
+        let handle = try #require(buttons.first { $0.accessibilityLabel() == "展开桌面工具" })
+        #expect(handle.frame.size == CGSize(width: 42, height: 42))
+        #expect(handle.contentTintColor == theme.palette?.accent)
+        let toolLabels = ["开始截图", "贴剪贴板", "延时截图", "快捷面板"]
+        let tools = toolLabels.compactMap { label in buttons.first { $0.accessibilityLabel() == label } }
+        #expect(tools.count == 4)
+        #expect(tools.allSatisfy { $0.isHidden })
+
+        _ = ball.perform(NSSelectorFromString("toggleTools"))
+        #expect(ball.frame.size == CGSize(width: 186, height: 42))
+        #expect(tools.allSatisfy { !$0.isHidden && $0.frame.size == CGSize(width: 34, height: 34) })
+        #expect(handle.accessibilityLabel() == "收起桌面工具")
+        let tool = tools[0]
+        let point = tool.convert(CGPoint(x: tool.bounds.midX, y: tool.bounds.midY), to: ball.contentView)
+        #expect(ball.contentView?.hitTest(point) === tool || ball.contentView?.superview?.hitTest(point) === tool)
+
+        ball.canDelayCapture = { true }
+        _ = ball.perform(NSSelectorFromString("toggleCountdown"))
+        #expect(ball.frame.size == CGSize(width: 186, height: 42))
+        let countdown = try #require(buttons.first { ($0.accessibilityLabel() ?? "").contains("取消延时截图") })
+        #expect(!countdown.isHidden)
+        #expect(countdown.title.contains("秒"))
+        countdown.sendAction(countdown.action, to: countdown.target)
+        #expect(countdown.isHidden)
+        ball.hide()
+        ball.show()
+        #expect(ball.frame.width == 42 && tools.allSatisfy { $0.isHidden })
+    }
+
+    @Test func nativeRecordingBarDrivesRecorderAndCancelsOnce() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = CaptureRecording(displayID: 0, rect: CGRect(x: 0, y: 0, width: 100, height: 100),
+                                        pixelSize: CGSize(width: 100, height: 100), directory: directory, native: true)
+        var canceled = 0
+        recorder.canceled = { canceled += 1 }
+        defer { recorder.stop() }
+        recorder.show(near: CGRect(x: -20_000, y: -19_800, width: 100, height: 100))
+        let window = try #require(recorder.panel)
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        #expect(findWebView(in: window.contentView) == nil)
+        #expect(window.frame.size == CGSize(width: 600, height: 82))
+        let bar = try #require(window.contentView as? NativeRecordingBar)
+        bar.layoutSubtreeIfNeeded()
+        #expect(recorder.systemAudio)
+        let systemAudio = try #require(descendants(bar).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "系统声音" })
+        systemAudio.state = .off
+        systemAudio.sendAction(systemAudio.action, to: systemAudio.target)
+        #expect(!recorder.systemAudio)
+        #expect(recorder.phase == .ready)
+        let cancel = try #require(descendants(bar).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "取消" })
+        cancel.sendAction(cancel.action, to: cancel.target)
+        #expect(canceled == 1)
+        #expect(!window.isVisible)
+    }
+
+    @Test func nativeRecordingBarUpdatesPhaseAndFiresEachActionOnce() throws {
+        let bar = NativeRecordingBar(frame: CGRect(x: 0, y: 0, width: 600, height: 82))
+        let host = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 600, height: 82),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        host.contentView = bar
+        host.orderFrontRegardless()
+        defer { host.orderOut(nil); host.contentView = nil }
+        var actions = [String]()
+        bar.onStart = { actions.append("start") }
+        bar.onCancel = { actions.append("cancel") }
+        bar.onPause = { actions.append("pause") }
+        bar.onStop = { actions.append("stop") }
+        func button(_ label: String) throws -> NSButton {
+            try #require(descendants(bar).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label })
+        }
+        bar.update(theme: .native, phase: .ready, systemAudio: true, microphone: false,
+                   showMouseClicks: false, clock: "00:00", message: "")
+        bar.layoutSubtreeIfNeeded()
+        let start = try button("开始录屏")
+        #expect(start.isEnabled)
+        #expect(try button("暂停").isHidden)
+        start.sendAction(start.action, to: start.target)
+        #expect(actions == ["start"])
+
+        bar.update(theme: .comic, phase: .starting, systemAudio: true, microphone: false,
+                   showMouseClicks: false, clock: "00:00", message: "启动失败")
+        bar.layoutSubtreeIfNeeded()
+        let starting = try button("开始录屏")
+        #expect(!starting.isEnabled)
+        let cancel = try button("取消")
+        #expect(!cancel.isEnabled)
+        let message = try #require(descendants(bar).compactMap { $0 as? NSTextField }
+            .first { $0.stringValue == "启动失败" })
+        #expect(!message.isHidden)
+        #expect(message.textColor == WorkspaceTheme.comic.nsDanger)
+
+        bar.update(theme: .native, phase: .paused, systemAudio: true, microphone: false,
+                   showMouseClicks: false, clock: "00:12", message: "")
+        bar.layoutSubtreeIfNeeded()
+        let resume = try button("继续")
+        #expect(!resume.isHidden)
+        resume.sendAction(resume.action, to: resume.target)
+        #expect(actions == ["start", "pause"])
+        let stop = try button("停止")
+        #expect(stop.isEnabled)
+        stop.sendAction(stop.action, to: stop.target)
+        #expect(actions == ["start", "pause", "stop"])
+
+        bar.update(theme: .native, phase: .finishing, systemAudio: true, microphone: false,
+                   showMouseClicks: false, clock: "00:12", message: "")
+        bar.layoutSubtreeIfNeeded()
+        let stopping = try button("停止")
+        #expect(!stopping.isEnabled)
+        let title = try #require(descendants(bar).compactMap { $0 as? NSTextField }
+            .first { $0.stringValue == "正在保存…" })
+        #expect(!title.isHidden)
+    }
+
+    @Test func nativePlaybackControlsFollowPlayerAndExposeLabels() async throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("native-source.mov")
+        try await CaptureTestSupport.makeVideo(at: source)
+        let playback = RecordingPlayback(source: source, native: true)
+        defer { playback.stop() }
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        playback.show()
+        let window = try #require(NSApp.windows.first {
+            $0.title == "录屏回放" && !existing.contains(ObjectIdentifier($0))
+        })
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        #expect(findWebView(in: window.contentView) == nil)
+        #expect(window.contentView?.bounds.size == CGSize(width: 700, height: 528))
+        #expect(window.minSize == CGSize(width: 435, height: 360))
+        try await waitUntil { playback.duration >= 0.01 }
+        let bar = try #require(descendants(window.contentView).compactMap { $0 as? NativePlaybackBar }.first)
+        bar.layoutSubtreeIfNeeded()
+        func button(_ label: String) -> NSButton? {
+            descendants(bar).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
+        }
+        func slider(_ label: String) -> NSSlider? {
+            descendants(bar).compactMap { $0 as? NSSlider }.first { $0.accessibilityLabel() == label }
+        }
+        for label in ["播放位置", "裁剪起点", "裁剪终点"] {
+            #expect(slider(label) != nil)
+        }
+        let format = try #require(descendants(bar).compactMap { $0 as? NSPopUpButton }.first)
+        #expect(format.accessibilityLabel() == "导出格式")
+        #expect(format.itemTitles == ["MP4", "GIF", "WebP"])
+        #expect(try #require(button("导出…")).isEnabled)
+
+        window.setFrame(NSRect(x: -20000, y: -20000, width: 435, height: 360), display: true)
+        try await waitUntil { bar.bounds.width == 435 }
+        let position = try #require(slider("播放位置"))
+        position.doubleValue = 0.25
+        position.sendAction(position.action, to: position.target)
+        try await waitUntil { abs(playback.player.currentTime().seconds - 0.25) < 0.03 }
+        let startSlider = try #require(slider("裁剪起点"))
+        startSlider.doubleValue = 0.23
+        startSlider.sendAction(startSlider.action, to: startSlider.target)
+        try await waitUntil { abs(playback.start - 0.23) < 0.001 }
+        #expect(abs(playback.start - 0.23) < 0.001)
+        let endSlider = try #require(slider("裁剪终点"))
+        endSlider.doubleValue = 0.80
+        endSlider.sendAction(endSlider.action, to: endSlider.target)
+        try await waitUntil { abs(playback.end - 0.80) < 0.001 }
+        #expect(abs(playback.end - 0.80) < 0.001)
+
+        playback.setClipStart(12)
+        #expect(abs(playback.start - 0.79) < 0.001)
+        playback.setClipEnd(-1)
+        #expect(abs(playback.end - 0.8) < 0.001)
+        playback.setClipStart(0)
+        format.selectItem(at: 1)
+        format.sendAction(format.action, to: format.target)
+        #expect(playback.format == .gif)
+
+        playback.message = "导出失败示例"
+        try await waitUntil {
+            descendants(bar).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "导出失败示例" }
+        }
+        #expect(descendants(bar).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "导出失败示例" })
+
+        let play = try #require(button("播放"))
+        play.sendAction(play.action, to: play.target)
+        try await waitUntil { playback.player.rate != 0 }
+        try await waitUntil { button("暂停") != nil }
+        let pause = try #require(button("暂停"))
+        pause.sendAction(pause.action, to: pause.target)
+        try await waitUntil { playback.player.rate == 0 }
+    }
+
+    @Test func nativeOCRFooterReflectsSelectionAndCopies() async throws {
+        var copied: String?
+        var favorited: String?
+        let result = CaptureOCRResult(words: [
+            CaptureWord(text: "示例文字", box: CGRect(x: 0.1, y: 0.4, width: 0.8, height: 0.2), line: 0)
+        ])
+        let window = CaptureOCRWindow(native: true, recognize: { _ in result },
+                                      copyText: { copied = $0 }, favoriteText: { favorited = $0 })
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderFrontRegardless()
+        let image = try #require(MarkupDocument.bitmap(width: 100, height: 80)?.makeImage())
+        await window.load(image).value
+        #expect(findWebView(in: window.contentView) == nil)
+        #expect(window.footerModel.statusText == "识别结果 · 1 行")
+        #expect(window.footerModel.lineCount == 1)
+        #expect(!window.footerModel.hasSelection)
+        window.textView.setSelectedRange(NSRange(location: 0, length: 2))
+        window.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification))
+        #expect(window.footerModel.hasSelection)
+        window.footerModel.onCopySelection?()
+        #expect(copied == "示例")
+        window.footerModel.onCopyAll?()
+        #expect(copied == "示例文字")
+        window.footerModel.onFavorite?()
+        #expect(favorited == "示例")
+        window.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        window.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification))
+        window.footerModel.onFavorite?()
+        #expect(favorited == "示例文字")
+        window.applyWorkspaceTheme(.pixel)
+        #expect(window.footerModel.theme == .pixel)
+        #expect(window.appearance?.name == .darkAqua)
+
+        let empty = CaptureOCRWindow(native: true, recognize: { _ in CaptureOCRResult(words: []) },
+                                     copyText: { _ in }, favoriteText: { _ in })
+        defer { empty.close() }
+        empty.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        empty.orderFrontRegardless()
+        await empty.load(image).value
+        #expect(empty.footerModel.statusText == "识别未完成")
+        #expect(empty.footerModel.lineCount == 0)
+    }
+
+    @Test func nativeImagePinOpensWithoutSelectingTitleButtons() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let shelf = PinShelf(directory: directory, nativeControls: true)
+        defer {
+            shelf.stop()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let image = try #require(MarkupDocument.bitmap(width: 420, height: 260)?.makeImage())
+        for restored in [false, true] {
+            let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+            if restored { shelf.restoreLast() }
+            else { try shelf.openImage(image, marks: [], near: nil) }
+            let panel = try #require(NSApp.windows.first {
+                $0.title == "ZaFe 贴图" && !existing.contains(ObjectIdentifier($0))
+            })
+            panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+            await Task.yield()
+            let chrome = try #require(descendants(panel.contentView).compactMap { $0 as? PinChromeView }.first)
+            let buttons = chrome.subviews.compactMap { $0 as? NSButton }
+            #expect(!chrome.isHidden && buttons.count == 2)
+            #expect(!buttons.contains { $0 === panel.firstResponder })
+            let menu = try #require(buttons.first { $0.accessibilityLabel() == "贴图菜单" })
+            if menu.acceptsFirstResponder {
+                #expect(panel.makeFirstResponder(menu))
+                #expect(panel.firstResponder === menu)
+            }
+            panel.close()
+        }
+    }
+
+    @Test func nativePinChromeSupportsActionsDragRegionsAndLiveSource() throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let shelf = PinShelf(directory: directory, nativeControls: true)
+        defer {
+            shelf.stop()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        try #require(try shelf.open(.text("原生贴图正文")))
+        let window = try #require(NSApp.windows.first {
+            $0.title == "ZaFe 贴图" && !existing.contains(ObjectIdentifier($0))
+        })
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let body = try #require(window.contentView as? PinBody)
+        body.layoutSubtreeIfNeeded()
+        #expect(findWebView(in: body) == nil)
+        #expect(window.alphaValue == 1 && !window.ignoresMouseEvents)
+        let chrome = try #require(descendants(body).compactMap { $0 as? PinChromeView }.first)
+        #expect(!chrome.isHidden)
+        #expect(chrome.frame == body.bounds)
+        let chromeButtons = descendants(chrome).compactMap { $0 as? NSButton }
+        let menu = try #require(chromeButtons.first { $0.accessibilityLabel() == "贴图菜单" })
+        let close = try #require(chromeButtons.first { $0.accessibilityLabel() == "关闭" })
+        #expect(!menu.isHidden && !close.isHidden)
+        #expect(menu.frame.size == CGSize(width: 32, height: 32))
+        #expect(close.frame.size == CGSize(width: 32, height: 32))
+        #expect(abs(close.frame.maxX - (body.bounds.width - 14)) < 0.5)
+        #expect(abs(menu.frame.maxX + 11 - close.frame.minX) < 0.5)
+        #expect(body.canDragWindow(at: CGPoint(x: 200, y: body.bounds.height - 25)))
+        #expect(!body.canDragWindow(at: CGPoint(x: menu.frame.midX, y: menu.frame.midY)))
+        #expect(!body.canDragWindow(at: CGPoint(x: close.frame.midX, y: close.frame.midY)))
+        #expect(!body.canDragWindow(at: CGPoint(x: 20, y: body.bounds.height - 25)))
+
+        for theme in WorkspaceTheme.allCases {
+            shelf.workspaceTheme = theme
+            #expect(menu.contentTintColor == theme.nsInk)
+            #expect(close.contentTintColor == theme.nsInk)
+        }
+        close.sendAction(close.action, to: close.target)
+        #expect(!window.isVisible)
+
+        let png = try samplePNG().base64EncodedString()
+        let live = PinChromeView(frame: CGRect(x: 0, y: 0, width: 460, height: 260))
+        for width in [460, 385, 305] {
+            live.setFrameSize(CGSize(width: width, height: 260))
+            live.update(theme: .collage, passesMouse: false, live: true,
+                        appName: "Microsoft Edge <em>Test</em>", sourceTitle: "A & B \"title\"", iconPNG: png)
+            live.layoutSubtreeIfNeeded()
+            let labels = descendants(live).compactMap { $0 as? NSTextField }
+            let source = try #require(labels.first { $0.stringValue == "Microsoft Edge <em>Test</em>" })
+            #expect(source.toolTip == "A & B \"title\"")
+            #expect(!labels.contains { $0.stringValue.contains("画中画") })
+            #expect(source.frame.width > 20)
+            let liveButtons = descendants(live).compactMap { $0 as? NSButton }
+            #expect(!liveButtons.contains { $0.accessibilityLabel() == "关闭" && !$0.isHidden })
+            let liveMenu = try #require(liveButtons.first { $0.accessibilityLabel() == "贴图菜单" })
+            #expect(liveMenu.frame.maxX <= live.bounds.width)
+            #expect(descendants(live).compactMap { $0 as? NSImageView }.contains { $0.image != nil })
+        }
+        for theme in WorkspaceTheme.allCases {
+            live.update(theme: theme, passesMouse: true, live: true, appName: "Example", sourceTitle: "", iconPNG: png)
+            live.layoutSubtreeIfNeeded()
+            let children = live.subviews.filter { !$0.isHidden }
+            let source = try #require(children.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Example" })
+            #expect(source.frame.width >= 60)
+            #expect(children.allSatisfy { live.bounds.contains($0.frame) })
+            #expect(children.allSatisfy { $0 === source || !$0.frame.intersects(source.frame) })
+        }
+        live.update(theme: .comic, passesMouse: true, live: false, appName: "", sourceTitle: "", iconPNG: "")
+        live.layoutSubtreeIfNeeded()
+        let passLabels = descendants(live).compactMap { $0 as? NSTextField }
+        #expect(passLabels.contains { $0.stringValue == "鼠标穿透已开启 · 从菜单栏解除" })
+        #expect(descendants(live).compactMap { $0 as? NSButton }.allSatisfy { $0.isHidden })
+        #expect(!live.interceptsMouse(at: CGPoint(x: live.bounds.width - 29, y: 25)))
+        #expect(live.theme == .comic)
+    }
+
+    @Test func playbackExportStatusFitsMinimumWidth() throws {
+        let bar = NativePlaybackBar(frame: CGRect(x: 0, y: 0, width: 435, height: 169))
+        let error = "导出失败，无法写入选中的文件夹，请检查文件夹权限后重试。"
+        for busy in [true, false] {
+            bar.update(theme: .geometry, duration: 60, position: 0, playing: false, start: 0, end: 60,
+                       format: .webp, exporting: busy, hasExport: true, message: busy ? "" : error)
+            bar.layoutSubtreeIfNeeded()
+            let buttons = bar.subviews.compactMap { $0 as? NSButton }
+            let export = try #require(buttons.first { $0.title == (busy ? "正在导出…" : "导出…") })
+            #expect(export.isEnabled == !busy)
+            let row = bar.subviews.filter { !$0.isHidden && $0.frame.midY == export.frame.midY }
+                .sorted { $0.frame.minX < $1.frame.minX }
+            #expect(row.count == (busy ? 3 : 4))
+            #expect(row.allSatisfy { bar.bounds.contains($0.frame) && $0.frame.width > 0 })
+            #expect(zip(row, row.dropFirst()).allSatisfy { $0.frame.maxX <= $1.frame.minX })
+            if !busy { #expect(row.first?.toolTip == error) }
+        }
+    }
+
+    @Test func ocrFailureRetryAndCloseDiscardPendingResult() async throws {
+        var attempts = 0
+        let window = CaptureOCRWindow(native: true, recognize: { _ in
+            attempts += 1
+            if attempts == 1 { throw URLError(.cannotDecodeContentData) }
+            return CaptureOCRResult(words: [CaptureWord(text: "成功", box: .zero, line: 0)])
+        }, copyText: { _ in }, favoriteText: { _ in })
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFrontRegardless()
+        let image = try #require(MarkupDocument.bitmap(width: 50, height: 50)?.makeImage())
+        let first = window.load(image)
+        #expect(window.footerModel.lineCount == 0)
+        await first.value
+        let retry = try #require(descendants(window.contentView).compactMap { $0 as? NSButton }.first { $0.title == "重试" })
+        #expect(!retry.isHidden)
+        retry.sendAction(retry.action, to: retry.target)
+        try await waitUntil { window.footerModel.lineCount == 1 }
+        #expect(retry.isHidden && attempts == 2)
+        let pending = window.load(image)
+        window.close()
+        await pending.value
+        #expect(window.footerModel.lineCount == 0 && window.textView.string.isEmpty)
+    }
+
+    // MARK: - Helpers
+
+    private func descendants(_ view: NSView?) -> [NSView] {
+        guard let view else { return [] }
+        return view.subviews + view.subviews.flatMap { descendants($0) }
+    }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<120 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("Condition was not met in time")
+    }
+}

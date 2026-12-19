@@ -49,7 +49,7 @@ final class DesktopFloatingBall: NSPanel {
         if let screen = anchorScreen, isVisible { updateLayout(on: screen) }
     }
 
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, native: Bool = false) {
         self.defaults = defaults
         if let value = defaults.string(forKey: Self.positionKey) {
             let point = NSPointFromString(value)
@@ -90,16 +90,18 @@ final class DesktopFloatingBall: NSPanel {
         dropLabel.font = .systemFont(ofSize: 13, weight: .medium)
         dropLabel.textColor = .controlAccentColor
         surface.addSubview(dropLabel)
-        let web = CaptureWebControls(.ball, frame: surface.bounds, fallback: NSView(), interactive: false)
-        web.autoresizingMask = [.width, .height]
-        web.setAccessibilityHidden(true)
-        web.onPresentationChanged = { [weak self] visible in
-            guard let self else { return }
-            for button in [handle, countdown] + tools { button.drawsChrome = !visible }
-            dropLabel.alphaValue = visible ? 0 : 1
+        if !native {
+            let web = CaptureWebControls(.ball, frame: surface.bounds, fallback: NSView(), interactive: false)
+            web.autoresizingMask = [.width, .height]
+            web.setAccessibilityHidden(true)
+            web.onPresentationChanged = { [weak self] visible in
+                guard let self else { return }
+                for button in [handle, countdown] + tools { button.drawsChrome = !visible }
+                dropLabel.alphaValue = visible ? 0 : 1
+            }
+            surface.addSubview(web, positioned: .below, relativeTo: nil)
+            self.web = web
         }
-        surface.addSubview(web, positioned: .below, relativeTo: nil)
-        self.web = web
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)

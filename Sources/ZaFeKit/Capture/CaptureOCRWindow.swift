@@ -1,4 +1,6 @@
 import AppKit
+import Observation
+import SwiftUI
 
 @MainActor
 final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
@@ -6,9 +8,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     private let imageView = CaptureOCRImageView(frame: .zero)
     private let statusLabel = NSTextField(labelWithString: "")
     private let retryButton = NSButton()
-    private let copySelectionButton = NSButton()
-    private let copyAllButton = NSButton()
-    private let favoriteButton = NSButton()
+    let footerModel = CaptureOCRFooterModel()
     private let recognize: (CGImage) async throws -> CaptureOCRResult
     private let copyText: (String) -> Void
     private let favoriteText: (String) -> Void
@@ -27,9 +27,8 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         textView.textColor = palette?.ink ?? .labelColor
         statusLabel.textColor = palette?.muted ?? .secondaryLabelColor
         imageView.layer?.backgroundColor = (palette?.surface ?? .windowBackgroundColor).cgColor
-        for button in [retryButton, copySelectionButton, copyAllButton, favoriteButton] {
-            button.contentTintColor = palette?.accent
-        }
+        retryButton.contentTintColor = palette?.accent
+        footerModel.theme = theme
         if let scroll = textView.enclosingScrollView {
             scroll.backgroundColor = palette?.canvas ?? .textBackgroundColor
             PanelScrollStyling.apply(to: scroll, theme: theme)
@@ -37,7 +36,8 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         updateFooter()
     }
 
-    init(recognize: @escaping (CGImage) async throws -> CaptureOCRResult = CaptureOCR.recognize,
+    init(native: Bool = false,
+         recognize: @escaping (CGImage) async throws -> CaptureOCRResult = CaptureOCR.recognize,
          copyText: @escaping (String) -> Void, favoriteText: @escaping (String) -> Void) {
         self.recognize = recognize
         self.copyText = copyText
@@ -49,10 +49,10 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         isReleasedWhenClosed = false
         contentMinSize = NSSize(width: 560, height: 280)
         delegate = self
-        buildContent()
+        buildContent(native: native)
     }
 
-    private func buildContent() {
+    private func buildContent(native: Bool) {
         imageView.onSelect = { [weak self] range, endpoint in
             self?.select(range ?? NSRange(location: 0, length: 0), reveal: endpoint)
         }
@@ -84,12 +84,12 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         right.addSubview(scroll)
 
         configure(retryButton, title: "重试", action: #selector(retry))
-        configure(copySelectionButton, title: "复制所选", action: #selector(copySelection))
-        configure(copyAllButton, title: "复制全文", action: #selector(copyAll))
-        configure(favoriteButton, title: "收藏", action: #selector(favorite))
-        let footer = NSStackView(views: [copySelectionButton, copyAllButton, favoriteButton])
-        footer.spacing = 8
-        footer.translatesAutoresizingMaskIntoConstraints = false
+        footerModel.onCopySelection = { [weak self] in self?.copySelection() }
+        footerModel.onCopyAll = { [weak self] in self?.copyAll() }
+        footerModel.onFavorite = { [weak self] in self?.favorite() }
+        let footerHost = NSHostingView(rootView: CaptureOCRFooterView(model: footerModel))
+        footerHost.sizingOptions = []
+        footerHost.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.alignment = .center
         let status = NSStackView(views: [statusLabel, retryButton])
@@ -121,17 +121,23 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         let container = NSViewController()
         container.view = NSView()
         container.addChild(split)
-        let web = CaptureWebControls(.ocr, frame: CGRect(x: 0, y: 0, width: 820, height: 38), fallback: footer)
-        web.onAction = { [weak self] action, _ in
-            switch action {
-            case "copySelection": self?.copySelection()
-            case "copyAll": self?.copyAll()
-            case "favorite": self?.favorite()
-            default: break
+        let footer: NSView
+        if native {
+            footer = footerHost
+        } else {
+            let web = CaptureWebControls(.ocr, frame: CGRect(x: 0, y: 0, width: 820, height: 38), fallback: footerHost)
+            web.onAction = { [weak self] action, _ in
+                switch action {
+                case "copySelection": self?.copySelection()
+                case "copyAll": self?.copyAll()
+                case "favorite": self?.favorite()
+                default: break
+                }
             }
+            webFooter = web
+            footer = web
         }
-        webFooter = web
-        for child in [split.view, web] {
+        for child in [split.view, footer] {
             child.translatesAutoresizingMaskIntoConstraints = false
             container.view.addSubview(child)
             child.leadingAnchor.constraint(equalTo: container.view.leadingAnchor).isActive = true
@@ -139,9 +145,9 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         }
         NSLayoutConstraint.activate([
             split.view.topAnchor.constraint(equalTo: container.view.topAnchor),
-            split.view.bottomAnchor.constraint(equalTo: web.topAnchor),
-            web.bottomAnchor.constraint(equalTo: container.view.bottomAnchor),
-            web.heightAnchor.constraint(equalToConstant: 40)
+            split.view.bottomAnchor.constraint(equalTo: footer.topAnchor),
+            footer.bottomAnchor.constraint(equalTo: container.view.bottomAnchor),
+            footer.heightAnchor.constraint(equalToConstant: 40)
         ])
         contentViewController = container
         applyWorkspaceTheme(workspaceTheme)
@@ -215,8 +221,6 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
         statusLabel.stringValue = status
         statusLabel.isHidden = status.isEmpty
         retryButton.isHidden = !canRetry
-        copyAllButton.isEnabled = result != nil
-        favoriteButton.isEnabled = result != nil
         updateFooter()
     }
 
@@ -228,14 +232,17 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
 
     private func syncSelection() {
         imageView.selection = textView.selectedRange()
-        copySelectionButton.isEnabled = textView.selectedRange().length > 0
         updateFooter()
     }
 
     private func updateFooter() {
         let lines = textView.string.isEmpty ? 0 : textView.string.split(separator: "\n", omittingEmptySubsequences: false).count
+        let hasSelection = textView.selectedRange().length > 0
+        footerModel.lineCount = lines
+        footerModel.hasSelection = hasSelection
+        footerModel.statusText = lines > 0 ? "识别结果 · \(lines) 行" : "识别未完成"
         webFooter?.update([
-            "theme": workspaceTheme.rawValue, "lineCount": lines, "hasSelection": copySelectionButton.isEnabled
+            "theme": workspaceTheme.rawValue, "lineCount": lines, "hasSelection": hasSelection
         ])
     }
 
@@ -306,6 +313,58 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
                 if NSApp.isActive { restoreFocus() }
             }
         }
+    }
+}
+
+@Observable @MainActor
+final class CaptureOCRFooterModel {
+    var theme: WorkspaceTheme = .native
+    var lineCount = 0
+    var hasSelection = false
+    var statusText = "识别未完成"
+    @ObservationIgnored var onCopySelection: (() -> Void)?
+    @ObservationIgnored var onCopyAll: (() -> Void)?
+    @ObservationIgnored var onFavorite: (() -> Void)?
+}
+
+private struct CaptureOCRFooterView: View {
+    let model: CaptureOCRFooterModel
+
+    var body: some View {
+        let theme = model.theme
+        HStack(spacing: 9) {
+            Text(model.statusText)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.muted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityLabel(model.statusText)
+            Spacer(minLength: 0)
+            Button("复制所选") { model.onCopySelection?() }
+                .buttonStyle(CaptureControlButtonStyle())
+                .disabled(!model.hasSelection)
+                .accessibilityLabel("复制所选")
+            Button("复制全文") { model.onCopyAll?() }
+                .buttonStyle(CaptureControlButtonStyle(prominent: true))
+                .disabled(model.lineCount == 0)
+                .accessibilityLabel("复制全文")
+            Button { model.onFavorite?() } label: {
+                Image(systemName: "star")
+            }
+            .buttonStyle(CaptureControlButtonStyle(kind: .icon))
+            .disabled(model.lineCount == 0)
+            .accessibilityLabel("收藏")
+        }
+        .padding(.horizontal, 13)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surface)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(theme == .comic || theme == .geometry ? theme.ink : theme.line)
+                .frame(height: theme == .comic || theme == .deco ? 2 : 1)
+                .allowsHitTesting(false)
+        }
+        .workspaceTheme(theme)
     }
 }
 

@@ -4,8 +4,11 @@ import SwiftUI
 final class StatusDropPanel: NSPanel {
     private static let size = NSSize(width: 256, height: 94)
     private let feedback = DropFeedback()
+    private weak var web: CaptureWebControls?
+    var isTargeted: Bool { feedback.isTargeted }
+    var dropTheme: WorkspaceTheme { feedback.theme }
 
-    init() {
+    init(native: Bool = false) {
         super.init(contentRect: NSRect(origin: .zero, size: Self.size),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
@@ -15,14 +18,24 @@ final class StatusDropPanel: NSPanel {
         isFloatingPanel = true
         level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        let content = NSHostingView(rootView: StatusDropView(feedback: feedback))
-        content.safeAreaRegions = []
-        let controls = CaptureWebControls(.drop, frame: NSRect(origin: .zero, size: Self.size),
-                                          fallback: content, interactive: false)
-        contentView = controls
-        // Order the panel for WebKit without briefly showing the native fallback.
-        alphaValue = 0
-        controls.onFirstPaint = { [weak self] in self?.alphaValue = 1 }
+        if native {
+            let host = NonInteractiveHostingView(rootView: StatusDropView(feedback: feedback))
+            host.safeAreaRegions = []
+            host.frame = NSRect(origin: .zero, size: Self.size)
+            host.autoresizingMask = [.width, .height]
+            contentView = host
+            alphaValue = 1
+        } else {
+            let content = NSHostingView(rootView: StatusDropView(feedback: feedback))
+            content.safeAreaRegions = []
+            let controls = CaptureWebControls(.drop, frame: NSRect(origin: .zero, size: Self.size),
+                                              fallback: content, interactive: false)
+            contentView = controls
+            web = controls
+            // Order the panel for WebKit without briefly showing the native fallback.
+            alphaValue = 0
+            controls.onFirstPaint = { [weak self] in self?.alphaValue = 1 }
+        }
         registerForDraggedTypes([.fileURL])
     }
 
@@ -64,7 +77,7 @@ final class StatusDropPanel: NSPanel {
     }
 
     private func updateDropAppearance() {
-        (contentView as? CaptureWebControls)?.update([
+        web?.update([
             "theme": feedback.theme.rawValue, "targeted": feedback.isTargeted
         ])
     }
@@ -94,7 +107,7 @@ private struct StatusDropView: View {
                 .accessibilityHidden(true)
                 .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.55), value: targeted)
             ZStack(alignment: .leading) {
-                Text("将文件拖到这里")
+                Text("拖到这里添加文件")
                     .scaleEffect(targeted && !reduceMotion ? 0.12 : 1, anchor: .leading)
                     .offset(x: targeted && !reduceMotion ? -19 : 0)
                     .opacity(targeted ? 0 : 1)
@@ -111,5 +124,7 @@ private struct StatusDropView: View {
         .background(theme != .native ? AnyShapeStyle(theme.canvas)
                     : reduceTransparency ? AnyShapeStyle(.background) : AnyShapeStyle(.regularMaterial), in: shape)
         .overlay { shape.strokeBorder(targeted ? theme.accent : theme.line, lineWidth: targeted ? 1.5 : 1) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(targeted ? "松开以添加引用" : "拖到这里添加文件")
     }
 }

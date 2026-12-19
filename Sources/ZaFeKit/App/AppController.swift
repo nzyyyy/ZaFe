@@ -104,6 +104,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     let nativeLibrary: Bool
     let nativeSettings: Bool
     let nativeTranslation: Bool
+    let nativeCaptureControls: Bool
     @ObservationIgnored lazy var desktopNotes = DesktopNoteManager(controller: self)
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored lazy var windows = WindowCoordinator(controller: self)
@@ -117,19 +118,21 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
          temporaryContent: TemporaryContentStore = TemporaryContentStore(), nativeQuick: Bool = false,
          nativeLibrary: Bool = false, nativeSettings: Bool = false, nativeTranslation: Bool = false,
-         loginItems: LoginItemSettings = LoginItemSettings()) {
+         nativeCaptureControls: Bool = false, loginItems: LoginItemSettings = LoginItemSettings()) {
         self.loginItems = loginItems
         self.nativeQuick = nativeQuick
         self.nativeLibrary = nativeLibrary
         self.nativeSettings = nativeSettings
         self.nativeTranslation = nativeTranslation
+        self.nativeCaptureControls = nativeCaptureControls
         self.store = store
         self.settings = settings
         self.temporaryContent = temporaryContent
         let clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard)
         self.clipboard = clipboard
         actions = RecordActionService(store: store, clipboard: clipboard, temporaryContent: temporaryContent)
-        captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
+        captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard,
+                                    nativeControls: nativeCaptureControls)
         translation = TranslationController(settings: settings, clipboard: clipboard, native: nativeTranslation)
         super.init()
         store.beforeNotesDeleted = { [weak self] ids in
@@ -668,7 +671,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             floatingBall?.hide()
         } else {
             if floatingBall == nil {
-                let ball = DesktopFloatingBall(defaults: settings.defaults)
+                let ball = DesktopFloatingBall(defaults: settings.defaults, native: nativeCaptureControls)
                 ball.applyWorkspaceTheme(settings.workspaceTheme)
                 ball.onAction = { [weak self] in self?.performShortcut($0) }
                 ball.canDelayCapture = { [weak self] in self?.captureTools.isCapturing == false }

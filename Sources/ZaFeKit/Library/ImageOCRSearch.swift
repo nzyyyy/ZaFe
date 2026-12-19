@@ -94,7 +94,7 @@ extension AppController {
               record.deletedAt == nil, record.ocrText == text else { return nil }
         let result = CaptureOCRResult(text: text, layout: record.ocrLayout)
             ?? CaptureOCRResult(words: [CaptureWord(text: text, box: .zero, line: 0)])
-        let window = manager.viewer?.window ?? CaptureOCRWindow(copyText: { [weak self] value in
+        let window = manager.viewer?.window ?? CaptureOCRWindow(native: nativeCaptureControls, copyText: { [weak self] value in
             do { try self?.clipboard.copyTextWithoutHistory(value) }
             catch { self?.store.notify("复制失败") }
         }, favoriteText: { [weak self] value in

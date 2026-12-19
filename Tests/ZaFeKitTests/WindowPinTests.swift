@@ -5,9 +5,10 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct WindowPinTests {
-    @Test func clickingPreviewCenterFocusesInactivePanel() throws {
+    @Test(arguments: [false, true]) func clickingPreviewCenterFocusesInactivePanel(native: Bool) throws {
         _ = NSApplication.shared
-        let shelf = PinShelf(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let shelf = PinShelf(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                             nativeControls: native)
         let preview = WindowPinView(size: CGSize(width: 260, height: 140), filter: SCContentFilter())
         shelf.openWindow(preview)
         let panel = try #require(preview.window)
@@ -22,9 +23,10 @@ struct WindowPinTests {
         #expect(panel.isKeyWindow)
     }
 
-    @Test func previewHasDockButtonAndTracksMinimization() throws {
+    @Test(arguments: [false, true]) func previewHasDockButtonAndTracksMinimization(native: Bool) throws {
         _ = NSApplication.shared
-        let shelf = PinShelf(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let shelf = PinShelf(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                             nativeControls: native)
         let preview = WindowPinView(size: CGSize(width: 260, height: 140), filter: SCContentFilter())
         shelf.openWindow(preview)
         let panel = try #require(preview.window)
@@ -131,9 +133,9 @@ struct WindowPinTests {
         }
     }
 
-    @Test func stoppedWindowKeepsLastFrameUntilExplicitFreeze() throws {
+    @Test(arguments: [false, true]) func stoppedWindowKeepsLastFrameUntilExplicitFreeze(native: Bool) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let shelf = PinShelf(directory: directory)
+        let shelf = PinShelf(directory: directory, nativeControls: native)
         let archive = PinArchive(directory: directory)
         _ = NSApplication.shared
         defer {

@@ -6,11 +6,7 @@ final class PinBody: NSView {
     // Match the outer .pin stroke in app.css, outside the 49 pt title bar.
     private var border: CGFloat {
         guard showsChrome else { return 0 }
-        switch theme {
-        case .comic, .pixel, .geometry: return 2
-        case .deco: return 3
-        default: return 1
-        }
+        return theme.frameBorderWidth
     }
 
     private var header: CGFloat { showsChrome ? 49 + border : 0 }
@@ -19,6 +15,10 @@ final class PinBody: NSView {
         // Keep the resize edges and native close button under AppKit's control.
         guard bounds.insetBy(dx: 8, dy: 8).contains(point) else { return false }
         if showsChrome && point.y >= bounds.maxY - header {
+            if let chrome = chrome as? PinChromeView {
+                if chrome.interceptsMouse(at: chrome.convert(point, from: self)) { return false }
+                return point.x > 58 && point.x < bounds.maxX - 8
+            }
             return point.x > 58 && point.x < bounds.maxX - 108
         }
         if point.x < 45 && point.y > bounds.maxY - 40 { return false }

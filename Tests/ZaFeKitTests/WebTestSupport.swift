@@ -20,7 +20,8 @@ struct WebTestEnvironment {
     }
 
     init(nativeQuick: Bool = false, nativeLibrary: Bool = false, nativeSettings: Bool = false,
-         nativeTranslation: Bool = false, loginItems: LoginItemSettings = LoginItemSettings()) throws {
+         nativeTranslation: Bool = false, nativeCaptureControls: Bool = false,
+         loginItems: LoginItemSettings = LoginItemSettings()) throws {
         _ = NSApplication.shared
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ZaFeWebTest-" + UUID().uuidString, isDirectory: true)
@@ -33,7 +34,7 @@ struct WebTestEnvironment {
         controller = AppController(store: store, settings: settings, pasteboard: pasteboard,
                                    nativeQuick: nativeQuick, nativeLibrary: nativeLibrary,
                                    nativeSettings: nativeSettings, nativeTranslation: nativeTranslation,
-                                   loginItems: loginItems)
+                                   nativeCaptureControls: nativeCaptureControls, loginItems: loginItems)
         controller.clipboard.stop()
         store.clearNotice()
     }

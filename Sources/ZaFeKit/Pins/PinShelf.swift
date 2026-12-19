@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class PinShelf: NSObject, NSWindowDelegate {
     private let archive: PinArchive
+    let nativeControls: Bool
     private var records: [PinRecord] = []
     private var loaded = false
     private var windows: [UUID: PinPanel] = [:]
@@ -19,8 +20,9 @@ final class PinShelf: NSObject, NSWindowDelegate {
         didSet { for panel in windows.values { panel.applyWorkspaceTheme(workspaceTheme) } }
     }
 
-    init(directory: URL) {
+    init(directory: URL, nativeControls: Bool = false) {
         archive = PinArchive(directory: directory)
+        self.nativeControls = nativeControls
         super.init()
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(interruptPeek(_:)), name: name, object: nil)
@@ -53,7 +55,8 @@ final class PinShelf: NSObject, NSWindowDelegate {
     func openWindow(_ preview: WindowPinView) {
         let scale = min(1, 460 / preview.size.width, 340 / preview.size.height)
         let size = CGSize(width: max(240, preview.size.width * scale), height: preview.size.height * scale + 52)
-        let panel = PinPanel(frame: Self.visibleFrame(Self.defaultFrame(size: size)), miniaturizable: true)
+        let panel = PinPanel(frame: Self.visibleFrame(Self.defaultFrame(size: size)), miniaturizable: true,
+                             native: nativeControls)
         panel.delegate = self
         panel.showPreview(preview)
         panel.applyWorkspaceTheme(workspaceTheme)
@@ -127,7 +130,8 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     private func present(_ record: PinRecord, key: Bool, stack: PinDockTab? = nil) throws {
-        let panel = PinPanel(frame: Self.visibleFrame(record.frame), id: record.id, locked: record.locked, passesMouse: record.passesMouse)
+        let panel = PinPanel(frame: Self.visibleFrame(record.frame), id: record.id, locked: record.locked,
+                             passesMouse: record.passesMouse, native: nativeControls)
         panel.applyWorkspaceTheme(workspaceTheme)
         panel.delegate = self
         panel.onReport = { [weak self] in self?.report?($0) }
@@ -659,14 +663,15 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     private var textView: NSTextView?
     private var file: FileReference?
     private var workspaceTheme: WorkspaceTheme = .native
-    private weak var chrome: CaptureWebControls?
+    private weak var webChrome: CaptureWebControls?
+    private weak var nativeChrome: PinChromeView?
 
     override var canBecomeKey: Bool { true }
 
     private(set) var preview: WindowPinView?
 
     init(frame: CGRect, id: UUID = UUID(), locked: Bool = false, passesMouse: Bool = false,
-         miniaturizable: Bool = false) {
+         miniaturizable: Bool = false, native: Bool = false) {
         pinID = id
         self.locked = locked
         self.passesMouse = passesMouse
@@ -689,18 +694,30 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         bodyView.menu = menu
-        let chrome = CaptureWebControls(.pin, frame: bodyView.bounds, fallback: NSView())
-        chrome.onAction = { [weak self] action, _ in
-            guard let self else { return }
-            switch action {
-            case "controls": bodyView.menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-            case "close": closePin()
-            default: break
+        if native {
+            let chrome = PinChromeView(frame: bodyView.bounds)
+            chrome.onMenu = { [weak self] in
+                guard let self else { return }
+                bodyView.menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
             }
+            chrome.onClose = { [weak self] in self?.closePin() }
+            bodyView.addSubview(chrome, positioned: .below, relativeTo: nil)
+            bodyView.chrome = chrome
+            nativeChrome = chrome
+        } else {
+            let chrome = CaptureWebControls(.pin, frame: bodyView.bounds, fallback: NSView())
+            chrome.onAction = { [weak self] action, _ in
+                guard let self else { return }
+                switch action {
+                case "controls": bodyView.menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+                case "close": closePin()
+                default: break
+                }
+            }
+            bodyView.addSubview(chrome, positioned: .below, relativeTo: nil)
+            bodyView.chrome = chrome
+            webChrome = chrome
         }
-        bodyView.addSubview(chrome, positioned: .below, relativeTo: nil)
-        bodyView.chrome = chrome
-        self.chrome = chrome
         standardWindowButton(.zoomButton)?.isHidden = true
         standardWindowButton(.miniaturizeButton)?.isHidden = !miniaturizable
         applyLock()
@@ -710,22 +727,31 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
 
     func present(key: Bool) {
         bodyView.layoutSubtreeIfNeeded()
-        guard bodyView.showsChrome, let chrome else {
-            if key && !passesMouse { makeKeyAndOrderFront(nil) }
-            else { orderFrontRegardless() }
+        if bodyView.showsChrome, let chrome = webChrome {
+            // WebKit needs an ordered window to paint the themed title bar.
+            alphaValue = 0
+            ignoresMouseEvents = true
+            chrome.onFirstPaint = { [weak self] in
+                guard let self else { return }
+                ignoresMouseEvents = passesMouse
+                alphaValue = 1
+                if isVisible && key && !passesMouse { makeKeyAndOrderFront(nil) }
+            }
+            orderFrontRegardless()
             return
         }
-
-        // WebKit needs an ordered window to paint the themed title bar.
-        alphaValue = 0
-        ignoresMouseEvents = true
-        chrome.onFirstPaint = { [weak self] in
-            guard let self else { return }
-            ignoresMouseEvents = passesMouse
+        if bodyView.showsChrome, nativeChrome != nil {
             alphaValue = 1
-            if isVisible && key && !passesMouse { makeKeyAndOrderFront(nil) }
+            ignoresMouseEvents = passesMouse
         }
-        orderFrontRegardless()
+        if key && !passesMouse {
+            makeKeyAndOrderFront(nil)
+            // Clear AppKit's automatic title-bar selection only on initial presentation.
+            if let chrome = nativeChrome, let button = firstResponder as? NSButton,
+               button.isDescendant(of: chrome) {
+                makeFirstResponder(nil)
+            }
+        } else { orderFrontRegardless() }
     }
 
     func applyWorkspaceTheme(_ theme: WorkspaceTheme) {
@@ -899,14 +925,19 @@ private final class PinPanel: NSPanel, NSMenuDelegate {
     }
 
     private func updateChrome() {
-        var state: [String: Any] = ["theme": workspaceTheme.rawValue, "passesMouse": passesMouse]
-        if let preview {
-            state["live"] = true
-            state["appName"] = preview.appName
-            state["sourceTitle"] = preview.sourceTitle
-            state["iconPNG"] = preview.iconPNG
+        if let webChrome {
+            var state: [String: Any] = ["theme": workspaceTheme.rawValue, "passesMouse": passesMouse]
+            if let preview {
+                state["live"] = true
+                state["appName"] = preview.appName
+                state["sourceTitle"] = preview.sourceTitle
+                state["iconPNG"] = preview.iconPNG
+            }
+            webChrome.update(state)
         }
-        chrome?.update(state)
+        nativeChrome?.update(theme: workspaceTheme, passesMouse: passesMouse,
+                             live: preview != nil, appName: preview?.appName ?? "",
+                             sourceTitle: preview?.sourceTitle ?? "", iconPNG: preview?.iconPNG ?? "")
     }
 
     @objc private func openFile() {

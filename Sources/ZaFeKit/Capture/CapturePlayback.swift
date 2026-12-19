@@ -183,9 +183,11 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     var onClose: (() -> Void)?
     var onFavorite: ((URL) -> Void)?
+    let nativeControls: Bool
 
-    init(source: URL) {
+    init(source: URL, native: Bool = false) {
         self.source = source
+        nativeControls = native
         player = AVPlayer(url: source)
         super.init()
     }
@@ -223,6 +225,18 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
 
     func seek(to value: Double) {
         player.seek(to: CMTime(seconds: value, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func setClipStart(_ value: Double) {
+        guard value.isFinite, duration >= 0.01 else { return }
+        start = min(max(0, value), end - 0.01)
+        seek(to: start)
+    }
+
+    func setClipEnd(_ value: Double) {
+        guard value.isFinite, duration >= 0.01 else { return }
+        end = min(max(value, start + 0.01), duration)
+        seek(to: end)
     }
 
     func export() {
@@ -300,9 +314,15 @@ private struct RecordingPlaybackView: View {
                 .padding(15)
                 .background(playback.workspaceTheme.surface)
             TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                RecordingPlaybackControls(playback: playback, position: playback.player.currentTime().seconds,
-                                          playing: playback.player.rate != 0)
-                    .frame(height: 169)
+                let position = playback.player.currentTime().seconds
+                let playing = playback.player.rate != 0
+                if playback.nativeControls {
+                    RecordingPlaybackNativeControls(playback: playback, position: position, playing: playing)
+                        .frame(height: 169)
+                } else {
+                    RecordingPlaybackControls(playback: playback, position: position, playing: playing)
+                        .frame(height: 169)
+                }
             }
         }
         .workspaceTheme(playback.workspaceTheme)
@@ -342,11 +362,9 @@ private struct RecordingPlaybackControls: NSViewRepresentable {
                 guard let seconds = Double(value), seconds.isFinite, playback.duration >= 0.01 else { return }
                 let bounded = min(max(seconds, 0), playback.duration)
                 if action == "clipStart" {
-                    playback.start = min(bounded, max(0, playback.end - 0.01))
-                    playback.seek(to: playback.start)
+                    playback.setClipStart(bounded)
                 } else if action == "clipEnd" {
-                    playback.end = max(bounded, min(playback.duration, playback.start + 0.01))
-                    playback.seek(to: playback.end)
+                    playback.setClipEnd(bounded)
                 } else { playback.seek(to: bounded) }
             case "format":
                 if let format = RecordingFormat(rawValue: value) { playback.format = format }
@@ -365,6 +383,254 @@ private struct RecordingPlaybackControls: NSViewRepresentable {
             "clipStart": playback.start, "clipEnd": playback.end, "format": playback.format.rawValue,
             "exporting": playback.exporting, "hasExport": playback.lastExport != nil, "message": playback.message ?? ""
         ])
+    }
+}
+
+@MainActor
+final class CapturePlaybackSlider: NSSlider {
+    private(set) var isTracking = false
+
+    override func mouseDown(with event: NSEvent) {
+        isTracking = true
+        super.mouseDown(with: event)
+        isTracking = false
+    }
+}
+
+@MainActor
+final class NativePlaybackBar: NSView {
+    var onPlayPause: (() -> Void)?
+    var onSeek: ((Double) -> Void)?
+    var onClipStart: ((Double) -> Void)?
+    var onClipEnd: ((Double) -> Void)?
+    var onFormat: ((RecordingFormat) -> Void)?
+    var onExport: (() -> Void)?
+    var onFavorite: (() -> Void)?
+
+    private lazy var playButton = CaptureBarButton(title: "播放", symbol: "play.fill") { [weak self] in
+        self?.onPlayPause?()
+    }
+    private let clockLabel = NSTextField(labelWithString: "00:00 / 00:00")
+    private let positionLabel = NSTextField(labelWithString: "播放位置")
+    private let startLabel = NSTextField(labelWithString: "裁剪起点")
+    private let endLabel = NSTextField(labelWithString: "裁剪终点")
+    private let positionOutput = NSTextField(labelWithString: "00:00")
+    private let startOutput = NSTextField(labelWithString: "00:00")
+    private let endOutput = NSTextField(labelWithString: "00:00")
+    private lazy var positionSlider: CapturePlaybackSlider = makeSlider(tag: 0, label: "播放位置")
+    private lazy var startSlider: CapturePlaybackSlider = makeSlider(tag: 1, label: "裁剪起点")
+    private lazy var endSlider: CapturePlaybackSlider = makeSlider(tag: 2, label: "裁剪终点")
+    private let messageLabel = NSTextField(labelWithString: "")
+    private let formatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private lazy var favoriteButton = CaptureBarButton(title: "收藏导出文件", symbol: "star") { [weak self] in
+        self?.onFavorite?()
+    }
+    private lazy var exportButton = CaptureBarButton(title: "导出…", symbol: "square.and.arrow.up", prominent: true) {
+        [weak self] in self?.onExport?()
+    }
+    private var theme: WorkspaceTheme = .native
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        clockLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        for label in [positionLabel, startLabel, endLabel] {
+            label.font = .systemFont(ofSize: 11)
+            label.lineBreakMode = .byTruncatingTail
+        }
+        for output in [positionOutput, startOutput, endOutput] {
+            output.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            output.alignment = .right
+            output.lineBreakMode = .byClipping
+        }
+        messageLabel.font = .systemFont(ofSize: 11)
+        messageLabel.lineBreakMode = .byTruncatingTail
+        messageLabel.isHidden = true
+        messageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        formatPopup.addItems(withTitles: ["MP4", "GIF", "WebP"])
+        formatPopup.target = self
+        formatPopup.action = #selector(formatChanged)
+        formatPopup.controlSize = .small
+        formatPopup.setAccessibilityLabel("导出格式")
+        for view in [playButton, clockLabel, positionLabel, startLabel, endLabel,
+                     positionSlider, startSlider, endSlider, positionOutput, startOutput, endOutput,
+                     messageLabel, formatPopup, favoriteButton, exportButton] as [NSView] {
+            addSubview(view)
+        }
+        applyTheme()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func update(theme: WorkspaceTheme, duration: Double, position: Double, playing: Bool,
+                start: Double, end: Double, format: RecordingFormat, exporting: Bool,
+                hasExport: Bool, message: String) {
+        let themeChanged = self.theme != theme
+        self.theme = theme
+        let unavailable = duration < 0.01
+        let current = position.isFinite ? min(max(position, 0), max(0, duration)) : 0
+        let time = CaptureTimeFormat.clock(current)
+        let total = CaptureTimeFormat.clock(duration)
+        let clock = "\(time) / \(total)"
+        let relayout = themeChanged || clock.count != clockLabel.stringValue.count
+            || favoriteButton.isHidden == hasExport || exportButton.title != (exporting ? "正在导出…" : "导出…")
+        playButton.setTitle(playing ? "暂停" : "播放", symbol: playing ? "pause.fill" : "play.fill")
+        if playButton.isEnabled == unavailable { playButton.isEnabled = !unavailable }
+        if clockLabel.stringValue != clock { clockLabel.stringValue = clock }
+        let maxValue = max(duration, 0.01)
+        for (slider, value) in [(positionSlider, current), (startSlider, start), (endSlider, end)] {
+            if slider.maxValue != maxValue { slider.maxValue = maxValue }
+            if !slider.isTracking && slider.doubleValue != value { slider.doubleValue = value }
+            if slider.isEnabled == unavailable { slider.isEnabled = !unavailable }
+        }
+        for (label, text) in [(positionOutput, time), (startOutput, CaptureTimeFormat.precise(start)),
+                              (endOutput, CaptureTimeFormat.precise(end))] where label.stringValue != text {
+            label.stringValue = text
+        }
+        if messageLabel.stringValue != message {
+            messageLabel.stringValue = message
+            messageLabel.toolTip = message.isEmpty ? nil : message
+            messageLabel.isHidden = message.isEmpty
+        }
+        let formatIndex = RecordingFormat.allCases.firstIndex(of: format) ?? 0
+        if formatPopup.indexOfSelectedItem != formatIndex { formatPopup.selectItem(at: formatIndex) }
+        if favoriteButton.isHidden == hasExport { favoriteButton.isHidden = !hasExport }
+        exportButton.setTitle(exporting ? "正在导出…" : "导出…", symbol: "square.and.arrow.up")
+        if exportButton.isEnabled == (unavailable || exporting) { exportButton.isEnabled = !unavailable && !exporting }
+        if themeChanged { applyTheme() }
+        if relayout { needsLayout = true }
+    }
+
+    private func makeSlider(tag: Int, label: String) -> CapturePlaybackSlider {
+        let slider = CapturePlaybackSlider(value: 0, minValue: 0, maxValue: 1, target: self, action: #selector(sliderChanged(_:)))
+        slider.tag = tag
+        slider.isContinuous = true
+        slider.controlSize = .small
+        slider.setAccessibilityLabel(label)
+        return slider
+    }
+
+    private func applyTheme() {
+        clockLabel.textColor = theme.nsMuted
+        messageLabel.textColor = theme.nsMuted
+        for label in [positionLabel, startLabel, endLabel, positionOutput, startOutput, endOutput] {
+            label.textColor = theme.nsMuted
+        }
+        for slider in [positionSlider, startSlider, endSlider] {
+            slider.trackFillColor = theme.nsAccent
+        }
+        playButton.workspaceTheme = theme
+        favoriteButton.workspaceTheme = theme
+        exportButton.workspaceTheme = theme
+        needsDisplay = true
+    }
+
+    @objc private func sliderChanged(_ sender: NSSlider) {
+        switch sender.tag {
+        case 0: onSeek?(sender.doubleValue)
+        case 1: onClipStart?(sender.doubleValue)
+        default: onClipEnd?(sender.doubleValue)
+        }
+    }
+
+    @objc private func formatChanged() {
+        let index = formatPopup.indexOfSelectedItem
+        guard RecordingFormat.allCases.indices.contains(index) else { return }
+        onFormat?(RecordingFormat.allCases[index])
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        theme.nsCanvas.setFill()
+        bounds.fill()
+        let statusHeight: CGFloat = 34
+        let statusY = max(0, bounds.height - statusHeight)
+        theme.nsSurface.setFill()
+        NSRect(x: 0, y: statusY, width: bounds.width, height: statusHeight).fill()
+        let separator = theme == .comic || theme == .geometry ? theme.nsInk : theme.nsLine
+        separator.setFill()
+        NSRect(x: 0, y: statusY - 1, width: bounds.width, height: 1).fill()
+    }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        let statusHeight: CGFloat = 34
+        let statusY = max(0, bounds.height - statusHeight)
+        let rowY: CGFloat = 9
+        let playSize = playButton.intrinsicContentSize
+        playButton.frame = CGRect(x: 13, y: rowY, width: playSize.width, height: 28)
+        let clockWidth = ceil(clockLabel.intrinsicContentSize.width)
+        clockLabel.frame = CGRect(x: playButton.frame.maxX + 7, y: rowY + (28 - 16) / 2,
+                                  width: clockWidth, height: 16)
+        let labelWidth: CGFloat = 61
+        let outputWidth: CGFloat = 54
+        let sliderX = 13 + labelWidth + 6
+        let outputX = width - 13 - outputWidth
+        let sliderWidth = max(20, outputX - 6 - sliderX)
+        let rows: [(NSTextField, CapturePlaybackSlider, NSTextField)] = [
+            (positionLabel, positionSlider, positionOutput),
+            (startLabel, startSlider, startOutput),
+            (endLabel, endSlider, endOutput),
+        ]
+        var y = rowY + 28 + 6
+        for (label, slider, output) in rows {
+            label.frame = CGRect(x: 13, y: y + (22 - 16) / 2, width: labelWidth, height: 16)
+            slider.frame = CGRect(x: sliderX, y: y, width: sliderWidth, height: 22)
+            output.frame = CGRect(x: outputX, y: y + (22 - 16) / 2, width: outputWidth, height: 16)
+            y += 22 + 6
+        }
+        let exportWidth = exportButton.intrinsicContentSize.width
+        exportButton.frame = CGRect(x: width - 13 - exportWidth, y: statusY + (statusHeight - 28) / 2,
+                                    width: exportWidth, height: 28)
+        var rightEdge = exportButton.frame.minX - 7
+        if !favoriteButton.isHidden {
+            let favoriteWidth = favoriteButton.intrinsicContentSize.width
+            favoriteButton.frame = CGRect(x: rightEdge - favoriteWidth, y: statusY + 3,
+                                          width: favoriteWidth, height: 28)
+            rightEdge = favoriteButton.frame.minX - 7
+        } else {
+            favoriteButton.frame = .zero
+        }
+        let popupSize = formatPopup.fittingSize
+        let popupWidth = max(70, ceil(popupSize.width))
+        let popupHeight = max(24, ceil(popupSize.height))
+        formatPopup.frame = CGRect(x: rightEdge - popupWidth, y: statusY + (statusHeight - popupHeight) / 2,
+                                   width: popupWidth, height: popupHeight)
+        messageLabel.frame = CGRect(x: 13, y: statusY + (statusHeight - 16) / 2,
+                                    width: max(0, formatPopup.frame.minX - 7 - 13), height: 16)
+    }
+}
+
+private struct RecordingPlaybackNativeControls: NSViewRepresentable {
+    let playback: RecordingPlayback
+    let position: Double
+    let playing: Bool
+
+    func makeNSView(context: Context) -> NativePlaybackBar {
+        let bar = NativePlaybackBar(frame: .zero)
+        bar.onPlayPause = { [weak playback] in
+            guard let playback else { return }
+            if playback.player.rate == 0 { playback.player.play() }
+            else { playback.player.pause() }
+        }
+        bar.onSeek = { [weak playback] value in
+            guard let playback, value.isFinite, playback.duration >= 0.01 else { return }
+            playback.seek(to: min(max(value, 0), playback.duration))
+        }
+        bar.onClipStart = { [weak playback] value in playback?.setClipStart(value) }
+        bar.onClipEnd = { [weak playback] value in playback?.setClipEnd(value) }
+        bar.onFormat = { [weak playback] format in playback?.format = format }
+        bar.onExport = { [weak playback] in playback?.export() }
+        bar.onFavorite = { [weak playback] in playback?.favorite() }
+        return bar
+    }
+
+    func updateNSView(_ bar: NativePlaybackBar, context: Context) {
+        bar.update(theme: playback.workspaceTheme, duration: playback.duration, position: position,
+                   playing: playing, start: playback.start, end: playback.end, format: playback.format,
+                   exporting: playback.exporting, hasExport: playback.lastExport != nil,
+                   message: playback.message ?? "")
     }
 }
 

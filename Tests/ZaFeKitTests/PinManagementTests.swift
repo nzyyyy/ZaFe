@@ -23,12 +23,12 @@ struct PinManagementTests {
         return (frame, edge.snapped(frame, in: area))
     }
 
-    @Test func stackWheelTileUndoPeekAndReopen() throws {
+    @Test(arguments: [false, true]) func stackWheelTileUndoPeekAndReopen(native: Bool) throws {
         let (frame, docked) = try positions()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = PinArchive(directory: directory)
-        let shelf = PinShelf(directory: directory)
+        let shelf = PinShelf(directory: directory, nativeControls: native)
         defer { shelf.stop() }
         let first = try panel(shelf, frame: frame)
         let second = try panel(shelf, frame: frame)
@@ -69,7 +69,7 @@ struct PinManagementTests {
         shelf.stop()
         let saved = try archive.load()
         #expect(saved.allSatisfy { $0.stackSelection == ids[0] && $0.closedAt == nil })
-        let restored = PinShelf(directory: directory)
+        let restored = PinShelf(directory: directory, nativeControls: native)
         defer { restored.stop() }
         restored.restoreOpen()
         let shared = try #require(restored.tabs[ids[0]])
@@ -101,8 +101,8 @@ struct PinManagementTests {
         }
     }
 
-    @Test func desktopNoteDockRestoresAndDoesNotDeleteNote() throws {
-        let environment = try WebTestEnvironment()
+    @Test(arguments: [false, true]) func desktopNoteDockRestoresAndDoesNotDeleteNote(native: Bool) throws {
+        let environment = try WebTestEnvironment(nativeCaptureControls: native)
         defer { environment.cleanUp() }
         let (frame, docked) = try positions()
         let note = try #require(environment.store.newNote())
