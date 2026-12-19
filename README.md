@@ -44,6 +44,8 @@ open dist/ZaFe.app
 
 如果钥匙串中已有 Apple Development 证书，可直接运行 `bash scripts/build.sh`。有多个证书时，将 `ZAFE_SIGNING_IDENTITY` 设为证书完整名称或指纹。保持签名身份一致有助于更新后沿用系统授权。
 
+Release 打包会在签名前移除可执行文件中的调试符号和本地符号。分发时只需提供 `dist/ZaFe.app`。请按构建版本另存配套的 `dist/ZaFe.app.dSYM`，用于解析崩溃日志。下次打包会覆盖这两个产物。
+
 应用默认只显示在菜单栏。若要登录时自动启动，建议先把 `dist/ZaFe.app` 移到「应用程序」目录，从那里打开，再到「设置 → 通用」开启「登录时启动」。
 
 ## 第一次使用

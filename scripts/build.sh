@@ -17,7 +17,10 @@ stage_dir="$(mktemp -d "$project_dir/.build/package.XXXXXX")"
 trap 'rm -rf -- "$stage_dir"' EXIT
 bundle="$stage_dir/ZaFe.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-cp "$binary_dir/ZaFe" "$bundle/Contents/MacOS/ZaFe"
+executable="$bundle/Contents/MacOS/ZaFe"
+dsym="$binary_dir/ZaFe.dSYM"
+cp "$binary_dir/ZaFe" "$executable"
+xcrun strip -S -x "$executable"
 ditto "$binary_dir/ZaFe_ZaFeKit.bundle" "$bundle/Contents/Resources/ZaFe_ZaFeKit.bundle"
 cp "$project_dir/Resources/Info.plist" "$bundle/Contents/Info.plist"
 mkdir -p "$bundle/Contents/Resources/libwebp"
@@ -27,7 +30,14 @@ iconutil --convert icns "$stage_dir/AppIcon.iconset" --output "$bundle/Contents/
 plutil -lint "$bundle/Contents/Info.plist"
 codesign --force --sign "$signing_identity" --identifier "$identifier" --timestamp=none "$bundle"
 codesign --verify --deep --strict "$bundle"
-rm -rf -- "$project_dir/dist/$name.app"
+app_uuid="$(xcrun dwarfdump --uuid "$executable" | awk '/^UUID:/ {print $2}')"
+dsym_uuid="$(xcrun dwarfdump --uuid "$dsym" | awk '/^UUID:/ {print $2}')"
+if [[ -z "$app_uuid" || "$app_uuid" != "$dsym_uuid" ]]; then
+    echo "Missing or mismatched dSYM for $executable" >&2
+    exit 1
+fi
+rm -rf -- "$project_dir/dist/$name.app" "$project_dir/dist/$name.app.dSYM"
+ditto "$dsym" "$project_dir/dist/$name.app.dSYM"
 ditto "$bundle" "$project_dir/dist/$name.app"
 touch -m "$project_dir/dist/$name.app"
-printf '\nBuilt: %s\n' "$project_dir/dist/$name.app"
+printf '\nBuilt: %s\nSymbols: %s\n' "$project_dir/dist/$name.app" "$project_dir/dist/$name.app.dSYM"
