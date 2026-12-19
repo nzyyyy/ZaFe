@@ -103,6 +103,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     private let nativeQuick: Bool
     let nativeLibrary: Bool
     let nativeSettings: Bool
+    let nativeTranslation: Bool
     @ObservationIgnored lazy var desktopNotes = DesktopNoteManager(controller: self)
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored lazy var windows = WindowCoordinator(controller: self)
@@ -115,11 +116,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
          temporaryContent: TemporaryContentStore = TemporaryContentStore(), nativeQuick: Bool = false,
-         nativeLibrary: Bool = false, nativeSettings: Bool = false, loginItems: LoginItemSettings = LoginItemSettings()) {
+         nativeLibrary: Bool = false, nativeSettings: Bool = false, nativeTranslation: Bool = false,
+         loginItems: LoginItemSettings = LoginItemSettings()) {
         self.loginItems = loginItems
         self.nativeQuick = nativeQuick
         self.nativeLibrary = nativeLibrary
         self.nativeSettings = nativeSettings
+        self.nativeTranslation = nativeTranslation
         self.store = store
         self.settings = settings
         self.temporaryContent = temporaryContent
@@ -127,7 +130,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         self.clipboard = clipboard
         actions = RecordActionService(store: store, clipboard: clipboard, temporaryContent: temporaryContent)
         captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
-        translation = TranslationController(settings: settings, clipboard: clipboard)
+        translation = TranslationController(settings: settings, clipboard: clipboard, native: nativeTranslation)
         super.init()
         store.beforeNotesDeleted = { [weak self] ids in
             guard let self else { return true }

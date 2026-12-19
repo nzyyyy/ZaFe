@@ -21,8 +21,10 @@ final class TranslationController: NSObject, NSWindowDelegate {
     var isPinned = false
     @ObservationIgnored var onManageEngines: (() -> Void)?
     @ObservationIgnored private let clipboard: ClipboardMonitor
+    @ObservationIgnored private let useNativeHost: Bool
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private var web: WebTranslationPanelController?
+    @ObservationIgnored private var native: NativeTranslationPanelController?
     @ObservationIgnored private var isDismissing = false
     @ObservationIgnored private var returnApplication: NSRunningApplication?
     @ObservationIgnored private weak var returnWindow: NSWindow?
@@ -40,20 +42,25 @@ final class TranslationController: NSObject, NSWindowDelegate {
         case clipboardEmpty, clipboardDenied
     }
 
-    init(settings: AppSettings, clipboard: ClipboardMonitor, model: TranslationModel = TranslationModel()) {
+    init(settings: AppSettings, clipboard: ClipboardMonitor, model: TranslationModel = TranslationModel(),
+         native: Bool = false) {
         self.settings = settings
         self.clipboard = clipboard
         self.model = model
+        useNativeHost = native
     }
 
     func applyWorkspaceTheme() {
         panel?.applyWorkspaceTheme(settings.workspaceTheme)
+        native?.refreshTheme()
     }
 
     var isKey: Bool { panel?.isKeyWindow == true }
-    var isComposing: Bool { web?.isComposing == true }
+    var isComposing: Bool { native?.isComposing == true || web?.isComposing == true }
+    var nativeHost: NativeTranslationPanelController? { native }
 
     func open(_ origin: TranslationOrigin, from application: NSRunningApplication?, menuAnchor: CGRect?) {
+        native?.endEditingSession()
         selectionTask?.cancel()
         selectionTask = nil
         if panel?.isVisible != true {
@@ -145,7 +152,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
         model.invalidate(.model(id))
     }
 
-    func copy(_ engine: TranslationEngineID) { model.copy(engine, using: clipboard) }
+    func copy(_ engine: TranslationEngineID) { model.copy(engine, using: clipboard.copyTextWithoutHistory) }
 
     func lookUp(_ word: String, engine: TranslationEngineID) {
         model.text = word
@@ -194,6 +201,8 @@ final class TranslationController: NSObject, NSWindowDelegate {
         dismiss(returnFocus: false)
         web?.close()
         web = nil
+        native?.close()
+        native = nil
         panel?.contentView = nil
         panel?.close()
         panel = nil
@@ -202,6 +211,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     func dismiss(returnFocus: Bool = true) {
         guard !isDismissing else { return }
         isDismissing = true
+        native?.endEditingSession()
         defer { isDismissing = false }
         speech?.stopSpeaking(at: .immediate)
         resizeTask?.cancel()
@@ -262,8 +272,13 @@ final class TranslationController: NSObject, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.delegate = self
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
-            let web = WebTranslationPanelController(translation: self, panel: window)
-            self.web = web
+            if useNativeHost {
+                let native = NativeTranslationPanelController(translation: self, panel: window)
+                self.native = native
+            } else {
+                let web = WebTranslationPanelController(translation: self, panel: window)
+                self.web = web
+            }
             window.applyWorkspaceTheme(settings.workspaceTheme)
             panel = window
         }
@@ -277,6 +292,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
             } else { panel.center() }
         }
         web?.prepare()
+        native?.prepare()
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         panel.makeFirstResponder(nil)

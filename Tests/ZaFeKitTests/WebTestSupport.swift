@@ -20,7 +20,7 @@ struct WebTestEnvironment {
     }
 
     init(nativeQuick: Bool = false, nativeLibrary: Bool = false, nativeSettings: Bool = false,
-         loginItems: LoginItemSettings = LoginItemSettings()) throws {
+         nativeTranslation: Bool = false, loginItems: LoginItemSettings = LoginItemSettings()) throws {
         _ = NSApplication.shared
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ZaFeWebTest-" + UUID().uuidString, isDirectory: true)
@@ -32,7 +32,8 @@ struct WebTestEnvironment {
         pasteboard = NSPasteboard(name: .init("ZaFeWebTest-\(UUID().uuidString)"))
         controller = AppController(store: store, settings: settings, pasteboard: pasteboard,
                                    nativeQuick: nativeQuick, nativeLibrary: nativeLibrary,
-                                   nativeSettings: nativeSettings, loginItems: loginItems)
+                                   nativeSettings: nativeSettings, nativeTranslation: nativeTranslation,
+                                   loginItems: loginItems)
         controller.clipboard.stop()
         store.clearNotice()
     }
