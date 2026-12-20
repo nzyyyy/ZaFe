@@ -394,8 +394,6 @@ struct LibraryQuickPanelTests {
         }
         controller.toggleQuickPanel()
         let panel = try #require(application.windows.first { $0 is QuickPanel && $0.delegate === controller })
-        controller.quickQuery = "first"
-
         try await waitForQuickPanelPresentation(controller, panel: panel)
 
         final class ClickProbe: NSView {
@@ -406,13 +404,32 @@ struct LibraryQuickPanelTests {
         let content = try #require(panel.contentView)
         let probe = ClickProbe(frame: NSRect(x: 60, y: 60, width: 40, height: 40))
         content.addSubview(probe)
+        let location = probe.convert(NSPoint(x: 20, y: 20), to: nil)
+        let mouseDown = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0,
+                                                        windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let host = try #require(controller.quickHost as? QuickSearchHost)
+        content.layoutSubtreeIfNeeded()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while host.searchField?.window !== panel && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let search = try #require(host.searchField)
+        try #require(search.window === panel)
+        #expect(search.contentType?.rawValue == "dev.zafe.local.search")
+        #expect(search.stringValue.isEmpty)
+        search.selectText(nil)
+        let editor = try #require(search.currentEditor())
+        panel.displayIfNeeded()
+        editor.insertText("first")
+        panel.sendEvent(mouseDown)
+        #expect(search.currentEditor() == nil)
+        #expect(probe.receivedClick)
+        #expect(controller.quickQuery == "first")
+        probe.receivedClick = false
         controller.isPinned = true
         panel.resignKey()
         #expect(panel.isVisible)
         #expect(!panel.isKeyWindow)
-        let location = probe.convert(NSPoint(x: 20, y: 20), to: nil)
-        let mouseDown = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0,
-                                                        windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         panel.sendEvent(mouseDown)
         #expect(panel.isKeyWindow)
         #expect(probe.receivedClick)

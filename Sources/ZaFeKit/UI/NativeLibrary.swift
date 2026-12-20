@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
 
+private final class LibraryWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        (delegate as? NativeLibraryController)?.dismissSearchIfNeeded(event)
+        super.sendEvent(event)
+    }
+}
+
 /// 内容库的原生宿主：管理窗口、观察资料库状态并执行内容库动作。
 @MainActor @Observable
 final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelegate, NoteDetailHost, QuickSearchHost {
@@ -33,7 +40,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
 
     init(controller: AppController) {
         self.controller = controller
-        window = NSWindow(
+        window = LibraryWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1110, height: 594),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,

@@ -69,6 +69,19 @@ struct NativeLibraryTests {
         #expect(host.rows.count == 6)
 
         let field = try #require(host.searchField)
+        #expect(field.contentType?.rawValue == "dev.zafe.local.search")
+        field.selectText(nil)
+        try #require(field.currentEditor() != nil)
+        let prompt = try #require(field.placeholderAttributedString)
+        #expect((prompt.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 14)
+        let center = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+        let inside = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: center,
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1))
+        host.dismissSearchIfNeeded(inside)
+        #expect(field.currentEditor() != nil)
+        try click(window, x: 10, y: 80)
+        #expect(field.currentEditor() == nil)
         controller.setLiquidGlass(false)
         #expect(window.isOpaque)
         controller.setLiquidGlass(true)

@@ -58,6 +58,7 @@ final class QuickPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         // Restore key status before AppKit can consume the click to focus the panel.
         if event.type == .leftMouseDown, !isKeyWindow, attachedSheet == nil { makeKey() }
+        ((delegate as? AppController)?.quickHost as? QuickSearchHost)?.dismissSearchIfNeeded(event)
         super.sendEvent(event)
     }
 }

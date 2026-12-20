@@ -51,6 +51,8 @@ struct QuickInput: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.usesSingleLineMode = true
+        // Explicit search semantics keep AutoFill from treating an empty query as a one-time code.
+        if note == nil { field.contentType = NSTextContentType(rawValue: "dev.zafe.local.search") }
         field.lineBreakMode = .byTruncatingTail
         field.placeholderString = prompt
         field.setAccessibilityLabel(prompt)
@@ -70,8 +72,10 @@ struct QuickInput: NSViewRepresentable {
         field.onSearch = onSearch
         let theme = controller.settings.workspaceTheme
         field.textColor = NSColor(theme.ink)
-        field.placeholderAttributedString = NSAttributedString(string: prompt,
-                                                               attributes: [.foregroundColor: NSColor(theme.muted)])
+        var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor(theme.muted)]
+        // The field editor otherwise uses its own default placeholder font.
+        if note == nil { attributes[.font] = field.font }
+        field.placeholderAttributedString = NSAttributedString(string: prompt, attributes: attributes)
         let value = note?.title ?? getSearchValue()
         guard !field.dirty, !field.composing, field.base != value else { return }
         field.base = value
@@ -125,5 +129,14 @@ struct QuickInput: NSViewRepresentable {
             dirty = false
             return true
         }
+    }
+}
+
+extension QuickSearchHost {
+    func dismissSearchIfNeeded(_ event: NSEvent) {
+        guard event.type == .leftMouseDown, let field = searchField,
+              let window = field.window, event.window === window, field.currentEditor() != nil,
+              !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) else { return }
+        window.makeFirstResponder(nil)
     }
 }
