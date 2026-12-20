@@ -4,6 +4,30 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeCaptureControlsTests {
+    @Test func annotationFieldsKeepLiteralInput() throws {
+        let options = CaptureOptions { controls in
+            controls.field("水印内容", "ZaFe") { _ in }
+            controls.slider("透明度", 50, 0...100) { _ in }
+            controls.color("自定义颜色", CaptureColor(.black)) { _ in }
+        }
+        let fields = descendants(options.view).compactMap { $0 as? NSTextField }.filter(\.isEditable)
+        #expect(fields.count == 3)
+        #expect(fields.allSatisfy { $0.contentType == .zafeAnnotation })
+
+        let image = try CaptureTestSupport.image(width: 400, height: 240)
+        let canvas = CaptureCanvas(document: MarkupDocument(image: image), directEditing: true)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 240),
+                              styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = canvas
+        canvas.editText(CaptureMark(tool: .text, points: [CGPoint(x: 0.2, y: 0.2)], text: "ZaFe"))
+        let editor = try #require(canvas.textEdit?.editor)
+        #expect(!editor.isAutomaticSpellingCorrectionEnabled)
+        #expect(!editor.isAutomaticTextReplacementEnabled)
+        #expect(!editor.isAutomaticQuoteSubstitutionEnabled)
+        #expect(!editor.isAutomaticDashSubstitutionEnabled)
+        canvas.finishTextEditing(commit: false)
+    }
+
     @Test func foldArtworkLoadsForNavigationAndMarkupTools() throws {
         let names = MarkupTool.allCases.map(\.icon) + LibraryFilter.quickFilters.map(\.symbol)
             + ["trash", "gearshape", "sun.max", "sidebar.left", "magnifyingglass", "pin", "doc.on.doc",

@@ -742,7 +742,7 @@ struct NativeSettingsView: View {
     }
 
     private func themedField(text: Binding<String>, width: CGFloat?, label: String) -> some View {
-        TextField("", text: text)
+        TextField("", text: text).literalInput(.zafeSetting)
             .labelsHidden()
             .modifier(SettingsFieldStyle(width: width))
             .accessibilityLabel(label)
@@ -775,7 +775,7 @@ private struct AnnotationFieldRow: View {
     }
 
     var body: some View {
-        TextField("", text: $text, axis: width == nil ? .vertical : .horizontal)
+        TextField("", text: $text, axis: width == nil ? .vertical : .horizontal).literalInput(.zafeSetting)
             .lineLimit(1...5)
             .labelsHidden()
             .focused($focused)

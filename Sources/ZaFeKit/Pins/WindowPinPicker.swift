@@ -187,7 +187,7 @@ private struct WindowPinGrid: View {
             HStack(spacing: 12) {
                 HStack {
                     FoldIcon("magnifyingglass").foregroundStyle(theme.muted)
-                    TextField("搜索应用或窗口名称", text: $model.query).textFieldStyle(.plain).focused($searching)
+                    TextField("搜索应用或窗口名称", text: $model.query).literalInput(.zafeSearch).textFieldStyle(.plain).focused($searching)
                     if !model.query.isEmpty {
                         Button { model.query = "" } label: { FoldIcon("xmark.circle.fill") }
                             .buttonStyle(.plain).accessibilityLabel("清除搜索")

@@ -151,13 +151,13 @@ struct TranslationModelEditor: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label { Text(TranslationEngine.online.title) } icon: { FoldIcon(TranslationEngine.online.symbol) }.font(.headline)
                 LabeledContent("显示名称") {
-                    TextField("显示名称", text: $draft.name, prompt: Text("默认使用模型 ID")).labelsHidden()
+                    TextField("显示名称", text: $draft.name, prompt: Text("默认使用模型 ID")).literalInput(.zafeSetting).labelsHidden()
                 }
                 Picker("协议", selection: $draft.apiProtocol) {
                     ForEach(ModelTranslationProtocol.allCases) { Text($0.title).tag($0) }
                 }
                 LabeledContent("服务地址") {
-                    TextField("服务地址", text: $draft.address, prompt: Text(draft.apiProtocol.exampleAddress)).labelsHidden()
+                    TextField("服务地址", text: $draft.address, prompt: Text(draft.apiProtocol.exampleAddress)).literalInput(.zafeSetting).labelsHidden()
                 }
                 if let endpoint {
                     Text(endpoint.absoluteString).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -166,10 +166,10 @@ struct TranslationModelEditor: View {
                     Text("请输入与所选协议匹配的 HTTPS 地址。").font(.caption).foregroundStyle(.red)
                 }
                 LabeledContent("模型 ID") {
-                    TextField("模型 ID", text: $draft.model).labelsHidden()
+                    TextField("模型 ID", text: $draft.model).literalInput(.zafeSetting).labelsHidden()
                 }
                 LabeledContent("API Key") {
-                    SecureField("API Key", text: $key, prompt: Text(canKeepKey ? "留空则保留原密钥" : "输入密钥"))
+                    SecureField("API Key", text: $key, prompt: Text(canKeepKey ? "留空则保留原密钥" : "输入密钥")).literalInput(.zafeSetting)
                         .labelsHidden()
                 }
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
@@ -293,7 +293,7 @@ struct TranslationEngineDetail: View {
             Toggle("使用 DeepL 官方 API", isOn: tracked($deepLOfficial))
             if deepLOfficial {
                 LabeledContent("API Key") {
-                    SecureField("", text: tracked($deepLKey), prompt: secretPrompt(settings.deepLTranslationConfigured))
+                    SecureField("", text: tracked($deepLKey), prompt: secretPrompt(settings.deepLTranslationConfigured)).literalInput(.zafeSetting)
                         .labelsHidden().textFieldStyle(.roundedBorder)
                 }
             } else {
@@ -308,19 +308,19 @@ struct TranslationEngineDetail: View {
             Toggle("使用有道官方 API", isOn: tracked($youdaoOfficial))
             if youdaoOfficial {
                 LabeledContent("应用 ID") {
-                    TextField("", text: tracked($youdaoID)).labelsHidden().textFieldStyle(.roundedBorder)
+                    TextField("", text: tracked($youdaoID)).literalInput(.zafeSetting).labelsHidden().textFieldStyle(.roundedBorder)
                 }
                 LabeledContent("应用密钥") {
-                    SecureField("", text: tracked($youdaoSecret), prompt: secretPrompt(settings.youdaoTranslationConfigured))
+                    SecureField("", text: tracked($youdaoSecret), prompt: secretPrompt(settings.youdaoTranslationConfigured)).literalInput(.zafeSetting)
                         .labelsHidden().textFieldStyle(.roundedBorder)
                 }
                 Divider()
                 Text("有道词典（可选）").font(.subheadline.weight(.semibold))
                 LabeledContent("词典应用 ID") {
-                    TextField("", text: tracked($dictionaryID)).labelsHidden().textFieldStyle(.roundedBorder)
+                    TextField("", text: tracked($dictionaryID)).literalInput(.zafeSetting).labelsHidden().textFieldStyle(.roundedBorder)
                 }
                 LabeledContent("词典应用密钥") {
-                    SecureField("", text: tracked($dictionarySecret), prompt: secretPrompt(savedDictionaryID == dictionaryID))
+                    SecureField("", text: tracked($dictionarySecret), prompt: secretPrompt(savedDictionaryID == dictionaryID)).literalInput(.zafeSetting)
                         .labelsHidden().textFieldStyle(.roundedBorder)
                 }
                 Text("需要单独开通词典 API。配置后，单词和短语会优先查词。")

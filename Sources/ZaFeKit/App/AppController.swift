@@ -103,6 +103,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var floatingBall: DesktopFloatingBall?
     @ObservationIgnored lazy var windows = WindowCoordinator(controller: self)
     @ObservationIgnored private var previousApplication: NSRunningApplication?
+    @ObservationIgnored private let previousChecks = NSMapTable<NSTextView, NSNumber>.weakToStrongObjects()
     @ObservationIgnored private var localKeyMonitor: Any?
     @ObservationIgnored private var cleanupTimer: Timer?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
@@ -137,6 +138,8 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             }
         }
         nextResponder = NSApp
+        NotificationCenter.default.addObserver(self, selector: #selector(configureFieldEditor(_:)),
+            name: NSTextView.didChangeSelectionNotification, object: nil)
         translation.onManageEngines = { [weak self] in self?.openTranslationSettings() }
         captureTools.onCaptureActivityChanged = { [weak self] in
             guard let self else { return }
@@ -201,7 +204,25 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         return store.flush()
     }
 
+    @objc private func configureFieldEditor(_ notification: Notification) {
+        guard let editor = notification.object as? NSTextView, editor.isFieldEditor else { return }
+        switch editor.contentType {
+        case .zafeSearch, .zafeSetting, .zafeAnnotation:
+            if previousChecks.object(forKey: editor) == nil {
+                previousChecks.setObject(NSNumber(value: editor.enabledTextCheckingTypes), forKey: editor)
+            }
+            editor.disableAutomaticEditing()
+        default:
+            // AppKit reuses the same field editor for search and note titles.
+            if let checks = previousChecks.object(forKey: editor) {
+                previousChecks.removeObject(forKey: editor)
+                editor.enabledTextCheckingTypes = checks.uint64Value
+            }
+        }
+    }
+
     func stop() {
+        NotificationCenter.default.removeObserver(self, name: NSTextView.didChangeSelectionNotification, object: nil)
         desktopNotes.stop()
         store.imageOCR.cancelAll()
         savePanelFrame()

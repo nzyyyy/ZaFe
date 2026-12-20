@@ -125,7 +125,7 @@ struct RecordDetailView: View {
                                        getSearchValue: { "" }, onSearch: { _ in },
                                        onField: { [weak inputHost] field in inputHost?.titleField = field }).frame(height: 34)
                         } else {
-                            TextField("标题", text: Binding(get: { record.title }, set: { controller.store.updateNote(record, title: $0) }))
+                            TextField("标题", text: Binding(get: { record.title }, set: { controller.store.updateNote(record, title: $0) })).textContentType(.zafeNoteTitle)
                         }
                     }
                         .font(theme.titleFont(25)).foregroundStyle(theme.ink).textFieldStyle(.plain).disabled(record.deletedAt != nil)

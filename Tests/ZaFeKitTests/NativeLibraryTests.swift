@@ -232,6 +232,19 @@ struct NativeLibraryTests {
         try await Task.sleep(for: .milliseconds(120))
 
         let title = try #require(host.titleField)
+        #expect(title.contentType == .zafeNoteTitle)
+        title.selectText(nil)
+        let original = try #require(title.currentEditor() as? NSTextView)
+        let checks = original.enabledTextCheckingTypes
+        let search = try #require(host.searchField)
+        search.selectText(nil)
+        let queryEditor = try #require(search.currentEditor() as? NSTextView)
+        #expect(!queryEditor.isAutomaticSpellingCorrectionEnabled)
+        #expect(!queryEditor.isAutomaticTextReplacementEnabled)
+        #expect(!queryEditor.isAutomaticTextCompletionEnabled)
+        title.selectText(nil)
+        #expect((title.currentEditor() as? NSTextView)?.enabledTextCheckingTypes == checks)
+        try #require(host.window.makeFirstResponder(nil))
         title.stringValue = "内容库标题"
         title.dirty = true
         #expect(host.finishEditing())

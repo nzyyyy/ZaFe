@@ -23,6 +23,7 @@ extension CaptureCanvas {
         editor.markedTextChanged = { [weak self] in self?.layoutTextEditor() }
         editor.setAccessibilityLabel("文字标注")
         editor.isRichText = false
+        editor.disableAutomaticEditing()
         editor.allowsUndo = true
         editor.drawsBackground = false
         editor.textContainerInset = CGSize(width: 3, height: 2)

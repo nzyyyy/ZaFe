@@ -373,6 +373,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
         formatter.allowsFloats = false
         formatter.minimum = 1
         formatter.maximum = 120
+        sizeField.contentType = .zafeAnnotation
         sizeField.formatter = formatter
         sizeField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         sizeField.alignment = .center

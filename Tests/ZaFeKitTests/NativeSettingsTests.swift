@@ -239,6 +239,20 @@ struct NativeSettingsTests {
         let model = try #require(controller.windows.settingsHost as? NativeSettingsController)
         model.navigate(.history)
         #expect(model.page == .history)
+        try await Task.sleep(for: .milliseconds(120))
+        func fields(in view: NSView) -> [NSTextField] {
+            if let field = view as? NSTextField, field.isEditable { return [field] }
+            return view.subviews.flatMap { fields(in: $0) }
+        }
+        let inputs = fields(in: try #require(window.contentView))
+        #expect(inputs.count == 3)
+        #expect(inputs.allSatisfy { $0.contentType == .zafeSetting })
+        let field = try #require(inputs.first)
+        field.selectText(nil)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(!editor.isAutomaticSpellingCorrectionEnabled)
+        #expect(!editor.isAutomaticTextReplacementEnabled)
+        try #require(window.makeFirstResponder(nil))
 
         model.historyDaysDraft = "45"
         model.historyCountDraft = "2000"

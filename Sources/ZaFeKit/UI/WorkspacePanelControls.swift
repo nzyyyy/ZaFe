@@ -32,7 +32,7 @@ extension WorkspacePanelStyle {
                     .buttonStyle(.plain).accessibilityLabel("聚焦搜索")
                 }
             } else {
-                TextField(prompt, text: query).textFieldStyle(.plain).foregroundStyle(ink)
+                TextField(prompt, text: query).literalInput(.zafeSearch).textFieldStyle(.plain).foregroundStyle(ink)
                 Spacer()
             }
         }

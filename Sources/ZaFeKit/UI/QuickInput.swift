@@ -1,5 +1,29 @@
 import SwiftUI
 
+// Give non-credential fields distinct semantics so macOS won't infer one-time codes.
+extension NSTextContentType {
+    static let zafeSearch = Self(rawValue: "dev.zafe.local.search")
+    static let zafeNoteTitle = Self(rawValue: "dev.zafe.local.note-title")
+    static let zafeSetting = Self(rawValue: "dev.zafe.local.setting")
+    static let zafeAnnotation = Self(rawValue: "dev.zafe.local.annotation")
+}
+
+extension View {
+    func literalInput(_ type: NSTextContentType) -> some View {
+        textContentType(type).autocorrectionDisabled()
+    }
+}
+
+extension NSTextView {
+    func disableAutomaticEditing() {
+        if isAutomaticSpellingCorrectionEnabled { isAutomaticSpellingCorrectionEnabled = false }
+        if isAutomaticTextReplacementEnabled { isAutomaticTextReplacementEnabled = false }
+        if isAutomaticQuoteSubstitutionEnabled { isAutomaticQuoteSubstitutionEnabled = false }
+        if isAutomaticDashSubstitutionEnabled { isAutomaticDashSubstitutionEnabled = false }
+        if isAutomaticTextCompletionEnabled { isAutomaticTextCompletionEnabled = false }
+    }
+}
+
 @MainActor protocol NoteDetailHost: AnyObject {
     var titleField: QuickInput.Field? { get set }
     var editor: NoteTextView? { get set }
@@ -51,8 +75,7 @@ struct QuickInput: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.usesSingleLineMode = true
-        // Explicit search semantics keep AutoFill from treating an empty query as a one-time code.
-        if note == nil { field.contentType = NSTextContentType(rawValue: "dev.zafe.local.search") }
+        field.contentType = note == nil ? .zafeSearch : .zafeNoteTitle
         field.lineBreakMode = .byTruncatingTail
         field.placeholderString = prompt
         field.setAccessibilityLabel(prompt)

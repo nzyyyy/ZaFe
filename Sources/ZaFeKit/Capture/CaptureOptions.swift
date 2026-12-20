@@ -146,6 +146,7 @@ final class CaptureOptions: NSViewController {
         pickerAction = action
         if choices.count > 18 {
             let search = NSSearchField()
+            search.contentType = .zafeSearch
             search.placeholderString = "搜索" + title
             search.sendsSearchStringImmediately = true
             search.widthAnchor.constraint(equalToConstant: 238).isActive = true
@@ -230,6 +231,7 @@ final class CaptureOptions: NSViewController {
         slider.widthAnchor.constraint(equalToConstant: 121).isActive = true
         slider.setAccessibilityLabel(title)
         let field = NSTextField(string: String(format: "%.*f", decimals, Double(value)))
+        field.contentType = .zafeAnnotation
         field.setAccessibilityLabel(title + "数值")
         field.alignment = .right
         field.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
@@ -254,6 +256,7 @@ final class CaptureOptions: NSViewController {
 
     func field(_ title: String, _ value: String, action: @escaping (String) -> Void) {
         let field = NSTextField(string: value)
+        field.contentType = .zafeAnnotation
         field.setAccessibilityLabel(title)
         field.widthAnchor.constraint(equalToConstant: 165).isActive = true
         field.cell?.sendsActionOnEndEditing = true
@@ -267,6 +270,7 @@ final class CaptureOptions: NSViewController {
         well.color = value.appKit
         well.setAccessibilityLabel(title)
         let field = NSTextField(string: value.hex)
+        field.contentType = .zafeAnnotation
         field.setAccessibilityLabel(title + "十六进制值")
         field.widthAnchor.constraint(equalToConstant: 80).isActive = true
         field.cell?.sendsActionOnEndEditing = true
