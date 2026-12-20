@@ -272,18 +272,9 @@ struct NativeTranslationPanel: View {
     }
 
     private var headerHeight: CGFloat { 56 }
-    private var mode: String {
-        switch model.origin {
-        case .input: "input"
-        case .clipboard: "clipboard"
-        case .selection: "selection"
-        }
-    }
-
-    private let modes: [(id: String, title: String)] = [
-        ("input", "输入翻译"),
-        ("clipboard", "剪贴板翻译"),
-        ("selection", "划词翻译"),
+    private let modes: [(id: TranslationOrigin, title: String)] = [
+        (.input, "输入翻译"),
+        (.clipboard, "剪贴板翻译"),
     ]
 
     private var fieldShape: RoundedRectangle { RoundedRectangle(cornerRadius: fieldRadius) }
@@ -314,6 +305,7 @@ struct NativeTranslationPanel: View {
                 .padding(.bottom, 11)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollIndicators(.never, axes: .vertical)
         }
         .font(.system(size: 13))
         .foregroundStyle(style.ink)
@@ -364,22 +356,15 @@ struct NativeTranslationPanel: View {
         HStack(spacing: 7) {
             ForEach(modes, id: \.id) { item in
                 Button {
-                    switchMode(item.id)
+                    translation.open(item.id, from: nil, menuAnchor: nil)
                 } label: {
                     Text(item.title)
                 }
-                .buttonStyle(TranslationControlButtonStyle(selected: mode == item.id))
-                .accessibilityAddTraits(mode == item.id ? .isSelected : [])
+                .buttonStyle(TranslationControlButtonStyle(selected: model.origin == item.id))
+                .accessibilityAddTraits(model.origin == item.id ? .isSelected : [])
             }
         }
         .padding(.bottom, 9)
-    }
-
-    @State private var editorHeight: CGFloat = 73
-    @GestureState private var resizeDelta: CGFloat = 0
-
-    private func boundedHeight(_ height: CGFloat) -> CGFloat {
-        min(260, max(73, height))
     }
 
     private var sourceEditor: some View {
@@ -395,7 +380,7 @@ struct NativeTranslationPanel: View {
             onComposingChange: { host.setComposing($0) },
             onFocusChange: { host.setEditorFocused($0) }
         )
-        .frame(height: boundedHeight(editorHeight + resizeDelta))
+        .frame(maxWidth: .infinity)
         .background(fieldFill, in: fieldShape)
         .overlay {
             fieldShape.strokeBorder(fieldBorder, lineWidth: 1)
@@ -404,22 +389,6 @@ struct NativeTranslationPanel: View {
             if host.editorFocused {
                 fieldShape.strokeBorder(style.accent, lineWidth: 2).padding(-2)
             }
-        }
-        .padding(.bottom, 12)
-        .overlay(alignment: .bottomTrailing) {
-            FoldIcon("line.3.horizontal")
-                .font(.system(size: 10))
-                .foregroundStyle(style.muted)
-                .frame(width: 32, height: 12)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(coordinateSpace: .global)
-                    .updating($resizeDelta) { value, delta, _ in delta = value.translation.height }
-                    .onEnded { editorHeight = boundedHeight(editorHeight + $0.translation.height) })
-                .accessibilityLabel("原文框高度")
-                .accessibilityValue("\(Int(editorHeight)) 点")
-                .accessibilityAdjustableAction { direction in
-                    editorHeight = boundedHeight(editorHeight + (direction == .increment ? 24 : -24))
-                }
         }
     }
 
@@ -501,19 +470,6 @@ struct NativeTranslationPanel: View {
             }
         }
     }
-
-    private func switchMode(_ id: String) {
-        switch id {
-        case "input":
-            translation.open(.input, from: nil, menuAnchor: nil)
-        case "clipboard":
-            translation.open(.clipboard, from: nil, menuAnchor: nil)
-        case "selection":
-            translation.open(.selection, from: NSWorkspace.shared.frontmostApplication, menuAnchor: nil)
-        default:
-            break
-        }
-    }
 }
 
 private struct NativeTranslationEngineCard: View {
@@ -542,7 +498,6 @@ private struct NativeTranslationEngineCard: View {
                 headerLabel
             }
             .buttonStyle(.plain)
-            .disabled(!model.canTranslate)
             .onHover { hovered = $0 }
             .accessibilityLabel(entry.title)
             .accessibilityValue(host.engineStatus(entry).isEmpty ? (expanded ? "已展开" : "已收起") : host.engineStatus(entry))
@@ -590,27 +545,30 @@ private struct NativeTranslationEngineCard: View {
 
     @ViewBuilder private func result(_ run: TranslationRun) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            switch run.state {
-            case .running:
+            if run.isRunning {
                 Text(entry.engine == .youdao ? "正在查询…" : "正在翻译…")
                     .font(.system(size: 13))
                     .padding(.bottom, 8)
                     .accessibilityLabel(entry.engine == .youdao ? "正在查询" : "正在翻译")
-            case .failure(let message):
+            } else if let message = run.failure {
                 Text(message)
                     .font(.system(size: 13))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .padding(.bottom, 8)
-                Button {
-                    translation.translate(entry.id)
-                } label: {
-                    Label { Text("重试") } icon: { FoldIcon("arrow.clockwise") }
+                if run.output == nil {
+                    Button {
+                        translation.translate(entry.id)
+                    } label: {
+                        Label { Text("重试") } icon: { FoldIcon("arrow.clockwise") }
+                    }
+                    .buttonStyle(TranslationControlButtonStyle())
                 }
-                .buttonStyle(TranslationControlButtonStyle())
-            case .success(let output):
+            }
+            if let output = run.output {
                 if let dictionary = output.dictionary {
                     dictionaryView(dictionary)
+                        .padding(.bottom, 8)
                 } else {
                     Text(output.text)
                         .font(.system(size: 16)).lineSpacing(6)
@@ -631,18 +589,22 @@ private struct NativeTranslationEngineCard: View {
                         translation.copy(entry.id)
                     } label: {
                         let copied = model.copiedEngines.contains(entry.id)
-                        HStack {
-                            FoldIcon(copied ? "checkmark" : "doc.on.doc").foregroundStyle(theme.highlight)
+                        HStack(spacing: 4) {
+                            FoldIcon(copied ? "checkmark" : "doc.on.doc", size: 14)
                             Text(copied ? "已复制" : "复制译文")
                         }
                     }
-                    .buttonStyle(WorkspaceControlStyle(primary: true))
+                    .buttonStyle(TranslationControlButtonStyle(kind: .result, prominent: true))
                     Button {
                         translation.translate(entry.id)
                     } label: {
-                        Label { Text("重新翻译") } icon: { FoldIcon("arrow.clockwise") }
+                        HStack(spacing: 4) {
+                            FoldIcon("arrow.clockwise", size: 14)
+                            Text("重新翻译")
+                        }
                     }
-                    .buttonStyle(TranslationControlButtonStyle())
+                    .buttonStyle(TranslationControlButtonStyle(kind: .result))
+                    .disabled(!model.canTranslate || run.isRunning)
                 }
             }
         }
@@ -718,7 +680,7 @@ private struct NativeTranslationEngineCard: View {
 }
 
 private struct TranslationControlButtonStyle: ButtonStyle {
-    enum Kind { case mini, select }
+    enum Kind { case mini, select, result }
     var kind: Kind = .mini
     var prominent = false
     var selected = false
@@ -742,8 +704,9 @@ private struct TranslationControlButtonStyle: ButtonStyle {
             .lineLimit(mono ? nil : 1)
             .foregroundStyle(active ? onAccent : theme.ink)
             .padding(.horizontal, kind == .select ? 9 : 8)
+            .frame(width: kind == .result ? 84 : nil)
             .frame(minWidth: kind == .select ? 94 : nil,
-                   minHeight: kind == .select ? 32 : 28,
+                   minHeight: kind == .select ? 32 : kind == .result ? 26 : 28,
                    alignment: kind == .select ? .leading : .center)
             .background(background, in: shape)
             .overlay {
@@ -770,6 +733,17 @@ struct NativeTranslationSourceEditor: NSViewRepresentable {
     var onFocusChange: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite,
+              let view = nsView.documentView as? NSTextView,
+              let layout = view.layoutManager, let container = view.textContainer else { return nil }
+        // Measure only the visible text, including a final blank line after Return.
+        layout.ensureLayout(forBoundingRect: CGRect(x: 0, y: 0, width: width, height: 200), in: container)
+        let bottom = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
+        let height = ceil(bottom + 2 * view.textContainerInset.height)
+        return CGSize(width: width, height: min(200, max(73, height)))
+    }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = TranslationEditorScrollView()
@@ -857,7 +831,7 @@ struct NativeTranslationSourceEditor: NSViewRepresentable {
                    placeholderColor: NSColor, force: Bool) {
             guard let textView else { return }
             textView.textColor = ink
-            textView.font = .systemFont(ofSize: 16)
+            textView.font = .systemFont(ofSize: 14)
             textView.insertionPointColor = accent
             if let themed = textView as? NativeTranslationTextView {
                 themed.placeholderColor = placeholderColor
@@ -943,6 +917,7 @@ private final class TranslationEditorScrollView: NSScrollView {
             var frame = textView.frame
             frame.size.width = contentSize.width
             textView.frame = frame
+            invalidateIntrinsicContentSize()
         }
         if textView.frame.height < contentSize.height {
             var frame = textView.frame
@@ -999,7 +974,7 @@ final class NativeTranslationTextView: NSTextView {
         super.draw(dirtyRect)
         guard string.isEmpty, !hasMarkedText() else { return }
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font ?? NSFont.systemFont(ofSize: 13),
+            .font: font ?? NSFont.systemFont(ofSize: 14),
             .foregroundColor: placeholderColor,
         ]
         let padding = textContainer?.lineFragmentPadding ?? 5

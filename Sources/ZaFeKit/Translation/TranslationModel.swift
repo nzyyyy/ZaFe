@@ -92,14 +92,20 @@ struct TranslationRun: Identifiable, Equatable, Sendable {
         case failure(String)
     }
 
+    struct Success: Equatable, Sendable {
+        let job: TranslationJob
+        let output: TranslationOutput
+    }
+
     let job: TranslationJob
     var state: State
+    var previousSuccess: Success?
 
     var id: TranslationEngineID { job.engineID }
 
     var output: TranslationOutput? {
         if case .success(let output) = state { return output }
-        return nil
+        return previousSuccess?.output
     }
 
     var isRunning: Bool {
@@ -197,7 +203,7 @@ enum RemoteTranslationService: Equatable, Sendable {
 
 @MainActor @Observable
 final class TranslationModel {
-    var text = "" { didSet { if text != oldValue { invalidate(); scheduleDetection() } } }
+    var text = "" { didSet { if text != oldValue { cancelPendingTranslations(); scheduleDetection() } } }
     var source: Locale.Language? { didSet { if source != oldValue { invalidate() } } }
     var target: TranslationTarget = .language(Locale.Language(identifier: "zh-Hans")) {
         didSet { if target != oldValue { invalidate() } }
@@ -235,12 +241,12 @@ final class TranslationModel {
                preferences: TranslationLanguagePreferences) {
         invalidate()
         self.preferences = preferences
-        self.origin = origin
+        self.origin = origin == .selection ? .input : origin
         self.text = text
         self.target = target
         source = nil
         detectedSource = nil
-        focusOnOpen = text.isEmpty
+        focusOnOpen = text.isEmpty || origin == .selection
         entryID = UUID()
         scheduleDetection()
     }
@@ -316,17 +322,19 @@ final class TranslationModel {
     }
 
     func complete(_ request: TranslationJob, output: TranslationOutput) {
-        guard let index = runs.firstIndex(where: { $0.job == request }) else { return }
+        guard let index = runs.firstIndex(where: { $0.isRunning && $0.job == request }) else { return }
         guard !output.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             fail(request, error: OnlineTranslationError.emptyResult)
             return
         }
-        runs[index].state = .success(output)
+        runs[index] = TranslationRun(job: request, state: .success(output))
+        copiedEngines.remove(request.engineID)
+        copyErrors[request.engineID] = nil
         tasks[request.engineID] = nil
     }
 
     func fail(_ request: TranslationJob, error: any Error) {
-        guard let index = runs.firstIndex(where: { $0.job == request }) else { return }
+        guard let index = runs.firstIndex(where: { $0.isRunning && $0.job == request }) else { return }
         tasks[request.engineID] = nil
         if let message = Self.message(for: error) {
             runs[index].state = .failure(message)
@@ -340,6 +348,17 @@ final class TranslationModel {
         copyErrors[id] = nil
     }
 
+    private func cancelPendingTranslations() {
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll()
+        guard runs.contains(where: { $0.isRunning || $0.failure != nil }) else { return }
+        runs = runs.compactMap { run in
+            if case .success = run.state { return run }
+            guard let previous = run.previousSuccess else { return nil }
+            return TranslationRun(job: previous.job, state: .success(previous.output))
+        }
+    }
+
     private func invalidate() {
         for task in tasks.values { task.cancel() }
         tasks.removeAll()
@@ -350,7 +369,14 @@ final class TranslationModel {
 
     private func setRun(_ run: TranslationRun) {
         if let index = runs.firstIndex(where: { $0.id == run.id }) {
-            runs[index] = run
+            let previous = runs[index]
+            var next = run
+            if case .success(let output) = previous.state {
+                next.previousSuccess = .init(job: previous.job, output: output)
+            } else {
+                next.previousSuccess = previous.previousSuccess
+            }
+            runs[index] = next
         } else {
             runs.append(run)
         }

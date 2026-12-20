@@ -191,6 +191,9 @@ struct NativeTranslationTests {
         let youdao = TranslationEngineID.builtIn(.youdao)
         let deepLEntry = try #require(settings.enabledTranslationEntries.first { $0.id == deepL })
         #expect(host.engineStatus(deepLEntry) == "")
+        model.text = "  \n"
+        translation.toggleEngine(deepLEntry)
+        #expect(model.runs.isEmpty)
         model.text = "parallel"
         #expect(host.engineStatus(deepLEntry) == "点击翻译")
 
@@ -207,11 +210,18 @@ struct NativeTranslationTests {
         translation.toggleEngine(deepLEntry)
         #expect(host.engineStatus(deepLEntry) == "")
 
+        model.text = ""
+        translation.toggleEngine(deepLEntry)
+        let retained = try #require(model.run(for: deepL))
+        #expect(translation.isExpanded(retained))
+        #expect(model.output(for: deepL)?.text == "DeepL 译文")
+
         // Simulated timeout fails once and the same input can be retried.
         model.text = "timeout"
         translation.translate(deepL)
         try await waitUntil { model.run(for: deepL)?.failure != nil }
         #expect(model.run(for: deepL)?.failure == "在线翻译超时，请重试。")
+        #expect(model.output(for: deepL)?.text == "DeepL 译文")
         translation.toggleEngine(deepLEntry)
         #expect(host.engineStatus(deepLEntry) == "可重试")
         translation.toggleEngine(deepLEntry)
@@ -225,14 +235,15 @@ struct NativeTranslationTests {
         translation.translate(deepL)
         try await waitUntil { model.isRunning(deepL) }
         model.text = "new"
-        #expect(model.run(for: deepL) == nil)
+        #expect(!model.isRunning(deepL))
+        #expect(model.output(for: deepL)?.text == "超时已恢复")
         translation.translate(deepL)
         try await waitUntil { model.output(for: deepL) == TranslationOutput(text: "新译文") }
         try await Task.sleep(for: .milliseconds(220))
         #expect(await mock.returnedOld)
         #expect(model.text == "new")
         #expect(model.output(for: deepL) == TranslationOutput(text: "新译文"))
-        #expect(model.runs.map(\.id) == [deepL])
+        #expect(model.runs.map(\.id) == [deepL, youdao])
 
         // Dictionary output, copy without clipboard history and lookup all flow through the native panel.
         translation.lookUp("apple", engine: youdao)
@@ -267,6 +278,60 @@ struct NativeTranslationTests {
         #expect(model.run(for: deepL) == nil)
         translation.pronounce("apple", language: "en-US")
         translation.stopSpeaking()
+    }
+
+    @Test func expandingLongResultKeepsContentWidth() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let model = TranslationModel { _, _ in
+            TranslationOutput(text: String(repeating: "长译文\n", count: 40))
+        }
+        let translation = TranslationController(settings: env.store.settings, clipboard: env.controller.clipboard, model: model)
+        defer { translation.stop() }
+        translation.open(.input, from: nil, menuAnchor: nil)
+        translation.isPinned = true
+        let host = try #require(translation.nativeHost)
+        host.panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let editor = try await waitForEditor(in: host.panel)
+        let field = try #require(editor.enclosingScrollView)
+        let scroll = try #require(field.superview?.enclosingScrollView)
+        let entry = try #require(env.store.settings.enabledTranslationEntries.first { $0.id == .builtIn(.deepL) })
+        model.text = "hi"
+        try await waitUntil { editor.string == "hi" }
+        let width = field.bounds.width
+        let viewport = scroll.contentSize.width
+        translation.toggleEngine(entry)
+        try await waitUntil { scroll.documentVisibleRect.height < (scroll.documentView?.bounds.height ?? 0) }
+        #expect(field.bounds.width == width)
+        #expect(scroll.contentSize.width == viewport)
+        translation.toggleEngine(entry)
+        try await waitUntil { (scroll.documentView?.bounds.height ?? 0) <= scroll.contentSize.height }
+        #expect(field.bounds.width == width)
+    }
+
+    @Test func editorGrowsToLimitAndShrinksWithText() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let translation = env.controller.translation
+        let longText = String(repeating: "长文本自动换行", count: 150)
+        #expect(env.pasteboard.setString(longText, forType: .string))
+        translation.open(.clipboard, from: nil, menuAnchor: nil)
+        translation.isPinned = true
+        let host = try #require(translation.nativeHost)
+        host.panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let editor = try await waitForEditor(in: host.panel)
+        let scroll = try #require(editor.enclosingScrollView)
+        try await waitUntil { scroll.bounds.height == 200 }
+        translation.model.text = ""
+        try await waitUntil { scroll.bounds.height == 73 }
+        #expect(editor.font?.pointSize == 14)
+        editor.insertText(String(repeating: "原文\n", count: 5), replacementRange: NSRange(location: 0, length: 0))
+        try await waitUntil { scroll.bounds.height > 73 && scroll.bounds.height < 200 }
+        translation.model.text = longText
+        try await waitUntil { scroll.bounds.height == 200 }
+        #expect(editor.bounds.height > scroll.contentSize.height)
+        translation.model.text = ""
+        try await waitUntil { scroll.bounds.height == 73 }
     }
 
     @Test func compositionStaysInEditorUntilCommit() async throws {

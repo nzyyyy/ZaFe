@@ -20,6 +20,7 @@ struct TranslationTests {
             model.begin(origin, text: "Private draft", target: .language(target), preferences: preferences)
             #expect(model.runs.isEmpty)
             #expect(model.text == "Private draft")
+            #expect(model.origin == (origin == .selection ? .input : .clipboard))
         }
         #expect(await probe.texts.isEmpty)
 
@@ -32,7 +33,33 @@ struct TranslationTests {
         #expect(await probe.texts == ["Approved\ntranslation"])
     }
 
-    @Test func editsAndLanguageChangesInvalidateOlderResults() throws {
+    @Test func editsKeepLastSuccessUntilRefreshCompletes() throws {
+        let model = TranslationModel()
+        let id = TranslationEngineID.builtIn(.apple)
+        model.text = "first"
+        model.translate(id, service: nil)
+        let first = try #require(model.run(for: id)?.job)
+        model.complete(first, output: TranslationOutput(text: "第一段"))
+        model.text = "second"
+        model.translate(id, service: nil)
+        let second = try #require(model.run(for: id)?.job)
+        #expect(model.isRunning(id))
+        var copied = ""
+        model.copy(id) { copied = $0 }
+        #expect(copied == "第一段")
+        model.text = ""
+        model.complete(second, output: TranslationOutput(text: "过期"))
+        #expect(model.output(for: id)?.text == "第一段")
+        #expect(model.run(for: id)?.job == first)
+        model.text = "third"
+        model.translate(id, service: nil)
+        let third = try #require(model.run(for: id)?.job)
+        model.complete(third, output: TranslationOutput(text: "第三段"))
+        #expect(model.output(for: id)?.text == "第三段")
+        #expect(!model.copiedEngines.contains(id))
+    }
+
+    @Test func editsCancelPendingJobsAndLanguageChangesClearResults() throws {
         let model = TranslationModel()
         model.begin(.input, text: "", target: .language(target), preferences: preferences)
         #expect(!model.canTranslate)
