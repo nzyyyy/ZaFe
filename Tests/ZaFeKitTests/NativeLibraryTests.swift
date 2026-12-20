@@ -22,6 +22,41 @@ struct NativeLibraryTests {
         return try Data(contentsOf: repo.appendingPathComponent("Resources/IconDesign/ZaFe-AppIcon.png"))
     }
 
+    @Test func filterPopoverDoesNotFocusControlsOnOpenOrDismiss() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        env.controller.showManager()
+        let host = try #require(env.controller.windows.libraryHost as? NativeLibraryController)
+        let window = host.window
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        try await Task.sleep(for: .milliseconds(120))
+        let field = try #require(host.searchField)
+        let frame = field.convert(field.bounds, to: nil)
+        #expect(window.firstResponder === window)
+        for action in ["取消", "完成", "重置"] {
+            let existing = NSApp.windows.filter(\.isVisible)
+            try click(window, x: frame.maxX + 85, y: frame.midY) // 搜索框右侧的筛选按钮
+            try await Task.sleep(for: .milliseconds(350))
+            let popover = try #require(NSApp.windows.first { !existing.contains($0) && $0.isVisible && $0.canBecomeKey })
+            #expect(popover.firstResponder === popover)
+            if action == "取消" {
+                popover.selectNextKeyView(nil)
+                #expect(popover.firstResponder !== popover)
+                popover.cancelOperation(nil)
+            } else {
+                let content = try #require(popover.contentView)
+                try click(popover, x: action == "完成" ? content.bounds.width - 50 : 50, y: 38)
+            }
+            try await Task.sleep(for: .milliseconds(350))
+            #expect(!popover.isVisible)
+            #expect(window.firstResponder === window, "\(action)")
+        }
+        host.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+        field.selectText(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(field.currentEditor() != nil)
+    }
+
     @Test func nativeWindowFiltersScopeAndSearch() async throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }

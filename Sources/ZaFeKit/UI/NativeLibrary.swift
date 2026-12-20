@@ -1,6 +1,29 @@
 import AppKit
 import SwiftUI
 
+private extension NSWindow {
+    func clearAutomaticLibraryFocus() {
+        // SwiftUI may select its first control after the window becomes key.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, attachedSheet == nil, let responder = firstResponder as? NSView,
+                  !(responder is NSTextView), !(responder is NSTextField) else { return }
+            makeFirstResponder(nil)
+        }
+    }
+}
+
+private struct ScopePopoverFocus: NSViewRepresentable {
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.clearAutomaticLibraryFocus()
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {}
+}
+
 private final class LibraryWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         (delegate as? NativeLibraryController)?.dismissSearchIfNeeded(event)
@@ -112,6 +135,10 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         guard finishEditing() else { return false }
         sender.makeFirstResponder(nil)
         return controller.store.flush()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        window.clearAutomaticLibraryFocus()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -605,6 +632,10 @@ struct NativeLibraryView: View {
                             }
                         }
                         .padding(12).frame(width: 220).workspaceTheme(theme)
+                        .background(ScopePopoverFocus())
+                    }
+                    .onChange(of: showScope) { _, shown in
+                        if !shown { model.window.clearAutomaticLibraryFocus() }
                     }
                 }
             }
