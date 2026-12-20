@@ -510,26 +510,30 @@ struct NativeLibraryView: View {
     private var rail: some View {
         VStack(alignment: .leading, spacing: 4) {
             FoldBrand().padding(.leading, 19).padding(.top, FoldBrand.topInset)
+                .padding(.bottom, 18)
                 .gesture(WindowDragGesture())
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(NativeLibraryController.railGroups.enumerated()), id: \.offset) { _, group in
                         if let label = group.label {
                             Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(style.muted)
-                                .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 8)
+                                .padding(.horizontal, 12).padding(.top, 17).padding(.bottom, 6)
+                        } else if group.filters.first == .trash {
+                            WorkspaceDivider().padding(.vertical, 12)
                         }
                         ForEach(group.filters) { filter in
                             let selected = filter == model.currentFilter
                             Button { model.setFilter(filter) } label: {
-                                HStack(spacing: 5) {
+                                HStack(spacing: 0) {
                                     FoldIcon(filter.symbol).foregroundStyle(selected ? theme.highlight : style.ink)
+                                        .padding(.trailing, 11)
                                     Text(NativeLibraryController.filterLabel(filter)).lineLimit(1).minimumScaleFactor(0.85)
-                                    Spacer(minLength: 0)
+                                    Spacer(minLength: 11)
                                     Text("\(model.count(for: filter))").font(.custom("Menlo", size: 12)).foregroundStyle(selected ? theme.onBrand : style.muted).fixedSize()
                                 }
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(selected ? theme.onBrand : style.ink)
-                                .padding(.horizontal, 12).frame(height: 41)
+                                .padding(.horizontal, 12).frame(height: 42)
                                 .background(selected ? theme.brand : .clear, in: FoldShape())
                                 .contentShape(Rectangle())
                             }
@@ -538,16 +542,17 @@ struct NativeLibraryView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 13).padding(.top, 8).padding(.bottom, 10)
+                .padding(.horizontal, 13).padding(.bottom, 10)
             }
-            HStack {
+            HStack(spacing: 4) {
                 Button { controller.showSettings() } label: {
-                    HStack { FoldIcon("gearshape"); Text("设置") }
+                    HStack(spacing: 11) { FoldIcon("gearshape"); Text("设置") }
+                        .padding(.leading, 5).frame(height: 42)
                 }.buttonStyle(WorkspaceControlStyle())
-                Spacer()
+                Spacer(minLength: 0)
                 style.tool("bolt", label: "快捷面板") { controller.toggleQuickPanel() }
                 style.tool("folder", label: "添加文件") { controller.chooseFiles(origin: .manager) }
-            }.padding(.horizontal, 12).padding(.bottom, 12)
+            }.padding(.horizontal, 13).padding(.bottom, 16)
         }
     }
 
