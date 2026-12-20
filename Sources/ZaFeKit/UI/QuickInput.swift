@@ -47,6 +47,7 @@ extension NoteDetailHost {
 @MainActor protocol QuickSearchHost: AnyObject {
     var controller: AppController { get }
     var searchField: QuickInput.Field? { get set }
+    var searchFocused: Bool { get set }
     var currentQuery: String { get }
     func performSearch(_ query: String)
 }

@@ -16,7 +16,7 @@ struct NativeQuickPanelTests {
         let host = try #require(c.quickHost as? NativeQuickPanelController)
         let panel = host.panel
         c.isPinned = true
-        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        panel.setFrame(NSRect(x: -20000, y: -20000, width: 444, height: 472), display: true)
         host.search("滚动")
         try await Task.sleep(for: .milliseconds(150))
         #expect(host.rows.count == 32)
@@ -28,12 +28,15 @@ struct NativeQuickPanelTests {
             return nil
         }
         let list = try #require(scroll(in: panel.contentView))
+        let rowHeight: CGFloat = 48
+        let stride = rowHeight + 3
+        #expect(list.contentView.bounds.height >= 4 * stride + rowHeight)
         list.contentView.scroll(to: NSPoint(x: 0, y: 350))
         try await Task.sleep(for: .milliseconds(80))
         let row = try #require(host.rows.dropFirst(9).first)
         try #require(host.listScroll === list)
         func click(_ x: CGFloat) throws {
-            let point = list.contentView.convert(NSPoint(x: x, y: 9 * 71 + 34), to: nil)
+            let point = list.contentView.convert(NSPoint(x: x, y: 9 * stride + rowHeight / 2), to: nil)
             let view = try #require(panel.contentView)
             let target = try #require(view.hitTest(point) as? QuickRowTarget.Target)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -56,7 +59,7 @@ struct NativeQuickPanelTests {
         _ = try env.store.capture(.text("滚动记录 新增"))
         c.closeQuickDetail()
         try await Task.sleep(for: .milliseconds(100))
-        #expect(list.contentView.bounds.minY == 421)
+        #expect(list.contentView.bounds.minY == 350 + stride)
         host.hovered = row.id
         host.withHoveredRecord { $0.copyQuickRecord($1) }
         #expect(env.pasteboard.string(forType: .string) == row.body)
@@ -384,6 +387,11 @@ extension NativeQuickPanelTests {
         let root = try #require(panel.contentView)
         let field = try #require(input(in: root))
         try #require(panel.makeFirstResponder(field))
+        #expect(host.searchFocused)
+        try #require(panel.makeFirstResponder(nil))
+        #expect(!host.searchFocused)
+        field.selectText(nil)
+        #expect(host.searchFocused)
         let editor = try #require(field.currentEditor() as? NSTextView)
         let replacement = NSRange(location: NSNotFound, length: 0)
         editor.setMarkedText("zhou", selectedRange: NSRange(location: 4, length: 0), replacementRange: replacement)

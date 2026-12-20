@@ -55,10 +55,24 @@ final class QuickPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        if let host = (delegate as? AppController)?.quickHost as? QuickSearchHost {
+            host.searchFocused = host.searchField?.currentEditor() != nil
+        }
+        return accepted
+    }
+
     override func sendEvent(_ event: NSEvent) {
         // Restore key status before AppKit can consume the click to focus the panel.
         if event.type == .leftMouseDown, !isKeyWindow, attachedSheet == nil { makeKey() }
         ((delegate as? AppController)?.quickHost as? QuickSearchHost)?.dismissSearchIfNeeded(event)
+        if event.type == .leftMouseDown,
+           let editor = (delegate as? TranslationController)?.nativeHost?.editor,
+           firstResponder === editor, let scroll = editor.enclosingScrollView,
+           !scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil)) {
+            makeFirstResponder(nil)
+        }
         super.sendEvent(event)
     }
 }

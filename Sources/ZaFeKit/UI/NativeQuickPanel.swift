@@ -20,6 +20,7 @@ final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSea
     let panel: QuickPanel
     var isPresented: Bool { panel.isVisible }
     var isEditingText: Bool { false } // AppController checks the native first responder.
+    var searchFocused = false
     @ObservationIgnored weak var searchField: QuickInput.Field?
     @ObservationIgnored weak var titleField: QuickInput.Field?
     @ObservationIgnored weak var editor: NoteTextView?
@@ -59,7 +60,7 @@ final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSea
     }
 
     private var stride: CGFloat {
-        let metrics = WorkspacePanelStyle(theme: controller.settings.workspaceTheme, scheme: .light, reduceTransparency: false).metrics
+        let metrics = WorkspacePanelStyle(theme: controller.settings.workspaceTheme, scheme: .light, reduceTransparency: false, isQuickPanel: true).metrics
         return metrics.height + metrics.gap
     }
 
@@ -149,7 +150,7 @@ struct NativeQuickPanel: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var style: WorkspacePanelStyle {
-        WorkspacePanelStyle(theme: theme, scheme: scheme, reduceTransparency: reduceTransparency)
+        WorkspacePanelStyle(theme: theme, scheme: scheme, reduceTransparency: reduceTransparency, isQuickPanel: true)
     }
 
     var body: some View {

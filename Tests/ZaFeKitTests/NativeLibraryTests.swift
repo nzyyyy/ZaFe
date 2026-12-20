@@ -35,7 +35,7 @@ struct NativeLibraryTests {
         #expect(window.firstResponder === window)
         for action in ["取消", "完成", "重置"] {
             let existing = NSApp.windows.filter(\.isVisible)
-            try click(window, x: frame.maxX + 85, y: frame.midY) // 搜索框右侧的筛选按钮
+            try click(window, x: frame.maxX + 12 + 8 + 15, y: frame.midY) // 搜索框右边距、间距和筛选按钮半宽
             try await Task.sleep(for: .milliseconds(350))
             let popover = try #require(NSApp.windows.first { !existing.contains($0) && $0.isVisible && $0.canBecomeKey })
             #expect(popover.firstResponder === popover)
@@ -113,9 +113,11 @@ struct NativeLibraryTests {
         let inside = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: center,
             modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
             eventNumber: 0, clickCount: 1, pressure: 1))
+        #expect(host.searchFocused)
         host.dismissSearchIfNeeded(inside)
         #expect(field.currentEditor() != nil)
         try click(window, x: 10, y: 80)
+        #expect(!host.searchFocused)
         #expect(field.currentEditor() == nil)
         controller.setLiquidGlass(false)
         #expect(window.isOpaque)

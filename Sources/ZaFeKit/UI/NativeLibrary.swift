@@ -25,6 +25,14 @@ private struct ScopePopoverFocus: NSViewRepresentable {
 }
 
 private final class LibraryWindow: NSWindow {
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        if let host = delegate as? NativeLibraryController {
+            host.searchFocused = host.searchField?.currentEditor() != nil
+        }
+        return accepted
+    }
+
     override func sendEvent(_ event: NSEvent) {
         (delegate as? NativeLibraryController)?.dismissSearchIfNeeded(event)
         super.sendEvent(event)
@@ -47,6 +55,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     var trashSelection: UUID?
     var checkedTrashIDs = Set<UUID>()
     var pendingPurge: Set<UUID>?
+    var searchFocused = false
     @ObservationIgnored weak var searchField: QuickInput.Field?
     @ObservationIgnored weak var titleField: QuickInput.Field?
     @ObservationIgnored weak var editor: NoteTextView?

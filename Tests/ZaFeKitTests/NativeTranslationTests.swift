@@ -45,6 +45,16 @@ struct NativeTranslationTests {
         try await waitUntil { translation.model.text == "Original text more" }
         #expect(editor.string == "Original text more")
 
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: 15, y: 90),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            panel.sendEvent(event)
+        }
+        #expect(panel.firstResponder !== editor)
+        #expect(!host.editorFocused)
+        #expect(translation.model.text == "Original text more")
+
         env.pasteboard.setString("Clipboard replacement", forType: .string)
         translation.open(.clipboard, from: nil, menuAnchor: nil)
         #expect(translation.model.text == "Clipboard replacement")

@@ -1,5 +1,20 @@
 import SwiftUI
 
+private struct CategoryHover: ViewModifier {
+    let ink: Color
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(ink.opacity(hovered ? 0.07 : 0))
+                    .allowsHitTesting(false)
+            }
+            .onHover { hovered = $0 }
+    }
+}
+
 @MainActor
 extension WorkspacePanelStyle {
     func tool(_ name: String, label: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
@@ -21,15 +36,6 @@ extension WorkspacePanelStyle {
                 if !query.wrappedValue.isEmpty {
                     Button { query.wrappedValue = "" } label: { FoldIcon("xmark", size: 14) }
                         .buttonStyle(.plain).accessibilityLabel("清空搜索")
-                } else {
-                    Button {
-                        host.searchField?.selectText(nil)
-                    } label: {
-                        Text("⌘ F").font(.custom("Menlo", size: 12))
-                            .padding(.horizontal, 5).padding(.vertical, 2)
-                            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(line) }
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("聚焦搜索")
                 }
             } else {
                 TextField(prompt, text: query).literalInput(.zafeSearch).textFieldStyle(.plain).foregroundStyle(ink)
@@ -40,19 +46,30 @@ extension WorkspacePanelStyle {
         .frame(height: 40)
         .background(canvas, in: RoundedRectangle(cornerRadius: 11))
         .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(line) }
+        .overlay {
+            if host?.searchFocused == true {
+                RoundedRectangle(cornerRadius: 11).strokeBorder(accent, lineWidth: 2)
+                    .padding(-2).allowsHitTesting(false)
+            }
+        }
     }
 
     func categories(_ tabs: [LibraryFilter], selection: Binding<LibraryFilter>) -> some View {
         HStack(spacing: 3) {
             ForEach(tabs) { tab in
                 let selected = tab == selection.wrappedValue
-                Button { selection.wrappedValue = tab } label: {
+                let button = Button { selection.wrappedValue = tab } label: {
                     FoldIcon(tab.symbol).frame(width: 32, height: 32)
                         .foregroundStyle(selected ? accent : ink)
                         .background(selected ? theme.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(tab.label).help(tab.label)
                     .accessibilityAddTraits(selected ? .isSelected : [])
+                if isQuickPanel {
+                    button.modifier(CategoryHover(ink: ink))
+                } else {
+                    button
+                }
             }
             Spacer(minLength: 0)
             if tabs.count <= 6 {
@@ -88,7 +105,8 @@ extension WorkspacePanelStyle {
     func recordRow(_ record: LibraryRecord, summary: String, hit: ImageOCRHit?, selected: Bool, hovered: Bool,
                    copyHovered: Bool, copied: Bool = false, thumbnail: CGImage? = nil, multi: Bool = false,
                    onCopyHover: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing: 12) {
+        let summaryFont = isQuickPanel ? Font.system(size: 11) : captionFont
+        return HStack(spacing: 12) {
             if let thumbnail {
                 Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
                     .frame(width: 40, height: 42).clipShape(FoldShape())
@@ -97,9 +115,9 @@ extension WorkspacePanelStyle {
                 Text(record.displayTitle).font(titleFont).frame(height: 18)
                 if let hit {
                     Text("图中文字 · \(hit.before)\(Text(hit.match).bold().foregroundStyle(accent))\(hit.after)")
-                        .font(captionFont).foregroundStyle(muted).frame(height: 15)
+                        .font(summaryFont).foregroundStyle(muted).frame(height: 15)
                 } else if !summary.isEmpty {
-                    Text(summary).font(captionFont).foregroundStyle(muted).frame(height: 15)
+                    Text(summary).font(summaryFont).foregroundStyle(muted).frame(height: 15)
                 }
             }.lineLimit(1)
             Spacer(minLength: 0)
