@@ -33,7 +33,8 @@ struct NativeLibraryTests {
         let field = try #require(host.searchField)
         let frame = field.convert(field.bounds, to: nil)
         #expect(window.firstResponder === window)
-        for action in ["取消", "完成", "重置"] {
+        for action in ["取消", "应用", "重置"] {
+            if action == "重置" { try #require(host.applyScope(.init(source: .manual, favoritesOnly: true))) }
             let existing = NSApp.windows.filter(\.isVisible)
             try click(window, x: frame.maxX + 12 + 8 + 15, y: frame.midY) // 搜索框右边距、间距和筛选按钮半宽
             try await Task.sleep(for: .milliseconds(350))
@@ -45,10 +46,17 @@ struct NativeLibraryTests {
                 popover.cancelOperation(nil)
             } else {
                 let content = try #require(popover.contentView)
-                try click(popover, x: action == "完成" ? content.bounds.width - 50 : 50, y: 38)
+                if action == "重置" {
+                    try click(popover, x: 50, y: 38)
+                    try await Task.sleep(for: .milliseconds(80))
+                    #expect(popover.isVisible)
+                    #expect(env.controller.mainOptions.favoritesOnly)
+                }
+                try click(popover, x: content.bounds.width - 50, y: 38)
             }
             try await Task.sleep(for: .milliseconds(350))
             #expect(!popover.isVisible)
+            #expect(!host.hasScope)
             #expect(window.firstResponder === window, "\(action)")
         }
         host.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
@@ -574,6 +582,65 @@ extension NativeLibraryTests {
 }
 
 extension NativeLibraryTests {
+    @Test func feedbackFitsNarrowWindowsWithoutChangingFocus() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let c = env.controller
+        let window = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: 380, height: 232),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        env.store.notify("已移到最近删除，保留 7 天", level: .success, action: .undoDelete([], .now), surface: .quick)
+        env.store.notify("保存失败：可用空间不足，请释放空间后重试。", action: .retrySave, surface: .library)
+        env.store.notify("未找到文件，请重新选择。", level: .warning, action: .relocate(recordID: UUID(), referenceID: UUID()), surface: .settings)
+        let undo = try #require(env.store.notice(for: .quick))
+        let error = try #require(env.store.notice(for: .library))
+        let warning = try #require(env.store.notice(for: .settings))
+        for theme in WorkspaceTheme.allCases {
+            let root = NSHostingView(rootView: VStack(spacing: 8) {
+                WorkspaceFeedback(controller: c, notice: undo).frame(width: 236)
+                WorkspaceFeedback(controller: c, notice: error)
+                WorkspaceFeedback(controller: c, notice: warning)
+            }.padding(8).frame(width: 380, height: 232).background(theme.surface).workspaceTheme(theme))
+            window.contentView = root
+            theme.apply(to: window, opaque: true)
+            window.orderFrontRegardless()
+            let responder = window.firstResponder
+            try await Task.sleep(for: .milliseconds(90))
+            root.layoutSubtreeIfNeeded()
+            #expect(window.firstResponder === responder)
+            let rep = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
+            root.cacheDisplay(in: root.bounds, to: rep)
+            let bitmap = try #require(rep.cgImage)
+            #expect(bitmap.width >= 380 && bitmap.height >= 232)
+            if ProcessInfo.processInfo.environment["ZAFE_FEEDBACK_SNAPSHOTS"] == "1" {
+                let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                let png = try #require(rep.representation(using: .png, properties: [:]))
+                try png.write(to: repo.appendingPathComponent(".build/feedback-\(theme.rawValue).png"))
+            }
+        }
+    }
+
+    @Test func undoOnlyRestoresTheOriginalDeletion() throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let c = env.controller
+        let record = try env.store.capture(.text("撤销"), favorite: true)
+        env.store.notify("保存失败", action: .retrySave, surface: .quick)
+        c.requestDeletion(of: [record], origin: .quickPanel)
+        let undo = try #require(env.store.toast(for: .quick))
+        #expect(undo.action?.title == "撤销")
+        c.handleNotice(undo)
+        #expect(record.deletedAt == nil)
+        c.requestDeletion(of: [record], origin: .quickPanel)
+        #expect(env.store.notice(for: .quick)?.action == .retrySave)
+        let stale = try #require(env.store.toast(for: .quick))
+        env.store.restore(record)
+        try #require(env.store.delete(record, now: .now.addingTimeInterval(1)))
+        c.handleNotice(stale)
+        #expect(record.deletedAt != nil)
+    }
+
     @Test func recordMenuTracksKindFavoriteAndDeletion() throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }
@@ -585,7 +652,7 @@ extension NativeLibraryTests {
         try #require(env.store.delete(text))
         #expect(menu.makeMenu(for: text).items.map(\.title) == ["恢复", "彻底删除…"])
         let note = try #require(env.store.newNote())
-        #expect(menu.makeMenu(for: note).items.compactMap { $0.representedObject as? String } == ["open-native-note", "desktop-note", "star", "delete"])
+        #expect(menu.makeMenu(for: note).items.compactMap { $0.representedObject as? String } == ["copy", "open-native-note", "desktop-note", "star", "delete"])
     }
 
     @Test func pinRecordsWithoutCopying() throws {

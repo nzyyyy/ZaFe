@@ -146,7 +146,8 @@ struct NativeSettingsTests {
         #expect(model.recordingAction == nil)
         #expect(controller.settings.shortcut(for: .screenshot) == original)
         #expect(controller.hotKey.registeredShortcut(for: .screenshot) == original)
-        #expect(controller.store.notice?.message.contains("快捷键") == true)
+        #expect(model.shortcutError?.action == .screenshot)
+        #expect(model.shortcutError?.message.contains("快捷键") == true)
 
         let screenshot = try #require(controller.hotKey.registeredShortcut(for: .screenshot))
         var received: [HotKeyAction] = []
@@ -310,13 +311,9 @@ struct NativeSettingsTests {
         model.togglePauseImages()
         #expect(!env.store.imageOCR.paused)
 
-        model.requestBackfillImages(failed: false)
-        window.endSheet(try await waitForSheet(in: window), returnCode: .alertSecondButtonReturn)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(env.store.imageOCR.pending == 0)
         env.store.saveOCR(image, result: nil, layout: nil)
-        model.requestBackfillImages(failed: true)
-        window.endSheet(try await waitForSheet(in: window), returnCode: .alertFirstButtonReturn)
+        model.backfillImages(failed: true)
+        #expect(window.attachedSheet == nil)
         for _ in 0..<100 where env.store.imageOCR.pending == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(env.store.imageOCR.pending == 1)
         model.setAutomaticImageOCR(true)

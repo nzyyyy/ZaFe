@@ -76,9 +76,8 @@ final class CaptureTools {
             endSelection(restoreFocus: true)
             return
         }
-        guard recorder == nil else {
-            if recorder?.phase == .ready { recorder?.message = "请先关闭录屏准备窗口再截图" }
-            NSSound.beep()
+        if let recorder {
+            recorder.explainScreenshotUnavailable()
             return
         }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
@@ -258,9 +257,10 @@ final class CaptureTools {
 
     private func perform(_ command: CaptureCommand, canvas: CaptureCanvas, host: NSWindow) {
         if canvas.recognizingPrivacy, [.copy, .save, .pin, .favorite, .ocr].contains(command) {
-            store.notify("隐私识别仍在进行，完成后再输出", level: .warning)
+            showCaptureFeedback("正在识别隐私目标，请等待完成后再输出", in: host)
             return
         }
+        host.contentView?.subviews.compactMap { $0 as? CaptureFeedback }.forEach { $0.removeFromSuperview() }
         canvas.finishTextEditing()
         _ = canvas.finishLine()
         let isSelection = panels.contains { $0 === host }
@@ -280,7 +280,7 @@ final class CaptureTools {
                 try recognize(canvas, host: host, isSelection: isSelection)
             case .favorite:
                 _ = try store.capture(.image(canvas.document.png()), favorite: true)
-                store.notify("已收藏", level: .success)
+                if !isSelection { showCaptureFeedback("已收藏", in: host) }
                 if isSelection { endSelection(restoreFocus: true) }
             case .record, .fullScreen:
                 break
@@ -309,20 +309,11 @@ final class CaptureTools {
         let screen = host.screen
         let restore = restoreFocusAfterCapture
         let window = ocrWindow ?? CaptureOCRWindow(copyText: { [weak self] text in
-            guard let self else { return }
-            do {
-                try clipboard.copyCapture(.text(text))
-            } catch {
-                showError(error, host: ocrWindow)
-            }
+            guard let self else { throw LibraryError.invalidRequest }
+            try clipboard.copyCapture(.text(text))
         }, favoriteText: { [weak self] text in
-            guard let self else { return }
-            do {
-                _ = try store.capture(.text(text), favorite: true)
-                store.notify("已收藏", level: .success)
-            } catch {
-                showError(error, host: ocrWindow)
-            }
+            guard let self else { throw LibraryError.invalidRequest }
+            _ = try store.capture(.text(text), favorite: true)
         })
         ocrWindow = window
         window.applyWorkspaceTheme(store.settings.workspaceTheme)
@@ -340,17 +331,31 @@ final class CaptureTools {
     }
 
     func showError(_ error: Error, host: NSWindow? = nil, settings: Bool = false) {
-        store.notify(error.localizedDescription)
-        let alert = NSAlert()
-        alert.messageText = error.localizedDescription
-        if settings { alert.addButton(withTitle: "打开系统设置") }
-        alert.addButton(withTitle: "好")
-        if let host, host.isVisible, host.attachedSheet == nil {
-            alert.beginSheetModal(for: host, completionHandler: nil)
-        } else if host == nil {
-            NSApp.activate()
-            if alert.runModal() == .alertFirstButtonReturn, settings { openPrivacySettings("Privacy_ScreenCapture") }
+        if let host, host.isVisible {
+            showCaptureFeedback(error.localizedDescription, in: host, failure: true)
+            return
         }
+        let alert = NSAlert()
+        alert.messageText = settings ? "需要屏幕录制权限" : "操作未完成"
+        alert.informativeText = error.localizedDescription
+        if settings { alert.addButton(withTitle: "打开系统设置") }
+        alert.addButton(withTitle: settings ? "稍后" : "好")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn, settings { openPrivacySettings("Privacy_ScreenCapture") }
+    }
+
+    private func showCaptureFeedback(_ message: String, in host: NSWindow, failure: Bool = false) {
+        guard let content = host.contentView else { return }
+        content.subviews.compactMap { $0 as? CaptureFeedback }.forEach { $0.removeFromSuperview() }
+        let banner = CaptureFeedback(message: message, failure: failure, theme: store.settings.workspaceTheme)
+        content.addSubview(banner)
+        banner.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            banner.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            banner.topAnchor.constraint(equalTo: content.topAnchor, constant: host is CapturePanel ? 16 : 52),
+            banner.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -16),
+            banner.widthAnchor.constraint(lessThanOrEqualToConstant: 420)
+        ])
     }
 
     func stop() {
@@ -364,4 +369,36 @@ final class CaptureTools {
         windowPicker = nil
         pins.stop()
     }
+}
+
+@MainActor
+private final class CaptureFeedback: NSStackView {
+    init(message: String, failure: Bool, theme: WorkspaceTheme) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = theme.nsCanvas.cgColor
+        layer?.cornerRadius = 12
+        layer?.borderWidth = 1
+        layer?.borderColor = theme.nsLine.cgColor
+        edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        let label = NSTextField(wrappingLabelWithString: message)
+        label.textColor = failure ? theme.nsDanger : theme.nsInk
+        label.preferredMaxLayoutWidth = 348
+        label.isSelectable = failure
+        addArrangedSubview(label)
+        if failure {
+            let close = NSButton(image: FoldIcon.image("xmark", size: 14) ?? NSImage(), target: self, action: #selector(dismiss))
+            close.isBordered = false
+            close.contentTintColor = theme.nsInk
+            close.setAccessibilityLabel("关闭提示")
+            addArrangedSubview(close)
+        } else {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.dismiss()
+            }
+        }
+    }
+    required init?(coder: NSCoder) { nil }
+    @objc private func dismiss() { removeFromSuperview() }
 }

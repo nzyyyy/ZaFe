@@ -45,7 +45,16 @@ final class StatusDropPanel: NSPanel {
             .intersection(visible)
     }
 
+    var showingResult: Bool { isVisible && feedback.result != nil }
+
+    func showResult(_ message: String) {
+        feedback.result = message
+        contentView?.toolTip = message
+    }
+
     func show(below anchor: NSRect, in visible: NSRect) {
+        feedback.result = nil
+        contentView?.toolTip = nil
         setTargeted(false)
         setFrame(Self.frame(below: anchor, in: visible), display: true)
         orderFrontRegardless()
@@ -64,6 +73,7 @@ final class StatusDropPanel: NSPanel {
 
 @Observable @MainActor
 private final class DropFeedback {
+    var result: String?
     var isTargeted = false
     var theme: WorkspaceTheme = .native
 }
@@ -77,6 +87,15 @@ private struct StatusDropView: View {
         let targeted = feedback.isTargeted
         let theme = feedback.theme
         let shape = RoundedRectangle(cornerRadius: theme.panelRadius)
+        if let message = feedback.result {
+            Text(message).lineLimit(3).font(.system(size: 13)).foregroundStyle(theme.ink)
+                .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.canvas, in: shape)
+                .accessibilityLabel(message)
+        } else { dragPrompt(targeted, theme, shape) }
+    }
+
+    private func dragPrompt(_ targeted: Bool, _ theme: WorkspaceTheme, _ shape: RoundedRectangle) -> some View {
         HStack(spacing: 12) {
             FoldIcon("tray.and.arrow.down")
                 .font(.system(size: 20, weight: .semibold))
@@ -86,7 +105,7 @@ private struct StatusDropView: View {
                 .accessibilityHidden(true)
                 .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.55), value: targeted)
             ZStack(alignment: .leading) {
-                Text("拖到这里添加文件")
+                Text("拖入文件以添加引用")
                     .scaleEffect(targeted && !reduceMotion ? 0.12 : 1, anchor: .leading)
                     .offset(x: targeted && !reduceMotion ? -19 : 0)
                     .opacity(targeted ? 0 : 1)
@@ -103,6 +122,6 @@ private struct StatusDropView: View {
         .background(theme.canvas, in: shape)
         .overlay { shape.strokeBorder(targeted ? theme.accent : theme.line, lineWidth: targeted ? 1.5 : 1) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(targeted ? "松开以添加引用" : "拖到这里添加文件")
+        .accessibilityLabel(targeted ? "松开以添加引用" : "拖入文件以添加引用")
     }
 }

@@ -412,6 +412,26 @@ struct SettingsPreferenceTests {
         #expect(singleLine.subtitle.isEmpty)
     }
 
+    @Test func focusedNoticeSurvivesUntilFocusLeaves() async throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try LibraryStore(directory: library.root.appendingPathComponent("Library"), settings: library.settings,
+                                     inMemory: true, noticeSuccessDuration: .milliseconds(30))
+        store.notify("完成", level: .success)
+        let first = try #require(store.notice)
+        store.setNoticeFocused(first, true)
+        #expect(store.hasFocusedNotice)
+        store.currentSurface = { .quick }
+        #expect(!store.hasFocusedNotice)
+        store.currentSurface = { .library }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(store.notice == first)
+        store.setNoticeFocused(first, false)
+        #expect(!store.hasFocusedNotice)
+        store.notify("继续", level: .success, surface: .quick)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(store.notice == nil)
+    }
+
     @Test func noticesExpireOnlyForLatestSuccess() async throws {
         let library = try TestLibrary(); defer { library.clean() }
         let store = try LibraryStore(directory: library.root.appendingPathComponent("Library"), settings: library.settings,

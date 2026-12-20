@@ -19,6 +19,7 @@ final class RecordMenu: NSObject {
 
     func makeMenu(for record: LibraryRecord) -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
         func add(_ title: String, _ command: Command) {
             let item = menu.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
             item.target = self
@@ -44,12 +45,14 @@ final class RecordMenu: NSObject {
             add("Finder 中显示", .reveal)
             add("复制路径", .path)
         case .note:
+            add("复制正文", .copy)
+            menu.items.last?.isEnabled = !record.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             add("编辑便签", .edit)
             add("放到桌面", .desktop)
         }
         menu.addItem(.separator())
         add(record.isFavorite ? "取消收藏" : "收藏", .star)
-        add("删除", .delete)
+        add(record.isProtected ? "移到最近删除" : "彻底删除…", .delete)
         return menu
     }
 

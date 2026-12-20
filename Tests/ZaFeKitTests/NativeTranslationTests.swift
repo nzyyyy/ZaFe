@@ -74,7 +74,9 @@ struct NativeTranslationTests {
         translation.requestSelectionAccess = { requested = true; return false }
         controller.performShortcut(.translateSelection)
         #expect(requested)
-        #expect(!panel.isVisible)
+        #expect(panel.isVisible)
+        #expect(translation.issue == .selectionDenied)
+        #expect(translation.model.origin == .input)
         #expect(translation.model.text == "New text")
         #expect(controller.mainSelection == nil)
     }
@@ -160,7 +162,9 @@ struct NativeTranslationTests {
         #expect(autoMenu.items.first?.title == host.targetLabel())
         #expect(autoMenu.items.first?.state == .on)
 
-        host.selectTarget(.language(japanese))
+        let choice = try #require(host.languageItems(.target, query: "ja").first { $0.representedObject as? String == "ja" })
+        host.chooseLanguage(choice, side: .target)
+        #expect(host.languageItems(.target, query: "").dropFirst().first?.representedObject as? String == "ja")
         #expect(translation.model.target == .language(japanese))
         #expect(host.targetLabel() == TranslationLanguages.label(japanese))
         let targetMenu = host.makeTargetLanguageMenu()

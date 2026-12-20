@@ -16,17 +16,7 @@ extension NativeQuickPanelController {
         if let record = active(id) { controller.copyQuickRecord(record) }
     }
 
-    func retry(_ notice: LibraryNotice) {
-        guard controller.store.notice?.id == notice.id else { return }
-        switch notice.action {
-        case .retrySave:
-            if controller.retryNativeDrafts(), controller.store.notice?.id == notice.id { controller.store.clearNotice() }
-        case let .relocate(id, referenceID):
-            guard let record = active(id), let reference = record.references.first(where: { $0.id == referenceID }) else { return }
-            controller.relocate(record, reference: reference)
-        case nil: break
-        }
-    }
+    func retry(_ notice: LibraryNotice) { controller.handleNotice(notice) }
 
     func perform(_ command: RecordMenu.Command, id: UUID) {
         guard let record = active(id) else { return }
@@ -43,7 +33,7 @@ extension NativeQuickPanelController {
             if record.kind == .image { controller.store.imageOCR.enqueue(id, source: .manual) }
         case .open: controller.openFile(record)
         case .reveal: controller.revealFile(record)
-        case .path: _ = controller.copy(record, pathsOnly: true)
+        case .path: _ = controller.copy(record, pathsOnly: true, origin: .quickPanel)
         case .edit: if finishEditing() { controller.openNoteEditor(record) }
         case .desktop: if finishEditing() { controller.showDesktopNote(record) }
         case .delete:
@@ -87,13 +77,41 @@ final class QuickHostingView: PanelHostingView<NativeQuickPanel> {
 struct QuickRowTarget: NSViewRepresentable {
     let model: NativeQuickPanelController
     let id: UUID
-    let inset: CGFloat
+    @Binding var copyHover: Bool
+    @Binding var copyPressed: Bool
+
+    static let copySize = CGSize(width: 46, height: 30)
+    static let horizontalInset: CGFloat = 11
+
+    static func copyRect(in bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.maxX - horizontalInset - copySize.width, y: bounds.midY - copySize.height / 2,
+               width: copySize.width, height: copySize.height)
+    }
 
     func makeNSView(context: Context) -> Target { Target() }
     func updateNSView(_ view: Target, context: Context) { view.row = self }
 
     final class Target: NSView, NSDraggingSource {
         var row: QuickRowTarget!
+        private var copyArea: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let copyArea { removeTrackingArea(copyArea) }
+            let area = NSTrackingArea(rect: QuickRowTarget.copyRect(in: bounds),
+                                      options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+            addTrackingArea(area)
+            copyArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            if event.trackingArea === copyArea, row?.model.controller.quickDetailID == nil { row?.copyHover = true }
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            if event.trackingArea === copyArea { row?.copyHover = false }
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window != nil, let scroll = enclosingScrollView { row?.model.listScroll = scroll }
@@ -105,14 +123,20 @@ struct QuickRowTarget: NSViewRepresentable {
         private var start: NSPoint?
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { start = event.locationInWindow }
+        override func mouseDown(with event: NSEvent) {
+            start = event.locationInWindow
+            row.copyPressed = QuickRowTarget.copyRect(in: bounds).contains(convert(event.locationInWindow, from: nil))
+        }
 
         override func mouseUp(with event: NSEvent) {
-            defer { start = nil }
+            defer {
+                start = nil
+                row.copyPressed = false
+            }
             let point = convert(event.locationInWindow, from: nil)
             guard start != nil, visibleRect.contains(point) else { return }
-            let time = CGRect(x: bounds.maxX - row.inset - 40, y: bounds.midY - 15, width: 40, height: 30)
-            if time.contains(point) { row.model.copy(row.id) }
+            guard QuickRowTarget.copyRect(in: bounds).contains(point) == row.copyPressed else { return }
+            if row.copyPressed { row.model.copy(row.id) }
             else { row.model.open(row.id) }
         }
 
@@ -127,6 +151,8 @@ struct QuickRowTarget: NSViewRepresentable {
             guard let start, hypot(point.x - start.x, point.y - start.y) >= 4,
                   let record = row.model.active(row.id) else { return }
             self.start = nil
+            row.copyPressed = false
+            row.copyHover = false
             do {
                 let writers = try row.model.controller.draggingWriters(for: record)
                 guard !writers.isEmpty else { return }

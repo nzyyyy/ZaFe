@@ -15,6 +15,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
     let window: NSWindow
     var page: SettingsPage = .general
     var selectedEngine: TranslationEngineID?
+    var shortcutError: (action: HotKeyAction, message: String)?
     var recordingAction: HotKeyAction?
     var editor: Editor?
     var editorDirty = false
@@ -215,7 +216,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         let alert = NSAlert()
         alert.messageText = "放弃尚未保存的修改？"
         alert.addButton(withTitle: "继续编辑")
-        alert.addButton(withTitle: "放弃修改")
+        alert.addButton(withTitle: "放弃修改").hasDestructiveAction = true
         alert.beginSheetModal(for: window) { response in
             if response == .alertSecondButtonReturn { proceed() }
         }
@@ -345,20 +346,6 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         controller.store.imageOCR.backfill(failed: failed)
     }
 
-    func requestBackfillImages(failed: Bool) {
-        let stats = controller.store.imageOCR.stats
-        let count = failed ? stats.failed : stats.missing
-        guard count > 0 else { return }
-        let alert = NSAlert()
-        alert.messageText = "在本机识别这批图片？"
-        alert.informativeText = "候选图片共 \(count) 张，已在队列中的图片会跳过。文字将随图片保存在本机。"
-        alert.addButton(withTitle: "开始识别")
-        alert.addButton(withTitle: "取消")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            if response == .alertFirstButtonReturn { self?.backfillImages(failed: failed) }
-        }
-    }
-
     func clearImageIndex() {
         controller.store.clearOCR()
     }
@@ -368,7 +355,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         alert.messageText = "关闭并清除图片文字索引？"
         alert.informativeText = "停止所有识别任务，清除包括最近删除在内的识别文字和位置。原图和其他记录将保留。"
         alert.addButton(withTitle: "取消")
-        alert.addButton(withTitle: "关闭并清除")
+        alert.addButton(withTitle: "关闭并清除").hasDestructiveAction = true
         alert.beginSheetModal(for: window) { [weak self] response in
             if response == .alertSecondButtonReturn { self?.clearImageIndex() }
         }
@@ -418,10 +405,13 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         let combination = HotKeyCombination(code: UInt32(event.keyCode), modifiers: modifiers, label: label + key)
         recordingAction = nil
         if controller.changeHotKey(combination, for: action) {
-            if controller.store.notice?.message.contains("快捷键") == true {
-                controller.store.clearNotice()
+            shortcutError = nil
+        } else {
+            let owner = HotKeyAction.allCases.first {
+                $0 != action && controller.hotKey.registeredShortcut(for: $0)?.matches(combination) == true
             }
-            errorMessage = nil
+            let reason = owner.map { "快捷键已用于「\($0.title)」" } ?? "快捷键被占用或不受支持"
+            shortcutError = (action, reason + "，已保留原组合。")
         }
         return true
     }
@@ -635,11 +625,6 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         finishEditing()
     }
 
-    func deleteModelFromEditor(_ id: UUID) throws {
-        try controller.translation.deleteModel(id)
-        finishEditing()
-    }
-
     func deleteModel(_ id: TranslationEngineID) throws {
         guard case .model(let modelID) = id, engineEntries.contains(where: { $0.id == id }) else {
             throw AppActionError.missingRecord
@@ -660,9 +645,9 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         guard case .model = id, let entry = try? engine(id) else { return }
         let alert = NSAlert()
         alert.messageText = "删除「\(entry.title)」？"
-        alert.informativeText = "模型配置和对应密钥会一并移除。"
+        alert.informativeText = "此模型配置及本机保存的对应密钥将一并移除，无法撤销。"
         alert.addButton(withTitle: "取消")
-        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "删除").hasDestructiveAction = true
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertSecondButtonReturn else { return }
             do { try self?.deleteModel(id) }

@@ -36,6 +36,12 @@ final class WindowPinView: NSView, @preconcurrency SCStreamOutput, SCStreamDeleg
     private var stream: SCStream?
     private var lastFrame: CVPixelBuffer?
     private let picture = CALayer()
+    private lazy var recovery = NSStackView(views: [
+        NSButton(title: "重试", target: self, action: #selector(retryStream)),
+        NSButton(title: "更换窗口", target: self, action: #selector(switchSource))
+    ])
+
+    @objc private func retryStream() { start() }
     private let badge = NSTextField(labelWithString: "正在连接…")
 
     convenience init(source: WindowPinSource) {
@@ -77,6 +83,8 @@ final class WindowPinView: NSView, @preconcurrency SCStreamOutput, SCStreamDeleg
         badge.alignment = .center
         badge.lineBreakMode = .byTruncatingTail
         addSubview(badge)
+        recovery.isHidden = true
+        addSubview(recovery)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
     }
@@ -89,10 +97,15 @@ final class WindowPinView: NSView, @preconcurrency SCStreamOutput, SCStreamDeleg
         CATransaction.setDisableActions(true)
         picture.frame = bounds
         CATransaction.commit()
+        let size = recovery.fittingSize
+        recovery.frame = CGRect(x: max(0, (bounds.width - size.width) / 2), y: 26,
+                                width: min(bounds.width, size.width), height: size.height)
         badge.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 22)
     }
 
     private func status(_ message: String) {
+        recovery.isHidden = true
+        setAccessibilityElement(true)
         badge.stringValue = message
         badge.isHidden = message.isEmpty
         setAccessibilityValue(message.isEmpty ? "实时" : message)
@@ -121,7 +134,10 @@ final class WindowPinView: NSView, @preconcurrency SCStreamOutput, SCStreamDeleg
     private func failed(_ error: Error) {
         stop()
         status("画面已停止 · 来源已关闭或无法捕获")
+        recovery.isHidden = false
+        setAccessibilityElement(false)
         toolTip = error.localizedDescription
+        needsLayout = true
     }
 
     private nonisolated func completion(for stream: SCStream) -> @Sendable (Error?) -> Void {

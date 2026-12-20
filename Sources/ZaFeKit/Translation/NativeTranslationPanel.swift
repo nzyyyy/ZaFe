@@ -11,11 +11,15 @@ final class NativeTranslationPanelController: NSObject {
     var isComposing = false
     var editorFocused = false
     var inputTooLong = false
+    enum PickerSide { case source, target }
+    var languagePicker: PickerSide?
+    private var recentLanguages: [String] = []
     @ObservationIgnored weak var sourceAnchor: NSView?
     @ObservationIgnored weak var targetAnchor: NSView?
 
     func endEditingSession() {
         focusTask?.cancel()
+        languagePicker = nil
         inputTooLong = false
         if let editor = editor as? NativeTranslationTextView, editor.hasMarkedText() {
             editor.cancelComposition(restoring: translation?.model.text ?? "")
@@ -103,6 +107,7 @@ final class NativeTranslationPanelController: NSObject {
     var clipboardHint: String? {
         guard let translation, translation.model.text.isEmpty else { return nil }
         switch translation.issue {
+        case .selectionDenied: return nil
         case .clipboardDenied: return "无法读取剪贴板，可按 ⌘V 粘贴"
         case .clipboardEmpty: return "剪贴板中没有文本"
         case nil: return nil
@@ -209,11 +214,40 @@ final class NativeTranslationPanelController: NSObject {
     }
 
     func showSourceLanguageMenu() {
-        popUp(makeSourceLanguageMenu(), at: sourceAnchor)
+        let menu = makeSourceLanguageMenu()
+        if menu.items.count > 12 { languagePicker = .source }
+        else { popUp(menu, at: sourceAnchor) }
     }
 
     func showTargetLanguageMenu() {
-        popUp(makeTargetLanguageMenu(), at: targetAnchor)
+        let menu = makeTargetLanguageMenu()
+        if menu.items.count > 12 { languagePicker = .target }
+        else { popUp(menu, at: targetAnchor) }
+    }
+
+    func languageItems(_ side: PickerSide, query: String) -> [NSMenuItem] {
+        let items = (side == .source ? makeSourceLanguageMenu() : makeTargetLanguageMenu()).items
+        guard let automatic = items.first else { return [] }
+        var choices = Array(items.dropFirst())
+        if !query.isEmpty {
+            return items.filter { $0.title.localizedCaseInsensitiveContains(query) ||
+                ($0.representedObject as? String)?.localizedCaseInsensitiveContains(query) == true }
+        }
+        var result = [automatic]
+        for code in recentLanguages {
+            if let index = choices.firstIndex(where: { $0.representedObject as? String == code }) {
+                result.append(choices.remove(at: index))
+            }
+        }
+        return result + choices
+    }
+
+    func chooseLanguage(_ item: NSMenuItem, side: PickerSide) {
+        if let code = item.representedObject as? String, !code.isEmpty, code != "auto" {
+            recentLanguages = [code] + recentLanguages.filter { $0 != code }.prefix(2)
+        }
+        if side == .source { selectSourceItem(item) } else { selectTargetItem(item) }
+        languagePicker = nil
     }
 
     private func sourceAutomaticTitle(_ translation: TranslationController) -> String {
@@ -258,6 +292,35 @@ private struct TranslationMenuAnchor: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
+private struct LanguagePickerContent: View {
+    let host: NativeTranslationPanelController
+    let side: NativeTranslationPanelController.PickerSide
+    @State private var query = ""
+
+    var body: some View {
+        let items = host.languageItems(side, query: query)
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("搜索语言或代码", text: $query).literalInput(.zafeSearch)
+                .onSubmit { if let item = items.first { host.chooseLanguage(item, side: side) } }
+            if items.isEmpty { Text("没有匹配的语言").foregroundStyle(.secondary) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(items, id: \.title) { item in
+                        Button { host.chooseLanguage(item, side: side) } label: {
+                            HStack {
+                                Text(item.title).font(.system(size: 13))
+                                Spacer()
+                                if item.state == .on { FoldIcon("checkmark", size: 14) }
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(WorkspaceControlStyle())
+                            .accessibilityAddTraits(item.state == .on ? .isSelected : [])
+                    }
+                }
+            }
+        }.padding(14).frame(width: 264, height: 320)
+    }
+}
+
 struct NativeTranslationPanel: View {
     let translation: TranslationController
     let host: NativeTranslationPanelController
@@ -297,6 +360,12 @@ struct NativeTranslationPanel: View {
                             .font(.system(size: 11))
                             .foregroundStyle(style.muted)
                             .padding(.bottom, settings.enabledTranslationEntries.isEmpty ? 0 : 7)
+                    }
+                    if translation.issue == .selectionDenied {
+                        HStack {
+                            Text("未获划词授权，可手动粘贴原文。")
+                            Button("系统设置", action: TranslationController.openAccessibilitySettings)
+                        }.font(.caption).padding(.bottom, 8)
                     }
                     engineList
                 }
@@ -404,6 +473,11 @@ struct NativeTranslationPanel: View {
             }
             .buttonStyle(TranslationControlButtonStyle(kind: .select))
             .background(TranslationMenuAnchor { host.sourceAnchor = $0 })
+            .popover(isPresented: Binding(get: { host.languagePicker == .source }, set: {
+                if !$0, host.languagePicker == .source { host.languagePicker = nil }
+            })) {
+                LanguagePickerContent(host: host, side: .source).workspaceTheme(theme)
+            }
             .help("选择源语言 · \(host.sourceLabel())")
             .accessibilityLabel("源语言")
             .accessibilityValue(host.sourceLabel())
@@ -423,6 +497,11 @@ struct NativeTranslationPanel: View {
             }
             .buttonStyle(TranslationControlButtonStyle(kind: .select))
             .background(TranslationMenuAnchor { host.targetAnchor = $0 })
+            .popover(isPresented: Binding(get: { host.languagePicker == .target }, set: {
+                if !$0, host.languagePicker == .target { host.languagePicker = nil }
+            })) {
+                LanguagePickerContent(host: host, side: .target).workspaceTheme(theme)
+            }
             .help("选择目标语言 · \(host.targetLabel())")
             .accessibilityLabel("目标语言")
             .accessibilityValue(host.targetLabel())

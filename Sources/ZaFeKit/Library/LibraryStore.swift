@@ -27,7 +27,18 @@ enum ClipboardPayload {
 @MainActor @Observable
 final class LibraryStore {
     private(set) var records: [LibraryRecord] = []
-    private(set) var notice: LibraryNotice?
+    private var notices: [LibraryNotice] = []
+    var notice: LibraryNotice? { notices.last }
+    @ObservationIgnored var currentSurface: () -> LibraryNotice.Surface = { .library }
+    @ObservationIgnored private var pendingSaves: [UUID: LibraryNotice.Surface] = [:]
+
+    func notice(for surface: LibraryNotice.Surface) -> LibraryNotice? {
+        notices.last { $0.surface == surface && $0.level != .success } ?? toast(for: surface)
+    }
+
+    func toast(for surface: LibraryNotice.Surface) -> LibraryNotice? {
+        notices.last { $0.surface == surface && $0.level == .success }
+    }
     /// 任意记录内容变化都会递增，供原生列表观察者刷新。
     private(set) var revision = 0 { didSet { lastSearch = nil } }
     @ObservationIgnored var beforeNotesDeleted: ((Set<UUID>) -> Bool)?
@@ -42,7 +53,7 @@ final class LibraryStore {
     @ObservationIgnored private let noteSaveDelay: Duration
     @ObservationIgnored private let noticeSuccessDuration: Duration
     @ObservationIgnored private var noteSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var noticeDismissalTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTimers: [LibraryNotice.Surface: Task<Void, Never>] = [:]
 
     init(directory: URL, settings: AppSettings, inMemory: Bool = false,
          noteSaveDelay: Duration = .milliseconds(350), noticeSuccessDuration: Duration = .seconds(2),
@@ -72,24 +83,65 @@ final class LibraryStore {
             .appendingPathComponent("ZaFe", isDirectory: true)
     }
 
-    func notify(_ message: String, level: LibraryNotice.Level = .error, action: LibraryNotice.Action? = nil) {
-        noticeDismissalTask?.cancel()
-        let current = LibraryNotice(level: level, message: message, action: action)
-        notice = current
-        guard level == .success else { return }
-        let dismissalDelay = noticeSuccessDuration
-        noticeDismissalTask = Task { [weak self] in
-            do { try await Task.sleep(for: dismissalDelay) }
-            catch { return }
-            guard let self, !Task.isCancelled, notice?.id == current.id else { return }
-            notice = nil
+    func notify(_ message: String, level: LibraryNotice.Level = .error, action: LibraryNotice.Action? = nil,
+                surface: LibraryNotice.Surface? = nil, recordID: UUID? = nil, isDiskFailure: Bool = false) {
+        let target = surface ?? currentSurface()
+        let current = LibraryNotice(isDiskFailure: isDiskFailure, surface: target, recordID: recordID,
+                                    level: level, message: message, action: action)
+        if level == .success {
+            // A brief confirmation must not retire a pending undo or recovery action.
+            if action == nil, toast(for: target)?.action != nil { return }
+            notices.removeAll { $0.surface == target && $0.level == .success }
+        } else {
+            notices.removeAll {
+                guard $0.surface == target, $0.level != .success else { return false }
+                return $0.action == nil || ($0.action == action && $0.recordID == recordID && $0.isDiskFailure == isDiskFailure)
+            }
+        }
+        notices.append(current)
+        if level == .success { setNoticeFocused(current, false) }
+    }
+
+    @ObservationIgnored private var focusedNotices: Set<UUID> = []
+
+    var hasFocusedNotice: Bool {
+        guard !focusedNotices.isEmpty else { return false }
+        let surface = currentSurface()
+        return notices.contains { $0.surface == surface && focusedNotices.contains($0.id) }
+    }
+
+    func setNoticeFocused(_ current: LibraryNotice, _ focused: Bool) {
+        if focused { focusedNotices.insert(current.id) }
+        else { focusedNotices.remove(current.id) }
+        let target = current.surface
+        guard current.level == .success, toast(for: target)?.id == current.id else { return }
+        noticeTimers[target]?.cancel()
+        guard !focused else { return }
+        let delay: Duration = current.action == nil ? noticeSuccessDuration : .seconds(5)
+        noticeTimers[target] = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            self?.clearNotice(current)
+        }
+    }
+
+    func clearNotice(_ current: LibraryNotice) {
+        if toast(for: current.surface)?.id == current.id {
+            noticeTimers.removeValue(forKey: current.surface)?.cancel()
+        }
+        notices.removeAll { $0.id == current.id }
+    }
+
+    func clearDraftFailure(on surface: LibraryNotice.Surface, recordID: UUID) {
+        guard !notices.isEmpty else { return }
+        notices.removeAll {
+            $0.surface == surface && $0.recordID == recordID && $0.action == .retrySave && !$0.isDiskFailure
         }
     }
 
     func clearNotice() {
-        noticeDismissalTask?.cancel()
-        noticeDismissalTask = nil
-        notice = nil
+        notices.removeAll()
+        for timer in noticeTimers.values { timer.cancel() }
+        noticeTimers.removeAll()
     }
 
     func report(_ error: Error, record: LibraryRecord? = nil) {
@@ -138,9 +190,24 @@ final class LibraryStore {
 
     @discardableResult
     private func saveImmediately() -> Bool {
-        guard context.hasChanges else { return true }
-        do { try saveNoteChanges(context); return true }
-        catch { notify("保存失败：\(error.localizedDescription)", action: .retrySave); return false }
+        guard context.hasChanges || !pendingSaves.isEmpty else { return true }
+        do {
+            if context.hasChanges { try saveNoteChanges(context) }
+            let savedIDs = pendingSaves
+            notices.removeAll { notice in
+                guard let id = notice.recordID else { return false }
+                return notice.action == .retrySave && savedIDs[id] == notice.surface && notice.isDiskFailure
+            }
+            pendingSaves.removeAll()
+            return true
+        } catch {
+            let message = "保存失败：\(error.localizedDescription)"
+            if pendingSaves.isEmpty { notify(message, action: .retrySave) }
+            for (id, surface) in pendingSaves {
+                notify(message, action: .retrySave, surface: surface, recordID: id, isDiskFailure: true)
+            }
+            return false
+        }
     }
 
     private func reload() throws {
@@ -267,7 +334,7 @@ final class LibraryStore {
 
     // A note owns its attachment directory. A conflict copy must survive deletion of the original.
     func saveQuickConflict(_ source: LibraryRecord, title: String, document: NoteDocument,
-                           origin: OperationOrigin = .quickPanel) throws {
+                           origin: OperationOrigin = .quickPanel, surface: LibraryNotice.Surface? = nil) throws {
         guard source.kind == .note, source.deletedAt == nil else { throw LibraryError.invalidRequest }
         let draft = try LibraryRecord(kind: .note, isClipboard: false, title: "冲突副本 · " + title,
                                       body: document.plainText)
@@ -287,10 +354,10 @@ final class LibraryStore {
         }
         guard change({ context.insert(draft) }) else { throw LibraryError.invalidRequest }
         saved = true
-        notify("便签已在其他窗口修改，\(origin == .quickPanel ? "快捷面板" : "当前窗口")草稿已另存为冲突副本。", level: .warning)
+        notify("便签已在其他窗口修改，\(origin == .quickPanel ? "快捷面板" : "当前窗口")草稿已另存为冲突副本。", level: .warning, action: .viewConflict(draft.id), surface: surface, recordID: source.id)
     }
 
-    func updateNote(_ record: LibraryRecord, title: String? = nil, body: String? = nil) {
+    func updateNote(_ record: LibraryRecord, title: String? = nil, body: String? = nil, surface: LibraryNotice.Surface? = nil) {
         guard record.kind == .note, record.deletedAt == nil else { return }
         if let title { record.title = title }
         if let body {
@@ -300,11 +367,11 @@ final class LibraryStore {
         }
         record.touchedAt = .now
         revision &+= 1
-        scheduleNoteSave()
+        scheduleNoteSave(record.id, surface: surface)
     }
 
     @discardableResult
-    func updateNote(_ record: LibraryRecord, document: NoteDocument) -> Bool {
+    func updateNote(_ record: LibraryRecord, document: NoteDocument, surface: LibraryNotice.Surface? = nil) -> Bool {
         guard record.kind == .note, record.deletedAt == nil else { return false }
         do {
             let data = try document.encoded()
@@ -313,16 +380,17 @@ final class LibraryStore {
             record.byteCount = record.body.utf8.count + document.images.reduce(0) { $0 + $1.byteCount }
             record.touchedAt = .now
             revision &+= 1
-            scheduleNoteSave()
+            scheduleNoteSave(record.id, surface: surface)
             return true
         } catch {
-            notify(error.localizedDescription)
+            notify(error.localizedDescription, action: .retrySave, surface: surface, recordID: record.id)
             return false
         }
     }
 
-    private func scheduleNoteSave() {
+    private func scheduleNoteSave(_ id: UUID, surface: LibraryNotice.Surface?) {
         noteSaveTask?.cancel()
+        pendingSaves[id] = surface ?? currentSurface()
         let saveDelay = noteSaveDelay
         noteSaveTask = Task { [weak self] in
             do { try await Task.sleep(for: saveDelay) }
@@ -387,7 +455,7 @@ final class LibraryStore {
     }
 
     @discardableResult
-    func addFiles(_ urls: [URL], favorite: Bool = false) -> LibraryRecord? {
+    func addFiles(_ urls: [URL], favorite: Bool = false, surface: LibraryNotice.Surface? = nil) -> LibraryRecord? {
         var last: LibraryRecord?
         var savedCount = 0
         var failures = [String]()
@@ -412,9 +480,9 @@ final class LibraryStore {
         }
         if !failures.isEmpty {
             let prefix = savedCount > 0 ? "已添加 \(savedCount) 个文件，但有部分失败：" : "文件未添加："
-            notify(prefix + failures.joined(separator: "；"), level: .warning)
+            notify(prefix + failures.joined(separator: "；"), level: .warning, surface: surface)
         } else if savedCount > 0 {
-            notify(savedCount == 1 ? "已添加文件" : "已添加 \(savedCount) 个文件", level: .success)
+            notify(savedCount == 1 ? "已添加文件" : "已添加 \(savedCount) 个文件", level: .success, surface: surface)
         }
         return last
     }
@@ -582,12 +650,12 @@ final class LibraryStore {
             catch {
                 context.rollback()
                 revision &+= 1
-                notify("索引未完全清除，请重试")
+                notify("索引未完全清除，请重试", surface: .settings)
                 return
             }
         }
         revision &+= 1
-        notify("图片文字索引已清除", level: .success)
+        notify("图片文字索引已清除", level: .success, surface: .settings)
     }
 
     func imageURL(for record: LibraryRecord) -> URL? {
@@ -654,6 +722,7 @@ final class LibraryStore {
             references[index] = newReference
             let data = try JSONEncoder().encode(references)
             guard change({ record.referencesData = data; record.fingerprint = nil }) else { return }
+            notices.removeAll { $0.action == .relocate(recordID: record.id, referenceID: referenceID) }
         } catch { notify(error.localizedDescription) }
     }
 }

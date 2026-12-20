@@ -14,12 +14,20 @@ struct DeleteRequest: Identifiable {
     var protectedCount: Int { ids.count - permanentCount }
     var permanentCount: Int { permanentIDs.count }
     let includesFiles: Bool
+    var changed = false
 
-    var confirmTitle: String { permanentCount > 0 ? "确认删除" : "移到最近删除" }
+    var title: String {
+        if permanentCount == 0 { return "将 \(ids.count) 条记录移到最近删除？" }
+        return protectedCount == 0 ? "永久删除 \(ids.count) 条记录？" : "删除所选的 \(ids.count) 条记录？"
+    }
+    var confirmTitle: String {
+        if permanentCount == 0 { return "移到最近删除" }
+        return protectedCount == 0 ? "永久删除" : "删除 \(ids.count) 条记录"
+    }
     var message: String {
-        var lines: [String] = []
+        var lines: [String] = changed ? ["记录或保护状态已变化，请重新确认。"] : []
         if permanentCount > 0 { lines.append("\(permanentCount) 条普通历史将被永久删除，无法恢复。") }
-        if protectedCount > 0 { lines.append("\(protectedCount) 条记录将移到最近删除。") }
+        if protectedCount > 0 { lines.append("\(protectedCount) 条记录将移到最近删除，保留 \(HistoryLimits.trashDays) 天。") }
         if includesFiles { lines.append("文件记录只删除 ZaFe 引用，不会删除原文件。") }
         return lines.joined(separator: "\n")
     }
@@ -95,6 +103,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     var pendingDeletion: DeleteRequest?
     /// 刚刚复制成功的记录，让面板在原地（行内/详情页）给出反馈，而不是只闪菜单栏图标。
     var copiedRecordID: UUID?
+    private(set) var copyOrigin = OperationOrigin.manager
     @ObservationIgnored private var copyFeedbackTask: Task<Void, Never>?
     @ObservationIgnored private var copyHighlightTask: Task<Void, Never>?
     @ObservationIgnored private var panel: QuickPanel?
@@ -123,6 +132,13 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
         translation = TranslationController(settings: settings, clipboard: clipboard)
         super.init()
+        store.currentSurface = { [weak self] in
+            guard let self, let window = NSApp?.keyWindow else { return .library }
+            if window === panel { return .quick }
+            if let desktop = window as? DesktopNotePanel { return .desktop(desktop.state.id) }
+            if window === windows.noteEditorWindow, let id = windows.noteEditorID { return .editor(id) }
+            return .library
+        }
         store.beforeNotesDeleted = { [weak self] ids in
             guard let self else { return true }
             if let id = quickDetailID, ids.contains(id), !finishQuickEditing() { return false }
@@ -190,12 +206,6 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         return host.finishEditing()
     }
 
-    func retryNativeDrafts() -> Bool {
-        if let host = quickHost as? NativeQuickPanelController, host.hasDraft, !host.finishEditing() { return false }
-        return finishLibraryDraft() && windows.finishNoteEditorEditing() &&
-            desktopNotes.panels.values.allSatisfy { $0.inputHost.finishEditing() } && store.flush()
-    }
-
     func flushNoteEditors() async -> Bool {
         guard await quickHost?.flushForTermination() != false,
               await windows.libraryHost?.flushForTermination() != false,
@@ -249,6 +259,10 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         if (responder as? NSTextView)?.hasMarkedText() == true { return event }
         if translation.isKey {
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            if let host = translation.nativeHost, host.languagePicker != nil {
+                if event.keyCode == 53 && modifiers.isEmpty { host.languagePicker = nil; return nil }
+                return event
+            }
             if translation.isComposing, [36, 76, 53].contains(event.keyCode) { return event }
             if event.keyCode == 53, modifiers.isEmpty { translation.dismiss(); return nil }
             if [36, 76].contains(event.keyCode), modifiers == .command { translation.submit(); return nil }
@@ -263,6 +277,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
                 return nil
             }
         }
+        if [36, 49, 76].contains(event.keyCode), store.hasFocusedNotice { return event }
         let isEditingText = responder is NSTextView || responder is NSTextField
         if NSApp.keyWindow === windows.mainWindow, windows.libraryHost?.isEditingText == true { return event }
         if NSApp.keyWindow === panel, quickHost?.isEditingText == true { return event }
@@ -409,7 +424,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func activateFromQuick(_ record: LibraryRecord) {
         if record.kind == .note { showQuickDetail(record) }
-        else if copy(record), !isPinned {
+        else if copy(record, origin: .quickPanel), !isPinned {
             closeQuickPanel()
             // 面板随即关闭，只能在菜单栏补一次确认。
             flashCopyConfirmation()
@@ -417,31 +432,37 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     @discardableResult
-    func copy(_ record: LibraryRecord, pathsOnly: Bool = false) -> Bool {
+    func copy(_ record: LibraryRecord, pathsOnly: Bool = false, origin: OperationOrigin = .manager) -> Bool {
         guard actions.copy(record, pathsOnly: pathsOnly) else { return false }
-        markCopied(record)
-        if panel?.isVisible != true { flashCopyConfirmation() }
+        if pathsOnly {
+            store.notify("已复制路径", level: .success, surface: origin == .quickPanel ? .quick : .library)
+        } else { markCopied(record, origin: origin) }
+        if panel?.isVisible != true && windows.mainWindow?.isVisible != true { flashCopyConfirmation() }
         return true
     }
 
     func copyQuickRecord(_ record: LibraryRecord) {
+        copyRecordContents(record, origin: .quickPanel)
+    }
+
+    func copyRecordContents(_ record: LibraryRecord, origin: OperationOrigin) {
         guard record.deletedAt == nil else { return }
         guard record.kind == .note else {
-            _ = copy(record)
+            _ = copy(record, origin: origin)
             return
         }
         guard !record.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            store.notify("便签没有可复制的正文", level: .warning)
+            store.notify("便签没有可复制的正文", level: .warning, surface: origin == .quickPanel ? .quick : .library)
             return
         }
         do {
             try actions.copyTextWithoutHistory(record.body)
-            markCopied(record)
-            store.notify("已复制正文", level: .success)
+            markCopied(record, origin: origin)
         } catch { store.report(error, record: record) }
     }
 
-    private func markCopied(_ record: LibraryRecord) {
+    private func markCopied(_ record: LibraryRecord, origin: OperationOrigin) {
+        copyOrigin = origin
         copiedRecordID = record.id
         copyHighlightTask?.cancel()
         copyHighlightTask = Task { [weak self] in
@@ -452,7 +473,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         }
     }
 
-    private func flashCopyConfirmation() {
+    func flashCopyConfirmation() {
         copyFeedbackTask?.cancel()
         guard let button = statusItem?.button else { return }
         button.image = FoldIcon.image("checkmark", size: 16)
@@ -636,9 +657,10 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
             try hotKey.register(action, shortcut: combination)
             if action == .peekPins { captureTools.endPinPeek() }
             settings.setShortcut(combination, for: action)
+            if action == .quickPanel { statusItem?.button?.toolTip = "打开快捷面板 · " + combination.label }
             NSApp?.mainMenu?.items.first?.submenu?.update()
             return true
-        } catch { store.notify(error.localizedDescription); return false }
+        } catch { return false }
     }
 
     func performShortcut(_ action: HotKeyAction, sourceApplication: NSRunningApplication? = nil) {

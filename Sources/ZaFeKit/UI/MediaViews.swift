@@ -28,6 +28,7 @@ struct ZoomableImageView: View {
                     .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .center)
                     .accessibilityLabel("已保存的图片，\(image.pixelWidth) 乘 \(image.pixelHeight) 像素")
             }
+            .contentMargins(.bottom, boxes.isEmpty ? 0 : 64, for: .scrollContent)
             .scrollPosition($position)
             .onChange(of: boxes) { _, targets in
                 guard let box = targets.first else { return }
@@ -180,10 +181,10 @@ struct ImageTextActions: View {
         HStack {
             if let hit {
                 Button { index = (hit.index + hit.count - 1) % hit.count } label: { FoldIcon("chevron.up", size: 14) }
-                    .accessibilityLabel("上一处")
+                    .accessibilityLabel("上一处").help("上一处匹配文字")
                 Text("\(hit.index + 1) / \(hit.count)").monospacedDigit()
                 Button { index = (hit.index + 1) % hit.count } label: { FoldIcon("chevron.down", size: 14) }
-                    .accessibilityLabel("下一处")
+                    .accessibilityLabel("下一处").help("下一处匹配文字")
                 Button("复制匹配行") { run("copyImageLine", query, revision, hit.index) }
             }
             if record.ocrText?.isEmpty == false {

@@ -55,7 +55,7 @@ extension AppController {
             alert.messageText = "永久清理 \(ids.count) 条记录？"
             alert.informativeText = "应用后将删除超出保留规则的历史和已过期的最近删除记录，包括对应的本地附件。此操作无法撤销，原始引用文件不受影响。"
             alert.addButton(withTitle: "取消")
-            alert.addButton(withTitle: "应用并永久清理")
+            alert.addButton(withTitle: "应用并永久清理").hasDestructiveAction = true
             guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn,
                   window.isVisible else { return false }
             guard RetentionPolicy.removals(in: store.records, limits: limits, now: .now) == ids

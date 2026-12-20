@@ -8,7 +8,6 @@ struct RecordDetailView: View {
     let controller: AppController
     let origin: OperationOrigin
     var inputHost: (any NoteDetailHost)? = nil
-    @State private var confirmPermanentDelete = false
     @State private var noteEditor = NoteEditorController()
     @Environment(\.workspaceTheme) private var theme
 
@@ -20,7 +19,7 @@ struct RecordDetailView: View {
                 Spacer()
                 if record.deletedAt != nil {
                     Button { controller.store.restore(record) } label: { HStack { FoldIcon("arrow.uturn.backward"); Text("恢复") } }
-                    Button(role: .destructive) { confirmPermanentDelete = true } label: { FoldIcon("trash.slash") }
+                    Button(role: .destructive) { (inputHost as? NativeLibraryController)?.delete([record.id]) } label: { FoldIcon("trash.slash") }
                         .help("彻底删除").accessibilityLabel("彻底删除")
                 } else {
                     if record.kind == .note {
@@ -98,8 +97,8 @@ struct RecordDetailView: View {
                 }
                 if record.kind == .note || record.kind == .text { Text("\(record.body.count) 字") }
                 if record.deletedAt == nil && record.kind != .note {
-                    let copied = controller.copiedRecordID == record.id
-                    Button { _ = controller.copy(record) } label: {
+                    let copied = controller.copiedRecordID == record.id && controller.copyOrigin == origin
+                    Button { _ = controller.copy(record, origin: origin) } label: {
                         HStack {
                             FoldIcon(copied ? "checkmark" : "doc.on.doc").foregroundStyle(theme.highlight)
                             Text(copied ? "已复制" : "复制")
@@ -109,9 +108,6 @@ struct RecordDetailView: View {
             }.font(.system(size: 12)).foregroundStyle(theme.muted).padding(.horizontal, 20).padding(.vertical, 12)
         }
         .background(theme.canvas)
-        .confirmationDialog("彻底删除？此操作无法恢复。", isPresented: $confirmPermanentDelete, titleVisibility: .visible) {
-            Button("彻底删除", role: .destructive) { controller.store.permanentlyDeleteTrashed([record.id]) }
-        }
     }
 
     @ViewBuilder private var detailContent: some View {
@@ -157,7 +153,7 @@ struct RecordDetailView: View {
                         }
                         HStack(spacing: 16) {
                             Button("Finder 定位") { controller.revealFile(record) }
-                            Button("复制路径") { _ = controller.copy(record, pathsOnly: true) }
+                            Button("复制路径") { _ = controller.copy(record, pathsOnly: true, origin: origin) }
                         }.buttonStyle(.link).font(.caption)
                     }
                 }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
@@ -188,7 +184,7 @@ struct RecordDetailView: View {
                 Label { Text("找不到文件或暂时无法访问") } icon: { FoldIcon("exclamationmark.circle") }.font(.caption).foregroundStyle(.orange)
             }
             if record.deletedAt == nil {
-                Button(available ? "更改关联…" : "重新定位…") { controller.relocate(record, reference: reference) }
+                Button(available ? "更改关联…" : "重新定位…") { controller.relocate(record, reference: reference, origin: origin) }
                     .buttonStyle(.link).font(.caption)
             }
         }
@@ -508,26 +504,29 @@ final class NoteTextView: NSTextView {
 
     func commitDocument() {
         guard !documentLoadFailed, record.deletedAt == nil else { return }
+        let surface = LibraryNotice.Surface.note(window, id: record.id, origin: origin)
         hasPendingEdit = true
         guard !hasMarkedText() else { return }
         let document: NoteDocument
         do { document = try NoteDocument(attributedString: content) }
         catch {
-            store.notify(error.localizedDescription, action: .retrySave)
+            store.notify(error.localizedDescription, action: .retrySave, surface: surface, recordID: record.id)
             return
         }
         if let base = noteCoordinator?.lastSignature, base != RichNoteEditor.Signature(record) {
             do {
-                try store.saveQuickConflict(record, title: record.displayTitle, document: document, origin: origin)
+                try store.saveQuickConflict(record, title: record.displayTitle, document: document, origin: origin, surface: surface)
                 hasPendingEdit = false
+                store.clearDraftFailure(on: surface, recordID: record.id)
                 noteCoordinator?.load(self)
             } catch {
-                store.notify(error.localizedDescription, action: .retrySave)
+                store.notify(error.localizedDescription, action: .retrySave, surface: surface, recordID: record.id)
             }
             return
         }
-        if store.updateNote(record, document: document) {
+        if store.updateNote(record, document: document, surface: surface) {
             hasPendingEdit = false
+            store.clearDraftFailure(on: surface, recordID: record.id)
             noteCoordinator?.lastSignature = RichNoteEditor.Signature(record)
         }
     }

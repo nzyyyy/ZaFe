@@ -49,8 +49,13 @@ struct NoteEditorWindowContent: View {
     }
 
     var body: some View {
-        RecordDetailView(record: record, controller: controller, origin: .manager, inputHost: host)
-            .alert("确认删除所选记录？", isPresented: Binding(
+        VStack(spacing: 0) {
+            RecordDetailView(record: record, controller: controller, origin: .manager, inputHost: host)
+            if let notice = controller.store.notice(for: .editor(record.id)) {
+                WorkspaceFeedback(controller: controller, notice: notice).padding(6)
+            }
+        }.workspaceTheme(controller.settings.workspaceTheme)
+            .alert(controller.pendingDeletion?.title ?? "删除记录？", isPresented: Binding(
                 get: { showsDeletion },
                 set: { if !$0, showsDeletion { controller.pendingDeletion = nil } }
             ), presenting: controller.pendingDeletion) { request in

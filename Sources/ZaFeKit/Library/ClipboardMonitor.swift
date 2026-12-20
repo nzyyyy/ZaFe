@@ -68,13 +68,9 @@ final class ClipboardMonitor {
 
     func resumeByUser() {
         updateAccessState()
-        if state == .denied {
-            store.notify("剪贴板访问已被系统拒绝，请在系统设置中允许后重试。", level: .warning)
-            return
-        }
+        guard state != .denied else { return }
         captureCurrent()
         updateAccessState()
-        if state == .needsConsent { store.notify("后台记录需要在系统设置中允许始终读取剪贴板。", level: .warning) }
         tracker = ClipboardChangeTracker(initialCount: pasteboard.changeCount)
     }
 

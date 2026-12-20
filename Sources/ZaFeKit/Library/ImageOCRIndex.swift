@@ -181,9 +181,6 @@ final class ImageOCRIndex {
                       let current = store.records.first(where: { $0.id == job.id && $0.deletedAt == nil }),
                       current.fingerprint == fingerprint, store.imageURL(for: current) == url else { return }
                 store.saveOCR(current, result: output?.0, layout: output?.1, missing: missing)
-                if job.source == .manual, output?.0.text.isEmpty == true {
-                    store.notify("未识别到文字", level: .warning)
-                }
             }
             return
         }

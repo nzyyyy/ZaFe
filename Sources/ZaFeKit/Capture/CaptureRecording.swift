@@ -276,6 +276,7 @@ final class CaptureRecording {
         bar.onMicrophone = { [weak self] value in
             guard let self, phase == .ready else { return }
             microphone = value
+            if !value && AVCaptureDevice.authorizationStatus(for: .audio) == .denied { message = nil }
         }
         bar.onShowMouseClicks = { [weak self] value in
             guard let self, phase == .ready else { return }
@@ -337,6 +338,20 @@ final class CaptureRecording {
         [panel, outline].compactMap { $0?.windowNumber }
     }
 
+    @ObservationIgnored private var screenshotHint: Task<Void, Never>?
+
+    func explainScreenshotUnavailable() {
+        guard message == nil || screenshotHint != nil else { return }
+        screenshotHint?.cancel()
+        let hint = phase == .ready ? "请先关闭录屏准备窗口再截图" : "录屏结束后可截图"
+        message = hint
+        screenshotHint = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            if self?.message == hint { self?.message = nil }
+            self?.screenshotHint = nil
+        }
+    }
+
     func start() {
         guard phase == .ready else { return }
         panel?.makeFirstResponder(nil)
@@ -347,7 +362,7 @@ final class CaptureRecording {
             do {
                 if microphone {
                     let allowed = await AVCaptureDevice.requestAccess(for: .audio)
-                    guard allowed else { throw CaptureFailure.recording("麦克风访问未获允许。可关闭麦克风继续录制。") }
+                    guard allowed else { throw CaptureFailure.recording("麦克风未获授权。请取消勾选麦克风继续，或在系统设置中允许访问。") }
                 }
                 try Task.checkCancellation()
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)

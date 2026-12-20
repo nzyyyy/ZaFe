@@ -117,18 +117,17 @@ struct TranslationModelEditor: View {
     let configuration: ModelTranslationConfiguration
     let isNew: Bool
     let save: (ModelTranslationConfiguration, String) throws -> Void
-    let delete: () throws -> Void
+    let delete: () -> Void
     let cancelNew: () -> Void
     let changed: (Bool) -> Void
     @State private var draft: ModelTranslationConfiguration
     @State private var key = ""
     @State private var error: String?
     @State private var saved = false
-    @State private var confirmsDeletion = false
 
     init(configuration: ModelTranslationConfiguration, isNew: Bool,
          save: @escaping (ModelTranslationConfiguration, String) throws -> Void,
-         delete: @escaping () throws -> Void, cancelNew: @escaping () -> Void, changed: @escaping (Bool) -> Void) {
+         delete: @escaping () -> Void, cancelNew: @escaping () -> Void, changed: @escaping (Bool) -> Void) {
         self.changed = changed
         self.configuration = configuration
         self.isNew = isNew
@@ -175,7 +174,7 @@ struct TranslationModelEditor: View {
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
                 HStack {
                     if !isNew {
-                        Button("删除…", role: .destructive) { confirmsDeletion = true }
+                        Button("删除…", role: .destructive, action: delete)
                     }
                     Spacer()
                     if saved { Label { Text("已保存") } icon: { FoldIcon("checkmark.circle") }.foregroundStyle(.secondary) }
@@ -199,10 +198,6 @@ struct TranslationModelEditor: View {
         }
         .onChange(of: draft) { error = nil; saved = false; changed(draft != configuration || !key.isEmpty) }
         .onChange(of: key) { changed(draft != configuration || !key.isEmpty); if !key.isEmpty { error = nil; saved = false } }
-        .alert("删除「\(configuration.title)」？", isPresented: $confirmsDeletion) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { perform(delete) }
-        }
     }
 
     private func perform(_ action: () throws -> Void) {

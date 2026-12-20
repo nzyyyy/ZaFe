@@ -32,9 +32,18 @@ extension CaptureTools {
     }
 
     func confirmQuit() -> Bool {
-        guard recorder?.hasUnsavedWork == true || playbacks.values.contains(where: { $0.lastExport == nil || $0.exporting }) else {
-            return true
-        }
-        return RecordingPlayback.confirmDiscard()
+        var reasons: [String] = []
+        if recorder?.hasUnsavedWork == true { reasons.append("当前录屏将中止。") }
+        let exporting = playbacks.values.filter(\.exporting).count
+        let unsaved = playbacks.values.filter { $0.lastExport == nil }.count
+        if exporting > 0 { reasons.append("\(exporting) 个导出任务将中断。") }
+        if unsaved > 0 { reasons.append("\(unsaved) 段未导出的录屏将丢失，无法恢复。") }
+        guard !reasons.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.messageText = "仍有录屏工作未完成，退出 ZaFe？"
+        alert.informativeText = reasons.joined(separator: "\n")
+        alert.addButton(withTitle: "取消退出")
+        alert.addButton(withTitle: "放弃并退出").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }

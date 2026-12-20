@@ -113,7 +113,10 @@ struct LibraryQuickPanelTests {
         controller.translation.requestSelectionAccess = { requested = true; return false }
         controller.performShortcut(.translateSelection)
         #expect(requested)
-        #expect(!panel.isVisible)
+        #expect(panel.isVisible)
+        #expect(controller.translation.issue == .selectionDenied)
+        #expect(controller.translation.model.origin == .input)
+        #expect(pasteboard.string(forType: .string) == "Original text")
         #expect(controller.translation.model.text == "Original text")
     }
 

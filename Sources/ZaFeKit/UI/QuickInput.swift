@@ -48,6 +48,7 @@ extension NoteDetailHost {
     var controller: AppController { get }
     var searchField: QuickInput.Field? { get set }
     var searchFocused: Bool { get set }
+    var searchTooLong: Bool { get }
     var currentQuery: String { get }
     func performSearch(_ query: String)
 }
@@ -130,20 +131,22 @@ struct QuickInput: NSViewRepresentable {
             let value = stringValue
             let store = controller.store
             if let note {
+                let surface = LibraryNotice.Surface.note(window, id: note.id, origin: origin)
                 guard note.deletedAt == nil, value.utf8.count <= 10_000 else {
-                    store.notify("便签标题无法保存，请检查长度或记录状态。", action: .retrySave)
+                    store.notify("便签标题无法保存，请检查长度或记录状态。", action: .retrySave, surface: surface, recordID: note.id)
                     return false
                 }
                 if base != note.title && value != note.title {
                     do {
                         let document = try note.noteDocumentData.map(NoteDocument.decode) ?? NoteDocument(blocks: [.text(note.body)])
-                        try store.saveQuickConflict(note, title: value, document: document, origin: origin)
+                        try store.saveQuickConflict(note, title: value, document: document, origin: origin, surface: surface)
                         stringValue = note.title
                     } catch {
-                        store.notify(error.localizedDescription, action: .retrySave)
+                        store.notify(error.localizedDescription, action: .retrySave, surface: surface, recordID: note.id)
                         return false
                     }
-                } else if value != note.title { store.updateNote(note, title: value) }
+                } else if value != note.title { store.updateNote(note, title: value, surface: surface) }
+                store.clearDraftFailure(on: surface, recordID: note.id)
             } else {
                 onSearch(value)
                 let current = getSearchValue()

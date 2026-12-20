@@ -10,8 +10,8 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     private let retryButton = NSButton()
     let footerModel = CaptureOCRFooterModel()
     private let recognize: (CGImage) async throws -> CaptureOCRResult
-    private let copyText: (String) -> Void
-    private let favoriteText: (String) -> Void
+    private let copyText: (String) throws -> Void
+    private let favoriteText: (String) throws -> Void
     private var snapshot: CGImage?
     private var task: Task<Void, Never>?
     private var requestID: UUID?
@@ -36,7 +36,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     }
 
     init(recognize: @escaping (CGImage) async throws -> CaptureOCRResult = CaptureOCR.recognize,
-         copyText: @escaping (String) -> Void, favoriteText: @escaping (String) -> Void) {
+         copyText: @escaping (String) throws -> Void, favoriteText: @escaping (String) throws -> Void) {
         self.recognize = recognize
         self.copyText = copyText
         self.favoriteText = favoriteText
@@ -198,6 +198,7 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     }
 
     private func update(result: CaptureOCRResult?, status: String, canRetry: Bool = false) {
+        footerModel.resetFeedback()
         imageView.result = result
         textView.string = result?.text ?? ""
         select(NSRange(location: 0, length: 0))
@@ -248,11 +249,11 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     }
 
     @objc func copySelection() {
-        if let text = imageView.result?.text(in: textView.selectedRange()) { copyText(text) }
+        if let text = imageView.result?.text(in: textView.selectedRange()) { footerModel.perform(.selection) { try copyText(text) } }
     }
 
     @objc func copyAll() {
-        if let result = imageView.result { copyText(result.text) }
+        if let result = imageView.result { footerModel.perform(.all) { try copyText(result.text) } }
     }
 
     private func copyCurrent() {
@@ -263,8 +264,8 @@ final class CaptureOCRWindow: NSWindow, NSWindowDelegate, NSTextViewDelegate {
     @objc private func favorite() {
         guard let result = imageView.result else { return }
         let selection = textView.selectedRange()
-        if selection.length == 0 { favoriteText(result.text) }
-        else if let text = result.text(in: selection) { favoriteText(text) }
+        guard let text = selection.length == 0 ? result.text : result.text(in: selection) else { return }
+        footerModel.perform(.favorite) { try favoriteText(text) }
     }
 
     @objc private func retry() {
@@ -302,6 +303,31 @@ final class CaptureOCRFooterModel {
     var lineCount = 0
     var hasSelection = false
     var statusText = "识别未完成"
+    enum Action { case selection, all, favorite }
+    var completed: Action?
+    var failure: String?
+    @ObservationIgnored private var reset: Task<Void, Never>?
+
+    func resetFeedback() {
+        reset?.cancel()
+        failure = nil
+        completed = nil
+    }
+
+    func perform(_ action: Action, work: () throws -> Void) {
+        resetFeedback()
+        do {
+            try work()
+            completed = action
+            reset = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+                self?.completed = nil
+            }
+        } catch {
+            failure = (action == .favorite ? "收藏失败" : "复制失败") + "，请重试。" + error.localizedDescription
+            AccessibilityNotification.Announcement(failure ?? "").post()
+        }
+    }
     @ObservationIgnored var onCopySelection: (() -> Void)?
     @ObservationIgnored var onCopyAll: (() -> Void)?
     @ObservationIgnored var onFavorite: (() -> Void)?
@@ -313,27 +339,28 @@ private struct CaptureOCRFooterView: View {
     var body: some View {
         let theme = model.theme
         HStack(spacing: 9) {
-            Text(model.statusText)
+            Text(model.failure ?? model.statusText)
                 .font(.system(size: 11))
-                .foregroundStyle(theme.muted)
-                .lineLimit(1)
+                .foregroundStyle(model.failure == nil ? theme.muted : theme.dangerColor)
+                .lineLimit(2)
                 .truncationMode(.tail)
-                .accessibilityLabel(model.statusText)
+                .accessibilityLabel(model.failure ?? model.statusText)
+                .help(model.failure ?? model.statusText)
             Spacer(minLength: 0)
-            Button("复制所选") { model.onCopySelection?() }
+            Button(model.completed == .selection ? "已复制 ✓" : "复制所选") { model.onCopySelection?() }
                 .buttonStyle(CaptureControlButtonStyle())
                 .disabled(!model.hasSelection)
                 .accessibilityLabel("复制所选")
-            Button("复制全文") { model.onCopyAll?() }
+            Button(model.completed == .all ? "已复制 ✓" : "复制全文") { model.onCopyAll?() }
                 .buttonStyle(CaptureControlButtonStyle(prominent: true))
                 .disabled(model.lineCount == 0)
                 .accessibilityLabel("复制全文")
             Button { model.onFavorite?() } label: {
-                FoldIcon("star")
+                FoldIcon(model.completed == .favorite ? "checkmark" : "star")
             }
             .buttonStyle(CaptureControlButtonStyle(kind: .icon))
             .disabled(model.lineCount == 0)
-            .accessibilityLabel("收藏")
+            .accessibilityLabel("收藏").help("收藏所选文字或全文")
         }
         .padding(.horizontal, 13)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

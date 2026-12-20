@@ -15,20 +15,15 @@ final class RecordActionService {
 
     @discardableResult
     func copy(_ record: LibraryRecord, pathsOnly: Bool = false) -> Bool {
-        store.clearNotice()
-        guard clipboard.copy(record, pathsOnly: pathsOnly) else { return false }
-        if store.notice?.level != .warning {
-            store.notify(pathsOnly ? "已复制路径" : "已复制", level: .success)
-        }
-        return true
+        clipboard.copy(record, pathsOnly: pathsOnly)
     }
 
     func copyTextWithoutHistory(_ text: String) throws {
         try clipboard.copyTextWithoutHistory(text)
     }
 
-    func addFiles(_ urls: [URL]) -> LibraryRecord? {
-        store.addFiles(urls)
+    func addFiles(_ urls: [URL], surface: LibraryNotice.Surface = .library) -> LibraryRecord? {
+        store.addFiles(urls, surface: surface)
     }
 
     func relocate(_ record: LibraryRecord, referenceID: UUID, to url: URL) {

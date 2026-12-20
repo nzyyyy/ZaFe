@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NativeSettingsView: View {
     let model: NativeSettingsController
+    @State private var confirmingBackfill = false
     private var controller: AppController { model.controller }
     private var theme: WorkspaceTheme { controller.settings.workspaceTheme }
     @Environment(\.colorScheme) private var scheme
@@ -12,7 +13,6 @@ struct NativeSettingsView: View {
     }
 
     private var dangerColor: Color { theme.dangerColor }
-    private var successColor: Color { Color(nsColor: theme.color(0x236448, 0x99d8ad)) }
     private var groupRadius: CGFloat { 12 }
     private var groupBorderWidth: CGFloat { 1 }
     private var groupBorderColor: Color { style.line }
@@ -43,7 +43,14 @@ struct NativeSettingsView: View {
                     .background(theme.canvas, in: RoundedRectangle(cornerRadius: 15))
                     .padding([.vertical, .trailing], 7)
             }
-            if let notice = controller.store.notice { noticeBar(notice) }
+            if let notice = controller.store.notice(for: .settings), notice.level != .success {
+                WorkspaceFeedback(controller: controller, notice: notice).padding(6)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let notice = controller.store.toast(for: .settings) {
+                WorkspaceFeedback(controller: controller, notice: notice).padding(.bottom, 12)
+            }
         }
         .font(.system(size: 13))
         .foregroundStyle(style.ink)
@@ -92,6 +99,7 @@ struct NativeSettingsView: View {
             VStack(spacing: 0) {
                 breadcrumb
                 if let editor = model.editor {
+                    pageError.padding(.horizontal, 21)
                     editorView(editor)
                 } else {
                     pageScroll
@@ -111,7 +119,7 @@ struct NativeSettingsView: View {
                 FoldIcon("chevron.left")
             }
             .buttonStyle(SettingsButtonStyle(iconOnly: true))
-            .accessibilityLabel("返回上一级")
+            .accessibilityLabel("返回上一级").help("返回上一级")
             ForEach(Array(path.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Text("/").foregroundStyle(style.muted) }
                 if index == path.count - 1 {
@@ -133,6 +141,17 @@ struct NativeSettingsView: View {
         .padding(.top, 8)
     }
 
+    @ViewBuilder private var pageError: some View {
+        if let error = model.errorMessage {
+            Text(error)
+                .font(.system(size: 12))
+                .foregroundStyle(dangerColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 10)
+                .accessibilityLabel(error)
+        }
+    }
+
     private var pageScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -141,14 +160,7 @@ struct NativeSettingsView: View {
                         .font(pageTitleFont)
                         .padding(.bottom, 10)
                 }
-                if let error = model.errorMessage {
-                    Text(error)
-                        .font(.system(size: 12))
-                        .foregroundStyle(dangerColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.bottom, 10)
-                        .accessibilityLabel(error)
-                }
+                pageError
                 pageContent
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -159,28 +171,6 @@ struct NativeSettingsView: View {
     }
 
     private var pageTitleFont: Font { theme.titleFont(26) }
-
-    private func noticeBar(_ notice: LibraryNotice) -> some View {
-        HStack(spacing: 9) {
-            Text(notice.message)
-                .font(.system(size: 11))
-                .foregroundStyle(notice.level == .success ? successColor : dangerColor)
-                .lineLimit(2)
-                .help(notice.message)
-            Spacer(minLength: 0)
-            Button {
-                if controller.store.notice?.id == notice.id { controller.store.clearNotice() }
-            } label: { FoldIcon("xmark", size: 14) }.accessibilityLabel("关闭提示")
-            .buttonStyle(.plain)
-            .foregroundStyle(style.muted)
-            .accessibilityLabel("关闭提示")
-        }
-        .padding(.horizontal, 13)
-        .frame(minHeight: 34)
-        .background(theme.surface)
-        .overlay(alignment: .top) { Rectangle().fill(style.line).frame(height: 1) }
-        .accessibilityElement(children: .contain)
-    }
 
     // MARK: - Pages
 
@@ -273,10 +263,25 @@ struct NativeSettingsView: View {
                     .disabled(!stats.paused && stats.pending == 0)
             }
             HStack(spacing: 6) {
-                Button("补识别历史图片") { model.requestBackfillImages(failed: false) }
+                Button("补识别历史图片…") { confirmingBackfill = true }
                     .buttonStyle(SettingsButtonStyle())
                     .disabled(stats.missing == 0)
-                Button("重试失败项") { model.requestBackfillImages(failed: true) }
+                    .popover(isPresented: $confirmingBackfill) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("在本机识别 \(stats.missing) 张图片？").font(theme.titleFont(15))
+                            Text("跳过已在队列中的图片。识别文字随图片保存在本机。").font(.system(size: 13))
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Button("取消") { confirmingBackfill = false }.keyboardShortcut(.cancelAction)
+                                Spacer()
+                                Button("开始识别") {
+                                    confirmingBackfill = false
+                                    model.backfillImages(failed: false)
+                                }.buttonStyle(SettingsButtonStyle(prominent: true)).disabled(stats.missing == 0)
+                            }
+                        }.padding(16).frame(width: 268).workspaceTheme(theme)
+                    }
+                Button("重试失败项") { model.backfillImages(failed: true) }
                     .buttonStyle(SettingsButtonStyle())
                     .disabled(stats.failed == 0)
                 Button("关闭并清除索引…") { model.requestClearImageIndex() }
@@ -610,7 +615,7 @@ struct NativeSettingsView: View {
                     configuration: configuration,
                     isNew: false,
                     save: { draft, key in try model.saveModel(draft, key: key) },
-                    delete: { try model.deleteModelFromEditor(configuration.id) },
+                    delete: { model.requestDeleteModel(id) },
                     cancelNew: { model.finishEditing() },
                     changed: { model.editorChanged($0) }
                 )
@@ -723,12 +728,16 @@ struct NativeSettingsView: View {
 
     private func shortcutControl(_ action: HotKeyAction) -> some View {
         let label = model.recordingAction == action ? "请按快捷键…" : controller.settings.shortcut(for: action).label
-        return Button(label) {
-            model.beginRecording(action)
+        return VStack(alignment: .trailing, spacing: 4) {
+            Button(label) { model.beginRecording(action) }
+                .font(.system(size: 12, design: .monospaced))
+                .buttonStyle(SettingsButtonStyle())
+                .accessibilityLabel("录制\(action.title)快捷键，当前 \(label)")
+            if let conflict = model.shortcutError, conflict.action == action {
+                Text(conflict.message).font(.caption).foregroundStyle(theme.dangerColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .font(.system(size: 12, design: .monospaced))
-        .buttonStyle(SettingsButtonStyle())
-        .accessibilityLabel("录制\(action.title)快捷键，当前 \(label)")
     }
 
     private func chip(_ text: String) -> some View {

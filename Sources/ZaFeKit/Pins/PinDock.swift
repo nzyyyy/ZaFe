@@ -146,6 +146,14 @@ final class PinDockTab: NSPanel {
         }
     }
 
+    func updateHint(stacking: Bool) {
+        button.image = FoldIcon.image(stacking ? "square.stack.3d.up" : edge.arrow, size: 15)
+        let label = stacking ? "松开堆叠" : "松开停靠"
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        button.layer?.backgroundColor = (stacking ? NSColor.systemGreen : NSColor.systemBlue).cgColor
+    }
+
     func cancelRetraction() {
         retraction?.cancel()
         retraction = nil
@@ -292,7 +300,7 @@ final class DockDrag {
             hint?.orderOut(nil)
             hint = PinDockTab(edge: edge, frame: frame, title: "松开停靠", hint: true)
         }
-        hint?.contentView?.layer?.backgroundColor = (stack == nil ? NSColor.systemBlue : .systemGreen).cgColor
+        hint?.updateHint(stacking: stack != nil)
         hint?.setFrame(frame, display: true)
         if hint?.isVisible != true { hint?.orderFrontRegardless() }
     }

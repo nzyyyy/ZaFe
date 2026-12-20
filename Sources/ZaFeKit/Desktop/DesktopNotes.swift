@@ -353,6 +353,9 @@ private struct DesktopNoteView: View {
             .frame(height: DesktopNotePanel.headerHeight)
             .background(tint.color.opacity(0.16))
             if !collapsed {
+                if let notice = controller.store.notice(for: .desktop(record.id)) {
+                    WorkspaceFeedback(controller: controller, notice: notice).padding(5)
+                }
                 WorkspaceDivider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {

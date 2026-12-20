@@ -5,6 +5,33 @@ import Testing
 
 @MainActor
 struct NativeQuickPanelTests {
+    @Test func copyingDoesNotDismissAnotherWindowsSaveError() throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let record = try env.store.capture(.text("隔离复制"))
+        env.store.notify("未保存", action: .retrySave, surface: .library)
+        let failure = try #require(env.store.notice(for: .library))
+        env.controller.copyQuickRecord(record)
+        env.store.notify("已导出", level: .success, surface: .library)
+        #expect(env.store.notice(for: .library) == failure)
+        #expect(env.store.toast(for: .library)?.message == "已导出")
+        #expect(env.store.notice(for: .quick) == nil)
+        env.store.notify("输入过长", surface: .quick)
+        env.store.clearNotice(failure)
+        #expect(env.store.notice(for: .quick)?.message == "输入过长")
+        #expect(env.store.notice(for: .settings) == nil)
+    }
+
+    @Test func copyTrackingFollowsRowWidth() {
+        let target = QuickRowTarget.Target()
+        for width: CGFloat in [320, 490, 720] {
+            target.setFrameSize(NSSize(width: width, height: 48))
+            target.updateTrackingAreas()
+            let areas = target.trackingAreas.filter { $0.owner === target }
+            #expect(areas.map(\.rect) == [CGRect(x: width - 57, y: 9, width: 46, height: 30)])
+        }
+    }
+
     @Test func shortcutSearchBackAndCopy() async throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }
@@ -35,17 +62,28 @@ struct NativeQuickPanelTests {
         try await Task.sleep(for: .milliseconds(80))
         let row = try #require(host.rows.dropFirst(9).first)
         try #require(host.listScroll === list)
-        func click(_ x: CGFloat) throws {
+        func click(_ x: CGFloat, atCopyEdge: Bool = false) throws {
             let point = list.contentView.convert(NSPoint(x: x, y: 9 * stride + rowHeight / 2), to: nil)
             let view = try #require(panel.contentView)
             let target = try #require(view.hitTest(point) as? QuickRowTarget.Target)
+            // Exercise the added 6 pt on the left of the time label.
+            let location = atCopyEdge
+                ? target.convert(NSPoint(x: target.bounds.maxX - 54, y: target.bounds.midY), to: nil)
+                : point
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                let event = try #require(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                     timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-                if type == .leftMouseDown { target.mouseDown(with: event) } else { target.mouseUp(with: event) }
+                if type == .leftMouseDown {
+                    target.mouseDown(with: event)
+                    #expect(target.row.copyPressed == atCopyEdge)
+                } else {
+                    target.mouseUp(with: event)
+                    #expect(!target.row.copyPressed)
+                }
             }
         }
-        try click(list.contentView.bounds.width - 35)
+        try click(list.contentView.bounds.width - 35, atCopyEdge: true)
+        #expect(c.copiedRecordID == row.id)
         #expect(env.pasteboard.string(forType: .string) == row.body)
         #expect(c.quickDetail == nil)
         try click(60)

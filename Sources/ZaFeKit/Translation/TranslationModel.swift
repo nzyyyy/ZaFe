@@ -213,6 +213,7 @@ final class TranslationModel {
     private(set) var focusOnOpen = false
     private(set) var detectedSource: Locale.Language?
     private(set) var runs: [TranslationRun] = []
+    @ObservationIgnored private var copyTimers: [TranslationEngineID: Task<Void, Never>] = [:]
     private(set) var copiedEngines: Set<TranslationEngineID> = []
     private(set) var copyErrors: [TranslationEngineID: String] = [:]
     @ObservationIgnored private var preferences = TranslationLanguages.systemPreferences()
@@ -292,6 +293,12 @@ final class TranslationModel {
         do {
             try write(output.text)
             copiedEngines.insert(engine)
+            copyTimers[engine]?.cancel()
+            copyTimers[engine] = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+                self?.copiedEngines.remove(engine)
+                self?.copyTimers[engine] = nil
+            }
             copyErrors[engine] = nil
         } catch {
             copiedEngines.remove(engine)

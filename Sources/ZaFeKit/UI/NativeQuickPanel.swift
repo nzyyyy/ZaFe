@@ -21,6 +21,7 @@ final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSea
     var isPresented: Bool { panel.isVisible }
     var isEditingText: Bool { false } // AppController checks the native first responder.
     var searchFocused = false
+    var searchTooLong = false
     @ObservationIgnored weak var searchField: QuickInput.Field?
     @ObservationIgnored weak var titleField: QuickInput.Field?
     @ObservationIgnored weak var editor: NoteTextView?
@@ -136,7 +137,8 @@ final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSea
     func performSearch(_ query: String) { search(query) }
 
     func search(_ query: String) {
-        guard query.utf8.count <= 2_000 else { controller.store.notify("搜索内容过长"); return }
+        searchTooLong = query.utf8.count > 2_000
+        guard !searchTooLong else { return }
         controller.quickQuery = query
         keyboardID = nil
         controller.quickSelection = nil
@@ -175,7 +177,7 @@ struct NativeQuickPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius))
         .workspaceTheme(theme)
         .ignoresSafeArea()
-        .alert("确认删除所选记录？", isPresented: Binding(
+        .alert(controller.pendingDeletion?.title ?? "删除记录？", isPresented: Binding(
             get: { controller.pendingDeletion?.origin == .quickPanel },
             set: { if !$0, controller.pendingDeletion?.origin == .quickPanel { controller.pendingDeletion = nil } }
         ), presenting: controller.pendingDeletion) { request in
@@ -238,33 +240,17 @@ struct NativeQuickPanel: View {
     }
 
     @ViewBuilder private var feedback: some View {
-        if controller.clipboard.state != .running {
-            HStack {
-                Text("剪贴板记录已暂停")
-                if controller.clipboard.state == .denied {
-                    Button("打开系统设置", action: ClipboardMonitor.openClipboardSettings)
-                } else {
-                    Button("恢复记录", action: controller.clipboard.resumeByUser)
-                }
-            }.padding(5)
-        }
-        if let notice = controller.store.notice {
-            HStack {
-                Text(notice.message).lineLimit(2).help(notice.message)
-                Spacer()
-                if let action = notice.action {
-                    Button(action == .retrySave ? "重试保存" : "重新定位") { model.retry(notice) }
-                }
-                Button {
-                    if controller.store.notice?.id == notice.id { controller.store.clearNotice() }
-                } label: { FoldIcon("xmark", size: 14) }.accessibilityLabel("关闭提示")
-            }.font(.caption).padding(8).background(style.control)
+        if controller.clipboard.state != .running { ClipboardStatus(clipboard: controller.clipboard) }
+        if let notice = controller.store.notice(for: .quick), notice.level != .success {
+            WorkspaceFeedback(controller: controller, notice: notice).padding(6)
         }
     }
 
     private var footer: some View {
         HStack(spacing: 12) {
-            if controller.quickDetail == nil {
+            if let notice = controller.store.toast(for: .quick) {
+                WorkspaceFeedback(controller: controller, notice: notice)
+            } else if controller.quickDetail == nil {
                 ViewThatFits(in: .horizontal) {
                     Text("↑ ↓  选择　 ↵  查看详情　 ⌘ C  复制")
                     Text("\(model.rows.count) 条记录")
@@ -291,22 +277,27 @@ private struct NativeQuickRow: View {
     let style: WorkspacePanelStyle
     @State private var thumbnail: CGImage?
     @State private var copyHover = false
+    @State private var copyPressed = false
 
     var body: some View {
         let controller = model.controller
         let hit = record.kind == .image ? ImageOCRHit.make(record, query: controller.quickQuery, selected: false, index: 0) : nil
         style.recordRow(record, summary: controller.store.listSummary(for: record), hit: hit,
                         selected: model.keyboardID == record.id, hovered: model.hovered == record.id,
-                        copyHovered: copyHover, copied: controller.copiedRecordID == record.id, thumbnail: thumbnail, onCopyHover: { copyHover = $0 })
-            .overlay(QuickRowTarget(model: model, id: record.id, inset: 11))
+                        copyHovered: copyHover || copyPressed, copyPressed: copyPressed,
+                        copied: controller.copiedRecordID == record.id && controller.copyOrigin == .quickPanel, thumbnail: thumbnail)
+            .overlay(QuickRowTarget(model: model, id: record.id, copyHover: $copyHover, copyPressed: $copyPressed))
             .onHover { inside in
                 if inside { model.hovered = record.id }
-                else if model.hovered == record.id { model.hovered = nil }
+                else {
+                    copyHover = false
+                    if model.hovered == record.id { model.hovered = nil }
+                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { model.open(record.id) }
-            .accessibilityAction(named: "复制") { model.copy(record.id) }
+            .accessibilityAction(named: record.kind == .note ? "复制正文" : "复制") { model.copy(record.id) }
             .task(id: record.imageName) {
                 thumbnail = nil
                 guard let name = record.imageName, let url = controller.store.imageURL(for: record) else { return }

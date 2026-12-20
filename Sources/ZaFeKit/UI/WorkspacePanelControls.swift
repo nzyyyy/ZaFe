@@ -33,6 +33,10 @@ extension WorkspacePanelStyle {
                            getSearchValue: { [weak host] in host?.currentQuery ?? "" },
                            onSearch: { [weak host] query in host?.performSearch(query) },
                            onField: { [weak host] field in host?.searchField = field })
+                if host.searchTooLong {
+                    Text("内容过长，请缩短").font(.caption).foregroundStyle(theme.dangerColor)
+                        .fixedSize().accessibilityLabel("搜索内容过长，请缩短")
+                }
                 if !query.wrappedValue.isEmpty {
                     Button { query.wrappedValue = "" } label: { FoldIcon("xmark", size: 14) }
                         .buttonStyle(.plain).accessibilityLabel("清空搜索")
@@ -103,8 +107,10 @@ extension WorkspacePanelStyle {
     }
 
     func recordRow(_ record: LibraryRecord, summary: String, hit: ImageOCRHit?, selected: Bool, hovered: Bool,
-                   copyHovered: Bool, copied: Bool = false, thumbnail: CGImage? = nil, multi: Bool = false,
-                   onCopyHover: @escaping (Bool) -> Void) -> some View {
+                   copyHovered: Bool, copyPressed: Bool = false, copied: Bool = false,
+                   thumbnail: CGImage? = nil, multi: Bool = false,
+                   onCopyHover: ((Bool) -> Void)? = nil) -> some View {
+        let timeSize = isQuickPanel ? QuickRowTarget.copySize : CGSize(width: 40, height: 30)
         let summaryFont = isQuickPanel ? Font.system(size: 11) : captionFont
         return HStack(spacing: 12) {
             if let thumbnail {
@@ -128,10 +134,19 @@ extension WorkspacePanelStyle {
                 else { Text(LibraryTime.string(for: record.touchedAt)).font(.custom("Menlo", size: 11)) }
             }
             .lineLimit(1).minimumScaleFactor(0.8)
-            .foregroundStyle(muted).frame(width: 40, height: 30)
-            .contentShape(Rectangle()).onHover(perform: onCopyHover)
+            .foregroundStyle(isQuickPanel && (copyHovered || copied) ? accent : muted)
+            .scaleEffect(copyPressed ? 0.92 : 1)
+            .frame(width: timeSize.width, height: timeSize.height)
+            .background {
+                if isQuickPanel && copyHovered {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(accent.opacity(copyPressed ? 0.22 : 0.12))
+                        .frame(width: 30, height: 28)
+                }
+            }
+            .contentShape(Rectangle()).onHover { onCopyHover?($0) }
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, QuickRowTarget.horizontalInset)
         .frame(height: metrics.height)
         .background(selected ? theme.selection : hovered ? ink.opacity(0.055) : .clear)
         .overlay(alignment: .bottomTrailing) {

@@ -56,6 +56,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     var checkedTrashIDs = Set<UUID>()
     var pendingPurge: Set<UUID>?
     var searchFocused = false
+    var searchTooLong = false
     @ObservationIgnored weak var searchField: QuickInput.Field?
     @ObservationIgnored weak var titleField: QuickInput.Field?
     @ObservationIgnored weak var editor: NoteTextView?
@@ -271,7 +272,8 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     func performSearch(_ query: String) { search(query) }
 
     func search(_ query: String) {
-        guard query.utf8.count <= 2_000 else { controller.store.notify("搜索内容过长"); return }
+        searchTooLong = query.utf8.count > 2_000
+        guard !searchTooLong else { return }
         guard controller.finishLibraryDraft(), controller.store.flush() else { return }
         controller.mainQuery = query
         refresh()
@@ -324,12 +326,12 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
 
     func copy(_ id: UUID) {
         guard let record = active(id) else { return }
-        _ = controller.copy(record)
+        controller.copyRecordContents(record, origin: .manager)
     }
 
     func copySelected() {
         guard let id = selectedID, let record = active(id) else { return }
-        _ = controller.copy(record)
+        controller.copyRecordContents(record, origin: .manager)
     }
 
     func toggleFavorite(_ ids: Set<UUID>) {
@@ -394,24 +396,14 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     func bulkDelete() { delete(multiIDs) }
     func bulkRestore() { restore(multiIDs) }
 
-    func retry(_ notice: LibraryNotice) {
-        guard controller.store.notice?.id == notice.id else { return }
-        switch notice.action {
-        case .retrySave:
-            if controller.retryNativeDrafts(), controller.store.notice?.id == notice.id { controller.store.clearNotice() }
-        case let .relocate(id, referenceID):
-            guard let record = active(id), let reference = record.references.first(where: { $0.id == referenceID }) else { return }
-            controller.relocate(record, reference: reference)
-        case nil: break
-        }
-    }
+    func retry(_ notice: LibraryNotice) { controller.handleNotice(notice) }
 
     func perform(_ command: RecordMenu.Command, id: UUID) {
         guard let record = record(id) else { return }
         switch command {
         case .restore: restore([id])
         case .delete: delete([id])
-        case .copy: _ = controller.copy(record)
+        case .copy: controller.copyRecordContents(record, origin: .manager)
         case .preview: controller.preview(record, origin: .manager)
         case .pin:
             do { try controller.pinRecord(record) }
@@ -494,13 +486,13 @@ struct NativeLibraryView: View {
                     .padding([.vertical, .trailing], 7).padding(.leading, visible ? 0 : 7)
                 }
             }
-            if controller.clipboard.state != .running || controller.store.notice != nil { statusBar }
+            statusBar
         }
         .font(.system(size: 13)).foregroundStyle(style.ink)
         .foldShell(theme, glass: controller.settings.liquidGlassEnabled && !reduceTransparency)
         .workspaceTheme(theme)
         .ignoresSafeArea()
-        .alert("确认删除所选记录？", isPresented: Binding(
+        .alert(controller.pendingDeletion?.title ?? "删除记录？", isPresented: Binding(
             get: { controller.pendingDeletion?.origin == .manager },
             set: { if !$0, controller.pendingDeletion?.origin == .manager { controller.pendingDeletion = nil } }
         ), presenting: controller.pendingDeletion) { request in
@@ -539,7 +531,7 @@ struct NativeLibraryView: View {
         // When collapsed the first list control must clear the zoom button.
         .padding(.leading, controller.settings.sidebarVisible ? 16 : 92)
         .padding(.trailing, 16).frame(height: 61)
-        .alert("彻底删除？此操作无法恢复。", isPresented: Binding(
+        .alert("彻底删除 \(model.pendingPurge?.count ?? 0) 条记录？", isPresented: Binding(
             get: { model.pendingPurge != nil },
             set: { if !$0 { model.pendingPurge = nil } }
         )) {
@@ -625,22 +617,25 @@ struct NativeLibraryView: View {
                     .buttonStyle(WorkspaceControlStyle()).accessibilityLabel("筛选").help("筛选")
                     .popover(isPresented: $showScope, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 12) {
+                            Text("筛选记录").font(theme.titleFont(16))
                             Picker("来源", selection: $draftSource) {
                                 Text("全部来源").tag(LibraryOptions.Source.all)
                                 Text("剪贴板").tag(LibraryOptions.Source.clipboard)
                                 Text("手动添加或创建").tag(LibraryOptions.Source.manual)
-                            }
+                            }.pickerStyle(.radioGroup)
+                            WorkspaceDivider()
                             Toggle("仅显示收藏", isOn: $draftFavorites)
                             HStack {
-                                Button("重置") { model.applyScope(.init()); showScope = false }
+                                Button("重置") { draftSource = .all; draftFavorites = false }
                                 Spacer()
-                                Button("完成") {
-                                    model.applyScope(LibraryOptions(source: draftSource, favoritesOnly: draftFavorites))
-                                    showScope = false
-                                }.buttonStyle(.borderedProminent)
+                                Button("应用") {
+                                    if model.applyScope(LibraryOptions(source: draftSource, favoritesOnly: draftFavorites)) {
+                                        showScope = false
+                                    }
+                                }.buttonStyle(WorkspaceControlStyle(primary: true))
                             }
                         }
-                        .padding(12).frame(width: 220).workspaceTheme(theme)
+                        .padding(16).frame(width: 256).tint(theme.accent).workspaceTheme(theme)
                         .background(ScopePopoverFocus())
                     }
                     .onChange(of: showScope) { _, shown in
@@ -668,12 +663,16 @@ struct NativeLibraryView: View {
                 }
             }
             HStack {
-                Text("\(model.rows.count) 条记录\(progress)")
+                if let notice = controller.store.toast(for: .library) {
+                    WorkspaceFeedback(controller: controller, notice: notice)
+                } else {
+                    Text("\(model.rows.count) 条记录\(progress)")
+                }
                 Spacer()
                 if filter == .trash && !model.rows.isEmpty {
                     Toggle("全选", isOn: Binding(get: { model.allTrashChecked }, set: { model.toggleTrashAll($0) }))
                         .toggleStyle(.checkbox)
-                } else { Text("按时间排序") }
+                } else if controller.store.toast(for: .library) == nil { Text("按时间排序") }
             }.font(.system(size: 12)).foregroundStyle(style.muted)
                 .padding(.horizontal, 18).frame(height: 40)
                 .overlay(alignment: .top) { divider.frame(height: 1) }
@@ -811,45 +810,17 @@ struct NativeLibraryView: View {
         .overlay(alignment: .top) { divider }
     }
 
-    private var statusBar: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(style.line).frame(height: 1)
-            HStack(spacing: 9) {
-                let clipboard = controller.clipboard.state
-                if clipboard != .running {
-                    FoldIcon("shield")
-                    Text(clipboard == .needsConsent ? "等待剪贴板授权" : "剪贴板访问被拒绝")
-                    Button(clipboard == .needsConsent ? "开启记录" : "重试") { controller.clipboard.resumeByUser() }
-                        .buttonStyle(WorkspaceControlStyle()).font(.system(size: 11))
-                    Button("系统设置") { ClipboardMonitor.openClipboardSettings() }
-                        .buttonStyle(WorkspaceControlStyle()).font(.system(size: 11))
-                }
-                if let notice = controller.store.notice {
-                    if clipboard != .running { Spacer() }
-                    Text(notice.message)
-                        .foregroundStyle(notice.level == .success ? style.accent : Color(nsColor: .systemRed))
-                        .lineLimit(2).help(notice.message)
-                    Spacer()
-                    if let action = notice.action {
-                        Button(action == .retrySave ? "重试保存" : "重新定位") { model.retry(notice) }
-                            .buttonStyle(WorkspaceControlStyle()).font(.system(size: 11))
-                    }
-                    Button {
-                        if controller.store.notice?.id == notice.id { controller.store.clearNotice() }
-                    } label: { FoldIcon("xmark", size: 14) }.accessibilityLabel("关闭提示").buttonStyle(.plain)
-                }
-                if clipboard == .running && controller.store.notice == nil { Spacer() }
-            }
-            .font(.system(size: 11)).foregroundStyle(style.muted)
-            .padding(.horizontal, 13).frame(minHeight: 34)
+    @ViewBuilder private var statusBar: some View {
+        if controller.clipboard.state != .running { ClipboardStatus(clipboard: controller.clipboard) }
+        if let notice = controller.store.notice(for: .library), notice.level != .success {
+            WorkspaceFeedback(controller: controller, notice: notice).padding(6)
         }
-        .background(theme.surface)
     }
 
     private var purgeMessage: String {
         let ids = model.pendingPurge ?? []
         let includesFiles = model.rows.contains { ids.contains($0.id) && $0.kind == .files }
-        return includesFiles ? "文件记录只删除 ZaFe 引用，不会删除原文件。" : "所选记录将从本机移除。"
+        return "所选记录及其本地附件将永久移除，无法恢复。" + (includesFiles ? "\n文件记录只移除 ZaFe 引用，原文件不受影响。" : "")
     }
 }
 
@@ -880,7 +851,7 @@ private struct LibraryRowView: View {
             }
             style.recordRow(record, summary: controller.store.listSummary(for: record), hit: hit,
                             selected: isSelected || isMulti, hovered: model.hovered == record.id,
-                            copyHovered: !isTrash && copyHover, copied: controller.copiedRecordID == record.id,
+                            copyHovered: !isTrash && copyHover, copied: controller.copiedRecordID == record.id && controller.copyOrigin == .manager,
                             thumbnail: thumbnail, multi: isMulti, onCopyHover: { copyHover = $0 })
                 .overlay(alignment: .leading) {
                     if isMulti { Rectangle().fill(style.accent).frame(width: 3).allowsHitTesting(false) }

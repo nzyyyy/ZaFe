@@ -67,7 +67,7 @@ extension AppController {
             let line = string.substring(with: string.lineRange(for: ranges[index])).trimmingCharacters(in: .newlines)
             do { try clipboard.copyTextWithoutHistory(line) }
             catch { store.notify("复制失败"); return nil }
-            store.notify("已复制匹配行", level: .success)
+            store.notify("已复制匹配行", level: .success, surface: quick ? .quick : .library)
             return nil
         }
         guard action == "viewImageText", let url = store.imageURL(for: record),
@@ -87,12 +87,12 @@ extension AppController {
               record.deletedAt == nil, record.ocrText == text else { return nil }
         let result = CaptureOCRResult(text: text, layout: record.ocrLayout)
             ?? CaptureOCRResult(words: [CaptureWord(text: text, box: .zero, line: 0)])
-        let window = manager.viewer?.window ?? CaptureOCRWindow(copyText: { [weak self] value in
-            do { try self?.clipboard.copyTextWithoutHistory(value) }
-            catch { self?.store.notify("复制失败") }
-        }, favoriteText: { [weak self] value in
-            do { _ = try self?.store.capture(.text(value), favorite: true) }
-            catch { self?.store.notify("收藏失败") }
+        let window = manager.viewer?.window ?? CaptureOCRWindow(copyText: { [weak self] text in
+            guard let self else { throw LibraryError.invalidRequest }
+            try clipboard.copyTextWithoutHistory(text)
+        }, favoriteText: { [weak self] text in
+            guard let self else { throw LibraryError.invalidRequest }
+            _ = try store.capture(.text(text), favorite: true)
         })
         manager.viewer = (id, window)
         window.applyWorkspaceTheme(settings.workspaceTheme)

@@ -50,6 +50,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
     private let settings = CaptureToolbarSurface(radius: 9)
     private let sizeBadge = CaptureToolbarSurface(radius: 6)
     private let mainRow = NSStackView()
+    private var outputs: [(CaptureToolbarButton, String)] = []
     private let settingsRow = NSStackView()
     private let pixelLabel = NSTextField(labelWithString: "")
     private let sizeLabel = NSTextField(labelWithString: "粗细")
@@ -140,6 +141,12 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
 
     func refreshTool() {
         updateButtonThemes(in: self)
+        let blocked = canvas?.recognizingPrivacy == true
+        for (button, title) in outputs {
+            button.isEnabled = !blocked
+            button.alphaValue = blocked ? 0.48 : 1
+            button.toolTip = blocked ? "正在识别隐私目标，完成后可输出" : title
+        }
         let tool = canvas?.tool
         var groups = CaptureAnnotationPreferences.current.groups ?? Self.defaultGroups
         if let tool, let index = groups.firstIndex(where: { $0.contains(tool) }), toolButtons.indices.contains(index),
@@ -331,6 +338,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
         mainRow.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
         for view in mainRow.arrangedSubviews { view.removeFromSuperview() }
         toolButtons.removeAll()
+        outputs.removeAll()
         let groups = CaptureAnnotationPreferences.current.groups ?? Self.defaultGroups
         for group in groups {
             guard let tool = group.first else { continue }
@@ -504,7 +512,9 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
     }
 
     private func commandButton(_ title: String, symbol: String, command: CaptureCommand) -> CaptureToolbarButton {
-        CaptureToolbarButton(title, symbol: symbol) { [weak self] _ in self?.onCommand?(command) }
+        let button = CaptureToolbarButton(title, symbol: symbol) { [weak self] _ in self?.onCommand?(command) }
+        outputs.append((button, title))
+        return button
     }
 
     private func showMore(from button: CaptureToolbarButton) {

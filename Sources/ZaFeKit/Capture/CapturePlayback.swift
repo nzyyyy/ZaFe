@@ -176,6 +176,7 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
     var format: RecordingFormat = .mp4
     var workspaceTheme: WorkspaceTheme = .native { didSet { workspaceTheme.apply(to: window, opaque: true) } }
     var message: String?
+    private(set) var exportSucceeded = false
     private(set) var exporting = false
     private(set) var lastExport: URL?
     @ObservationIgnored private var window: NSWindow?
@@ -250,17 +251,19 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
                     self.write(destination, clip: range, format: format)
                 }
             }
-        } catch { message = error.localizedDescription }
+        } catch { exportSucceeded = false; message = error.localizedDescription }
     }
 
     private func write(_ destination: URL, clip: RecordingClip, format: RecordingFormat) {
         exporting = true
+        exportSucceeded = false
         message = nil
         let source = source
         exportTask = Task { [weak self] in
             do {
                 try await RecordingExport.write(source: source, destination: destination, clip: clip, format: format)
                 self?.lastExport = destination
+                self?.exportSucceeded = true
                 self?.message = "已导出 \(destination.lastPathComponent)"
             } catch {
                 self?.message = error.localizedDescription
@@ -272,17 +275,18 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
     func favorite() { if let lastExport { onFavorite?(lastExport) } }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard !exporting else { return false }
+        guard !exporting else { message = "正在导出，请完成后再关闭"; return false }
         guard lastExport == nil else { return true }
-        return RecordingPlayback.confirmDiscard()
-    }
-
-    static func confirmDiscard() -> Bool {
+        guard sender.attachedSheet == nil else { return false }
         let alert = NSAlert()
         alert.messageText = "放弃未保存的录屏？"
+        alert.informativeText = "关闭后将删除这段临时录屏，无法恢复。"
         alert.addButton(withTitle: "继续编辑")
-        alert.addButton(withTitle: "放弃")
-        return alert.runModal() == .alertSecondButtonReturn
+        alert.addButton(withTitle: "放弃录屏").hasDestructiveAction = true
+        alert.beginSheetModal(for: sender) { [weak sender] result in
+            if result == .alertSecondButtonReturn { sender?.close() }
+        }
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -372,6 +376,17 @@ final class NativePlaybackBar: NSView {
     private lazy var startSlider: CapturePlaybackSlider = makeSlider(tag: 1, label: "裁剪起点")
     private lazy var endSlider: CapturePlaybackSlider = makeSlider(tag: 2, label: "裁剪终点")
     private let messageLabel = NSTextField(labelWithString: "")
+    private lazy var revealButton: NSButton = {
+        let button = NSButton(title: "在 Finder 中显示", target: self, action: #selector(reveal))
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 11)
+        button.isHidden = true
+        return button
+    }()
+    var exportedURL: URL?
+    @objc private func reveal() {
+        if let exportedURL { NSWorkspace.shared.activateFileViewerSelecting([exportedURL]) }
+    }
     private let formatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private lazy var favoriteButton = CaptureBarButton(title: "收藏导出文件", symbol: "star") { [weak self] in
         self?.onFavorite?()
@@ -406,7 +421,7 @@ final class NativePlaybackBar: NSView {
         formatPopup.setAccessibilityLabel("导出格式")
         for view in [playButton, clockLabel, positionLabel, startLabel, endLabel,
                      positionSlider, startSlider, endSlider, positionOutput, startOutput, endOutput,
-                     messageLabel, formatPopup, favoriteButton, exportButton] as [NSView] {
+                     messageLabel, revealButton, formatPopup, favoriteButton, exportButton] as [NSView] {
             addSubview(view)
         }
         applyTheme()
@@ -450,6 +465,11 @@ final class NativePlaybackBar: NSView {
         exportButton.setTitle(exporting ? "正在导出…" : "导出…", symbol: "square.and.arrow.up")
         if exportButton.isEnabled == (unavailable || exporting) { exportButton.isEnabled = !unavailable && !exporting }
         if themeChanged { applyTheme() }
+        revealButton.isHidden = exportedURL == nil
+        revealButton.toolTip = exportedURL?.lastPathComponent
+        revealButton.contentTintColor = theme.nsAccent
+        messageLabel.isHidden = message.isEmpty || exportedURL != nil
+        messageLabel.textColor = exporting ? theme.nsMuted : theme.nsDanger
         if relayout { needsLayout = true }
     }
 
@@ -546,6 +566,7 @@ final class NativePlaybackBar: NSView {
         let popupHeight = max(24, ceil(popupSize.height))
         formatPopup.frame = CGRect(x: rightEdge - popupWidth, y: statusY + (statusHeight - popupHeight) / 2,
                                    width: popupWidth, height: popupHeight)
+        defer { revealButton.frame = messageLabel.frame }
         messageLabel.frame = CGRect(x: 13, y: statusY + (statusHeight - 16) / 2,
                                     width: max(0, formatPopup.frame.minX - 7 - 13), height: 16)
     }
@@ -576,6 +597,7 @@ private struct RecordingPlaybackNativeControls: NSViewRepresentable {
     }
 
     func updateNSView(_ bar: NativePlaybackBar, context: Context) {
+        bar.exportedURL = playback.exportSucceeded ? playback.lastExport : nil
         bar.update(theme: playback.workspaceTheme, duration: playback.duration, position: position,
                    playing: playing, start: playback.start, end: playback.end, format: playback.format,
                    exporting: playback.exporting, hasExport: playback.lastExport != nil,

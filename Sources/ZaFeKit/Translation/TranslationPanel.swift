@@ -37,7 +37,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
     }
 
     enum Issue {
-        case clipboardEmpty, clipboardDenied
+        case clipboardEmpty, clipboardDenied, selectionDenied
     }
 
     init(settings: AppSettings, clipboard: ClipboardMonitor, model: TranslationModel = TranslationModel()) {
@@ -82,7 +82,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
             }
         case .selection:
             guard requestSelectionAccess() else {
-                dismiss(returnFocus: false)
+                present(.input, issue: .selectionDenied, menuAnchor: menuAnchor, pointer: pointer)
                 return
             }
             guard let application, !application.isTerminated else {
@@ -233,7 +233,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) {
         guard let panel, notification.object as? NSWindow === panel,
-              panel.isVisible, !isSelectingScreen, !isPinned, panel.attachedSheet == nil else { return }
+              panel.isVisible, native?.languagePicker == nil, !isSelectingScreen, !isPinned, panel.attachedSheet == nil else { return }
         dismiss(returnFocus: false)
     }
 

@@ -25,7 +25,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.button?.target = self
             item.button?.action = #selector(statusClicked)
             item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            item.button?.toolTip = "ZaFe · \(settings.hotKeyLabel)"
+            item.button?.toolTip = "打开快捷面板 · \(settings.hotKeyLabel)"
             statusItem = item
             controller.statusItem = item
             controller.onSelectionStart = { [weak self] in
@@ -133,7 +133,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func draggingEnded(_ sender: any NSDraggingInfo) {
-        finishStatusDrag()
+        if statusDropPanel?.showingResult != true { finishStatusDrag() }
     }
 
     private func finishStatusDrag() {
@@ -146,7 +146,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         finishStatusDrag()
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty else { return false }
-        return controller?.addDroppedFiles(urls, isLocal: sender.draggingSource != nil) == true
+        guard let controller, sender.draggingSource == nil else { return false }
+        let previous = controller.store.notice(for: .library)?.id
+        let added = controller.addDroppedFiles(urls, isLocal: false)
+        if let notice = controller.store.notice(for: .library), notice.id != previous, notice.level != .success,
+           let (anchor, visible) = statusDropAnchor() {
+            showStatusDropPanel(below: anchor, in: visible)
+            statusDropPanel?.showResult(notice.message)
+            dismissStatusDrop = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                self?.hideStatusDropPanel()
+            }
+        } else if added && controller.windows.mainWindow?.isVisible != true {
+            controller.flashCopyConfirmation()
+        }
+        return added
     }
 
     private func hideStatusDropPanel() {

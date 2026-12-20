@@ -201,13 +201,37 @@ final class LibraryRecord {
 }
 
 struct LibraryNotice: Identifiable, Equatable {
+    enum Surface: Hashable {
+        case library, quick, settings, editor(UUID), desktop(UUID)
+
+        @MainActor static func note(_ window: NSWindow?, id: UUID, origin: OperationOrigin) -> Self {
+            if window is DesktopNotePanel { return .desktop(id) }
+            if origin == .quickPanel { return .quick }
+            if window?.delegate is AppController { return .editor(id) }
+            return .library
+        }
+    }
     enum Level: Equatable { case success, warning, error }
     enum Action: Equatable {
         case retrySave
+        case undoDelete(Set<UUID>, Date)
+        case viewConflict(UUID)
+
+        var title: String {
+            switch self {
+            case .retrySave: "重试保存"
+            case .undoDelete: "撤销"
+            case .viewConflict: "查看副本"
+            case .relocate: "重新定位"
+            }
+        }
         case relocate(recordID: UUID, referenceID: UUID)
     }
 
     let id = UUID()
+    let isDiskFailure: Bool
+    let surface: Surface
+    let recordID: UUID?
     let level: Level
     let message: String
     let action: Action?
