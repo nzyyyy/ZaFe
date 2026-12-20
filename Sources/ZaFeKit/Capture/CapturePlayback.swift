@@ -349,6 +349,7 @@ final class CapturePlaybackSlider: NSSlider {
 
 @MainActor
 final class NativePlaybackBar: NSView {
+    private let statusHeight: CGFloat = 46
     var onPlayPause: (() -> Void)?
     var onSeek: ((Double) -> Void)?
     var onClipStart: ((Double) -> Void)?
@@ -493,7 +494,6 @@ final class NativePlaybackBar: NSView {
     override func draw(_ dirtyRect: NSRect) {
         theme.nsCanvas.setFill()
         bounds.fill()
-        let statusHeight: CGFloat = 34
         let statusY = max(0, bounds.height - statusHeight)
         theme.nsSurface.setFill()
         NSRect(x: 0, y: statusY, width: bounds.width, height: statusHeight).fill()
@@ -505,7 +505,6 @@ final class NativePlaybackBar: NSView {
     override func layout() {
         super.layout()
         let width = bounds.width
-        let statusHeight: CGFloat = 34
         let statusY = max(0, bounds.height - statusHeight)
         let rowY: CGFloat = 9
         let playSize = playButton.intrinsicContentSize
@@ -514,7 +513,7 @@ final class NativePlaybackBar: NSView {
         clockLabel.frame = CGRect(x: playButton.frame.maxX + 7, y: rowY + (28 - 16) / 2,
                                   width: clockWidth, height: 16)
         let labelWidth: CGFloat = 61
-        let outputWidth: CGFloat = 54
+        let outputWidth: CGFloat = 68
         let sliderX = 13 + labelWidth + 6
         let outputX = width - 13 - outputWidth
         let sliderWidth = max(20, outputX - 6 - sliderX)
@@ -523,12 +522,12 @@ final class NativePlaybackBar: NSView {
             (startLabel, startSlider, startOutput),
             (endLabel, endSlider, endOutput),
         ]
-        var y = rowY + 28 + 6
+        var y = rowY + 28 + 4
         for (label, slider, output) in rows {
             label.frame = CGRect(x: 13, y: y + (22 - 16) / 2, width: labelWidth, height: 16)
             slider.frame = CGRect(x: sliderX, y: y, width: sliderWidth, height: 22)
             output.frame = CGRect(x: outputX, y: y + (22 - 16) / 2, width: outputWidth, height: 16)
-            y += 22 + 6
+            y += 22 + 4
         }
         let exportWidth = exportButton.intrinsicContentSize.width
         exportButton.frame = CGRect(x: width - 13 - exportWidth, y: statusY + (statusHeight - 28) / 2,
@@ -536,7 +535,7 @@ final class NativePlaybackBar: NSView {
         var rightEdge = exportButton.frame.minX - 7
         if !favoriteButton.isHidden {
             let favoriteWidth = favoriteButton.intrinsicContentSize.width
-            favoriteButton.frame = CGRect(x: rightEdge - favoriteWidth, y: statusY + 3,
+            favoriteButton.frame = CGRect(x: rightEdge - favoriteWidth, y: exportButton.frame.minY,
                                           width: favoriteWidth, height: 28)
             rightEdge = favoriteButton.frame.minX - 7
         } else {

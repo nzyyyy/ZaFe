@@ -260,11 +260,11 @@ final class CaptureRecording {
         self.outline = outline
         outline.orderFrontRegardless()
 
-        let size = NativeRecordingBar.size
+        let bar = NativeRecordingBar(frame: .zero)
+        let size = bar.intrinsicContentSize
         let windowFrame = CGRect(x: frame.minX, y: frame.minY - size.height - 5, width: size.width, height: size.height)
-        let panel = CapturePanel(contentRect: PinShelf.visibleFrame(windowFrame), styleMask: [.borderless, .nonactivatingPanel],
+        let panel = CapturePanel(contentRect: PinShelf.visibleFrame(windowFrame, minimumHeight: 0), styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
-        let bar = NativeRecordingBar(frame: CGRect(origin: .zero, size: size))
         bar.onCancel = { [weak self] in self?.cancel() }
         bar.onStart = { [weak self] in self?.start() }
         bar.onPause = { [weak self] in self?.togglePause() }
@@ -310,9 +310,14 @@ final class CaptureRecording {
     private func updateRecorderAppearance() {
         let seconds = max(0, Int(elapsed(at: .now)))
         let clock = String(format: "%02d:%02d", seconds / 60, seconds % 60)
-        nativeBar?.update(theme: workspaceTheme, phase: phase, systemAudio: systemAudio,
-                          microphone: microphone, showMouseClicks: showMouseClicks,
-                          clock: clock, message: message ?? "")
+        guard let nativeBar, let panel else { return }
+        nativeBar.update(theme: workspaceTheme, phase: phase, systemAudio: systemAudio,
+                         microphone: microphone, showMouseClicks: showMouseClicks,
+                         clock: clock, message: message ?? "")
+        let size = nativeBar.intrinsicContentSize
+        guard size != panel.frame.size else { return }
+        let frame = CGRect(x: panel.frame.minX, y: panel.frame.maxY - size.height, width: size.width, height: size.height)
+        panel.setFrame(PinShelf.visibleFrame(frame, minimumHeight: 0), display: true)
     }
 
     private func updateRecordingClock() {
@@ -469,7 +474,6 @@ final class CaptureRecording {
 
 @MainActor
 final class NativeRecordingBar: NSView {
-    static let size = CGSize(width: 600, height: 82)
     var onCancel: (() -> Void)?
     var onStart: (() -> Void)?
     var onPause: (() -> Void)?
@@ -495,7 +499,6 @@ final class NativeRecordingBar: NSView {
         [weak self] in self?.onStop?()
     }
     private var theme: WorkspaceTheme = .native
-    private var phase: CaptureRecording.Phase = .ready
     private let toggleTitles = ["系统声音", "麦克风", "显示点击"]
 
     override var isFlipped: Bool { true }
@@ -541,12 +544,12 @@ final class NativeRecordingBar: NSView {
                 showMouseClicks: Bool, clock: String, message: String) {
         let themeChanged = self.theme != theme
         self.theme = theme
-        self.phase = phase
         systemAudioToggle.state = systemAudio ? .on : .off
         microphoneToggle.state = microphone ? .on : .off
         showMouseClicksToggle.state = showMouseClicks ? .on : .off
         clockLabel.stringValue = clock
         messageLabel.stringValue = message
+        messageLabel.toolTip = message.isEmpty ? nil : message
         messageLabel.isHidden = message.isEmpty
         let preparing = phase == .ready || phase == .starting
         let busy = phase == .starting || phase == .finishing
@@ -630,47 +633,48 @@ final class NativeRecordingBar: NSView {
         shape.stroke()
     }
 
+    private var leadingViews: [NSView] {
+        iconView.isHidden ? [dot, titleLabel, clockLabel]
+            : [iconView, titleLabel, systemAudioToggle, microphoneToggle, showMouseClicksToggle]
+    }
+
+    private var actions: [CaptureBarButton] {
+        iconView.isHidden ? [pauseButton, stopButton] : [cancelButton, startButton]
+    }
+
+    private func size(of view: NSView) -> CGSize {
+        if view === dot { return CGSize(width: 8, height: 8) }
+        if view === iconView { return CGSize(width: 16, height: 16) }
+        let size = view.fittingSize
+        return CGSize(width: ceil(size.width), height: ceil(size.height))
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let leading = leadingViews.reduce(CGFloat(0)) { $0 + size(of: $1).width + 8 }
+        let actionWidth = actions.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width }
+        let width = 12 + leading + 12 + actionWidth + 8 + 10
+        var height: CGFloat = 48
+        if !messageLabel.isHidden {
+            let rect = CGRect(x: 0, y: 0, width: width - 24, height: 36)
+            height += 5 + ceil(messageLabel.cell?.cellSize(forBounds: rect).height ?? 16)
+        }
+        return CGSize(width: width, height: height)
+    }
+
     override func layout() {
         super.layout()
-        let rowHeight: CGFloat = 28
-        let rowY: CGFloat = messageLabel.isHidden ? floor((bounds.height - rowHeight) / 2) : 8
-        let right = bounds.width - 8
-        let preparing = phase == .ready || phase == .starting
-        if preparing {
-            var x: CGFloat = 8
-            iconView.frame = CGRect(x: x, y: rowY + (rowHeight - 16) / 2, width: 16, height: 16)
-            x += 16 + 7
-            let titleWidth = min(ceil(titleLabel.intrinsicContentSize.width) + 8, 130)
-            titleLabel.frame = CGRect(x: x, y: rowY + (rowHeight - 18) / 2, width: titleWidth, height: 18)
-            x += titleWidth + 7
-            for toggle in [systemAudioToggle, microphoneToggle, showMouseClicksToggle] where !toggle.isHidden {
-                let size = toggle.fittingSize
-                let height = max(18, size.height)
-                toggle.frame = CGRect(x: x, y: rowY + (rowHeight - height) / 2, width: ceil(size.width), height: height)
-                x += ceil(size.width) + 7
-            }
-            let startWidth = startButton.intrinsicContentSize.width
-            startButton.frame = CGRect(x: right - startWidth, y: rowY, width: startWidth, height: rowHeight)
-            let cancelWidth = cancelButton.intrinsicContentSize.width
-            cancelButton.frame = CGRect(x: startButton.frame.minX - 7 - cancelWidth, y: rowY,
-                                        width: cancelWidth, height: rowHeight)
-        } else {
-            var x: CGFloat = 8
-            dot.frame = CGRect(x: x, y: rowY + (rowHeight - 8) / 2, width: 8, height: 8)
-            x += 8 + 7
-            let titleWidth = min(ceil(titleLabel.intrinsicContentSize.width) + 8, 130)
-            titleLabel.frame = CGRect(x: x, y: rowY + (rowHeight - 18) / 2, width: titleWidth, height: 18)
-            x += titleWidth + 7
-            let clockWidth = ceil(clockLabel.intrinsicContentSize.width)
-            clockLabel.frame = CGRect(x: x, y: rowY + (rowHeight - 16) / 2, width: clockWidth, height: 16)
-            let stopWidth = stopButton.intrinsicContentSize.width
-            stopButton.frame = CGRect(x: right - stopWidth, y: rowY, width: stopWidth, height: rowHeight)
-            let pauseWidth = pauseButton.intrinsicContentSize.width
-            pauseButton.frame = CGRect(x: stopButton.frame.minX - 7 - pauseWidth, y: rowY,
-                                       width: pauseWidth, height: rowHeight)
+        var x: CGFloat = 12
+        for view in leadingViews {
+            let size = size(of: view)
+            view.frame = CGRect(x: x, y: floor(24 - size.height / 2), width: size.width, height: size.height)
+            x += size.width + 8
         }
-        messageLabel.frame = CGRect(x: 8, y: rowY + rowHeight + 4,
-                                    width: max(0, bounds.width - 16),
-                                    height: max(0, bounds.height - (rowY + rowHeight + 4) - 6))
+        var right = bounds.width - 10
+        for button in actions.reversed() {
+            let size = button.intrinsicContentSize
+            button.frame = CGRect(x: right - size.width, y: 10, width: size.width, height: size.height)
+            right = button.frame.minX - 8
+        }
+        messageLabel.frame = CGRect(x: 12, y: 43, width: max(0, bounds.width - 24), height: max(0, bounds.height - 53))
     }
 }

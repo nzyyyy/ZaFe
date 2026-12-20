@@ -131,13 +131,10 @@ final class CaptureBarButton: NSButton {
         }
     }
 
+    private var iconWidth: CGFloat { image == nil ? 0 : 14 + 5 }
+
     override var intrinsicContentSize: NSSize {
-        let height: CGFloat = 28
-        let attributes = titleAttributes
-        let text = (title as NSString).size(withAttributes: attributes)
-        if iconSymbol == nil && title.isEmpty { return NSSize(width: 32, height: 32) }
-        let icon: CGFloat = iconSymbol == nil ? 0 : 14 + (title.isEmpty ? 0 : 5)
-        return NSSize(width: ceil(max(30, text.width + icon + 16)), height: height)
+        NSSize(width: ceil(attributedTitle.size().width) + iconWidth + 22, height: 28)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -169,7 +166,18 @@ final class CaptureBarButton: NSButton {
         border.setStroke()
         shape.lineWidth = 1
         shape.stroke()
-        super.draw(dirtyRect)
+        let text = attributedTitle
+        let size = text.size()
+        let x = floor(bounds.midX - (ceil(size.width) + iconWidth) / 2)
+        if let image, let context = NSGraphicsContext.current?.cgContext {
+            let rect = CGRect(x: x, y: bounds.midY - 7, width: 14, height: 14)
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            contentTintColor?.setFill()
+            rect.fill(using: .sourceIn)
+            context.endTransparencyLayer()
+        }
+        text.draw(at: CGPoint(x: x + iconWidth, y: floor(bounds.midY - size.height / 2)))
     }
 
     private var titleAttributes: [NSAttributedString.Key: Any] {

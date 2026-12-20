@@ -145,8 +145,16 @@ struct NativeCaptureControlsTests {
         #expect(excluded.count == 2)
         #expect(excluded.contains(window.windowNumber))
         #expect(!excluded.contains(otherPanel.windowNumber))
-        #expect(window.frame.size == CGSize(width: 600, height: 82))
         let bar = try #require(window.contentView as? NativeRecordingBar)
+        let ready = window.frame.size
+        #expect(ready == bar.intrinsicContentSize && ready.width < 520 && ready.height == 48)
+        recorder.message = "请先关闭录屏准备窗口再截图"
+        #expect(window.frame.height > ready.height && window.frame.height < 80)
+        let singleLine = window.frame.height
+        recorder.message = "无法开始录屏。\n请检查屏幕录制权限。"
+        #expect(window.frame.height > singleLine && window.frame.height <= 89)
+        recorder.message = nil
+        #expect(window.frame.size == ready)
         bar.layoutSubtreeIfNeeded()
         #expect(recorder.systemAudio)
         let systemAudio = try #require(descendants(bar).compactMap { $0 as? NSButton }
@@ -163,8 +171,8 @@ struct NativeCaptureControlsTests {
     }
 
     @Test func nativeRecordingBarUpdatesPhaseAndFiresEachActionOnce() throws {
-        let bar = NativeRecordingBar(frame: CGRect(x: 0, y: 0, width: 600, height: 82))
-        let host = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 600, height: 82),
+        let bar = NativeRecordingBar(frame: .zero)
+        let host = NSWindow(contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: bar.intrinsicContentSize),
                             styleMask: [.borderless], backing: .buffered, defer: false)
         host.contentView = bar
         host.orderFrontRegardless()
@@ -201,6 +209,7 @@ struct NativeCaptureControlsTests {
         bar.update(theme: .native, phase: .paused, systemAudio: true, microphone: false,
                    showMouseClicks: false, clock: "00:12", message: "")
         bar.layoutSubtreeIfNeeded()
+        #expect(bar.intrinsicContentSize.width < 300 && bar.intrinsicContentSize.height == 48)
         let resume = try button("继续")
         #expect(!resume.isHidden)
         resume.sendAction(resume.action, to: resume.target)
@@ -457,6 +466,7 @@ struct NativeCaptureControlsTests {
             let buttons = bar.subviews.compactMap { $0 as? NSButton }
             let export = try #require(buttons.first { $0.title == (busy ? "正在导出…" : "导出…") })
             #expect(export.isEnabled == !busy)
+            #expect(bar.bounds.maxY - export.frame.maxY >= 8)
             let row = bar.subviews.filter { !$0.isHidden && $0.frame.midY == export.frame.midY }
                 .sorted { $0.frame.minX < $1.frame.minX }
             #expect(row.count == (busy ? 3 : 4))

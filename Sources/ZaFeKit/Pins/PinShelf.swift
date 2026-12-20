@@ -620,14 +620,14 @@ final class PinShelf: NSObject, NSWindowDelegate {
         return CGRect(x: point.x + 10, y: point.y - size.height - 10, width: size.width, height: size.height)
     }
 
-    static func visibleFrame(_ frame: CGRect) -> CGRect {
+    static func visibleFrame(_ frame: CGRect, minimumHeight: CGFloat = 72) -> CGRect {
         let point = CGPoint(x: frame.midX, y: frame.midY)
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.visibleFrame.contains(point) }
             ?? NSScreen.screens.first { $0.visibleFrame.contains(mouse) } ?? NSScreen.main
         guard let available = screen?.visibleFrame else { return frame }
         let width = min(available.width, max(120, frame.width))
-        let height = min(available.height, max(72, frame.height))
+        let height = min(available.height, max(minimumHeight, frame.height))
         return CGRect(x: min(max(available.minX, frame.minX), available.maxX - width),
                       y: min(max(available.minY, frame.minY), available.maxY - height),
                       width: width, height: height)

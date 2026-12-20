@@ -42,10 +42,20 @@ struct NativeCaptureEvidence {
             let footer = try #require(ocr.contentView?.subviews.first { $0.frame.height == 40 })
             try await capture(.ocr, theme, footer)
 
-            let recorder = NativeRecordingBar(frame: CGRect(x: 0, y: 0, width: 600, height: 82))
+            let recorder = NativeRecordingBar(frame: .zero)
             recorder.update(theme: theme, phase: .ready, systemAudio: true, microphone: false,
                             showMouseClicks: false, clock: "00:00", message: "")
+            recorder.setFrameSize(recorder.intrinsicContentSize)
             try await capture(.recording, theme, recorder)
+            if theme == .light {
+                for phase in [CaptureRecording.Phase.ready, .recording, .paused] {
+                    recorder.update(theme: theme, phase: phase, systemAudio: true, microphone: false,
+                                    showMouseClicks: false, clock: "00:06",
+                                    message: phase == .ready ? "请先关闭录屏准备窗口再截图" : "")
+                    recorder.setFrameSize(recorder.intrinsicContentSize)
+                    try await capture(.recording, theme, recorder, suffix: "-" + phase.rawValue)
+                }
+            }
             let playback = NativePlaybackBar(frame: CGRect(x: 0, y: 0, width: 435, height: 169))
             playback.update(theme: theme, duration: 60, position: 18, playing: false, start: 2, end: 50,
                             format: .mp4, exporting: false, hasExport: true, message: "导出失败")
