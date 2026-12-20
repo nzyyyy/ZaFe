@@ -138,6 +138,13 @@ struct NativeCaptureControlsTests {
         recorder.show(near: CGRect(x: -20_000, y: -19_800, width: 100, height: 100))
         let window = try #require(recorder.panel)
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let otherPanel = NSPanel(contentRect: window.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        otherPanel.orderFrontRegardless()
+        defer { otherPanel.orderOut(nil) }
+        let excluded = Set(recorder.excludedWindowNumbers)
+        #expect(excluded.count == 2)
+        #expect(excluded.contains(window.windowNumber))
+        #expect(!excluded.contains(otherPanel.windowNumber))
         #expect(window.frame.size == CGSize(width: 600, height: 82))
         let bar = try #require(window.contentView as? NativeRecordingBar)
         bar.layoutSubtreeIfNeeded()

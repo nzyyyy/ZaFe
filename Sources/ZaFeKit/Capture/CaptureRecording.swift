@@ -328,6 +328,10 @@ final class CaptureRecording {
         }
     }
 
+    var excludedWindowNumbers: [Int] {
+        [panel, outline].compactMap { $0?.windowNumber }
+    }
+
     func start() {
         guard phase == .ready else { return }
         panel?.makeFirstResponder(nil)
@@ -344,11 +348,10 @@ final class CaptureRecording {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 try Task.checkCancellation()
                 guard let display = content.displays.first(where: { $0.displayID == displayID }) else { throw CaptureFailure.displayUnavailable }
-                let pid = ProcessInfo.processInfo.processIdentifier
-                let ownApps = content.applications.filter { $0.processID == pid }
-                let filter = ownApps.isEmpty
-                    ? SCContentFilter(display: display, excludingWindows: content.windows.filter { $0.owningApplication?.processID == pid })
-                    : SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+                let excluded = excludedWindowNumbers
+                let filter = SCContentFilter(display: display, excludingWindows: content.windows.filter {
+                    excluded.contains(Int($0.windowID))
+                })
                 let configuration = SCStreamConfiguration()
                 configuration.sourceRect = sourceRect
                 configuration.width = max(2, Int(pixelSize.width) / 2 * 2)
