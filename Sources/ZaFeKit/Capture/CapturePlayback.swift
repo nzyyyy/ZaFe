@@ -22,12 +22,14 @@ enum RecordingFormat: String, CaseIterable, Identifiable {
 
 struct RecordingClip {
     let range: CMTimeRange
+    let coversFullDuration: Bool
 
     init(start: Double, end: Double, duration: Double) throws {
         guard start.isFinite, end.isFinite, duration.isFinite,
               start >= 0, end <= duration, end - start >= 0.01 else {
             throw CaptureFailure.export("请选择至少 0.01 秒的有效片段。")
         }
+        coversFullDuration = start == 0 && end == duration
         let time = CMTime(seconds: start, preferredTimescale: 60_000)
         range = CMTimeRange(start: time, end: CMTime(seconds: end, preferredTimescale: 60_000))
     }
@@ -179,6 +181,9 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
     private(set) var exportSucceeded = false
     private(set) var exporting = false
     private(set) var lastExport: URL?
+    private var fullExports = Set<URL>()
+    var needsOriginal: Bool { !fullExports.contains { $0.isLocalItem(.typeRegular) } }
+    private var keepSource = false
     @ObservationIgnored private var window: NSWindow?
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
     @ObservationIgnored private var exportTask: Task<Void, Never>?
@@ -254,7 +259,11 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
         } catch { exportSucceeded = false; message = error.localizedDescription }
     }
 
-    private func write(_ destination: URL, clip: RecordingClip, format: RecordingFormat) {
+    func write(_ destination: URL, clip: RecordingClip, format: RecordingFormat) {
+        guard !exporting, destination.standardizedFileURL != source.standardizedFileURL else {
+            message = "请选择其他导出位置"
+            return
+        }
         exporting = true
         exportSucceeded = false
         message = nil
@@ -262,6 +271,11 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
         exportTask = Task { [weak self] in
             do {
                 try await RecordingExport.write(source: source, destination: destination, clip: clip, format: format)
+                if clip.coversFullDuration && format == .mp4 {
+                    self?.fullExports.insert(destination)
+                } else {
+                    self?.fullExports.remove(destination)
+                }
                 self?.lastExport = destination
                 self?.exportSucceeded = true
                 self?.message = "已导出 \(destination.lastPathComponent)"
@@ -276,15 +290,19 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !exporting else { message = "正在导出，请完成后再关闭"; return false }
-        guard lastExport == nil else { return true }
+        guard needsOriginal else { return true }
         guard sender.attachedSheet == nil else { return false }
         let alert = NSAlert()
-        alert.messageText = "放弃未保存的录屏？"
-        alert.informativeText = "关闭后将删除这段临时录屏，无法恢复。"
+        alert.messageText = "要保留完整录屏吗？"
+        alert.informativeText = lastExport == nil
+            ? "这段录屏尚未导出。删除原片后将无法恢复。"
+            : "未找到完整的 MP4 导出。删除原片后只保留已导出的文件，无法再从原片裁剪。"
         alert.addButton(withTitle: "继续编辑")
-        alert.addButton(withTitle: "放弃录屏").hasDestructiveAction = true
-        alert.beginSheetModal(for: sender) { [weak sender] result in
-            if result == .alertSecondButtonReturn { sender?.close() }
+        alert.addButton(withTitle: "保留到下次启动")
+        alert.addButton(withTitle: "删除原片").hasDestructiveAction = true
+        alert.beginSheetModal(for: sender) { [weak self, weak sender] result in
+            if result == .alertSecondButtonReturn { self?.keepSource = true }
+            if result == .alertSecondButtonReturn || result == .alertThirdButtonReturn { sender?.close() }
         }
         return false
     }
@@ -301,7 +319,7 @@ final class RecordingPlayback: NSObject, NSWindowDelegate {
         player.replaceCurrentItem(with: nil)
         window?.orderOut(nil)
         window = nil
-        try? FileManager.default.removeItem(at: source)
+        if !keepSource, source.isLocalItem(.typeRegular) { try? FileManager.default.removeItem(at: source) }
     }
 }
 

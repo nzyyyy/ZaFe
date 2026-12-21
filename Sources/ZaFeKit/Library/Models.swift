@@ -244,13 +244,14 @@ struct FileReferenceError: LocalizedError {
 }
 
 enum LibraryError: LocalizedError {
-    case invalidFile, missingFile, missingImage, tooLarge, emptyClipboard, invalidImage, invalidNoteDocument, invalidRequest
+    case invalidFile, missingFile, missingImage, tooLarge, exceedsHistory, emptyClipboard, invalidImage, invalidNoteDocument, invalidRequest
     var errorDescription: String? {
         switch self {
         case .invalidFile: "无法添加这个文件。"
         case .missingFile: "找不到文件，请重新定位。"
         case .missingImage: "找不到已保存的图片。"
         case .tooLarge: "内容超过 20 MB，未自动保存。"
+        case .exceedsHistory: "单条内容超过历史容量上限，未自动保存。"
         case .emptyClipboard: "剪贴板中没有可记录的内容。"
         case .invalidImage: "无法读取这张图片。"
         case .invalidNoteDocument: "无法读取便签内容。"
@@ -268,16 +269,22 @@ struct HistoryLimits {
 }
 
 enum RetentionPolicy {
-    static func removals(in records: [LibraryRecord], limits: HistoryLimits, now: Date) -> Set<UUID> {
+    static func removals(in records: [LibraryRecord], limits: HistoryLimits, now: Date, unfavoriting: Set<UUID> = []) -> Set<UUID> {
         var removed = Set(records.filter {
             $0.deletedAt.map { $0 <= now.addingTimeInterval(-Double(HistoryLimits.trashDays) * 86_400) } ?? false
         }.map(\.id))
-        let history = records.filter { $0.deletedAt == nil && !$0.isProtected }
+        let history = records.filter {
+            $0.deletedAt == nil && (!$0.isProtected || ($0.isClipboard && unfavoriting.contains($0.id)))
+        }
             .sorted { $0.touchedAt == $1.touchedAt ? $0.id.uuidString < $1.id.uuidString : $0.touchedAt > $1.touchedAt }
         var count = 0
         var bytes = 0
         var capacityReached = false
         for record in history {
+            if record.byteCount > limits.bytes {
+                removed.insert(record.id)
+                continue
+            }
             if record.touchedAt <= now.addingTimeInterval(-Double(limits.days) * 86_400)
                 || capacityReached || count >= limits.count || record.byteCount > limits.bytes - bytes {
                 removed.insert(record.id)

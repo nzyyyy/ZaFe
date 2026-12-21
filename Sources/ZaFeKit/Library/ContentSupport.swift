@@ -1,5 +1,7 @@
 import AppKit
+import Darwin
 import AppKit
+import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -213,9 +215,52 @@ final class NoteImageAttachment: NSTextAttachment {
     }
 }
 
+extension URL {
+    func isLocalItem(_ type: FileAttributeType) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == type
+    }
+
+    var isGeneratedImage: Bool {
+        UUID(uuidString: deletingPathExtension().lastPathComponent) != nil &&
+            UTType(filenameExtension: pathExtension)?.conforms(to: .image) == true && isLocalItem(.typeRegular)
+    }
+}
+
 @MainActor
 final class TemporaryContentStore {
     let directory: URL
+    private var copies = [UUID: URL]()
+    private var pending = Set<UUID>()
+    var previewURLs: [URL] = [] { didSet { purge([]) } }
+    var draggingID: UUID? { didSet { purge([]) } }
+
+    func purge(_ ids: Set<UUID>) {
+        pending.formUnion(ids.filter { copies[$0] != nil })
+        for id in pending where id != draggingID {
+            guard let url = copies[id], !previewURLs.contains(url) else { continue }
+            if url.isLocalItem(.typeRegular) {
+                do { try FileManager.default.removeItem(at: url) } catch { continue }
+            }
+            pending.remove(id)
+            copies[id] = nil
+        }
+    }
+
+    static func cleanAbandoned(in root: URL) {
+        let manager = FileManager.default
+        let prefix = "ZaFeContent-"
+        for folder in (try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
+            let name = folder.lastPathComponent
+            guard name.hasPrefix(prefix), UUID(uuidString: String(name.dropFirst(prefix.count))) != nil,
+                  folder.isLocalItem(.typeDirectory) else { continue }
+            for url in (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+                guard UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil,
+                      url.isLocalItem(.typeRegular), url.pathExtension == "txt" || url.isGeneratedImage else { continue }
+                try? manager.removeItem(at: url)
+            }
+            _ = rmdir(folder.path)
+        }
+    }
 
     init(directory: URL? = nil) {
         self.directory = directory ?? FileManager.default.temporaryDirectory
@@ -238,6 +283,7 @@ final class TemporaryContentStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent(record.id.uuidString).appendingPathExtension(fileExtension)
         if !FileManager.default.fileExists(atPath: url.path) { try data.write(to: url, options: .atomic) }
+        copies[record.id] = url
         return url
     }
 

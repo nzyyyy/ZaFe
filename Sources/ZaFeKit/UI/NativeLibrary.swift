@@ -52,8 +52,9 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     private(set) var keyboardTarget: UUID?
     @ObservationIgnored private var lastRevision = -1
     @ObservationIgnored private var lastOptions = LibraryOptions()
-    var trashSelection: UUID?
-    var checkedTrashIDs = Set<UUID>()
+    private var checkingTrash = false
+    var trashSelection: UUID? { currentFilter == .trash ? selectedID : nil }
+    var checkedTrashIDs: Set<UUID> { currentFilter == .trash ? multiIDs : [] }
     var pendingPurge: Set<UUID>?
     var searchFocused = false
     var searchTooLong = false
@@ -166,7 +167,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     var options: LibraryOptions { controller.mainOptions }
 
     var selectedID: UUID? {
-        currentFilter == .trash ? trashSelection ?? rows.first?.id : controller.mainSelection
+        controller.mainSelection
     }
 
     var selectedRecord: LibraryRecord? {
@@ -175,8 +176,16 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     }
 
     var multiIDs: Set<UUID> {
-        if currentFilter == .trash { return checkedTrashIDs }
-        return controller.mainSelectedIDs.count > 1 ? controller.mainSelectedIDs : []
+        let ids = controller.mainSelectedIDs
+        return ids.count > 1 || (currentFilter == .trash && checkingTrash) ? ids : []
+    }
+
+    var batch: LibraryBatch? {
+        let ids = multiIDs
+        guard !ids.isEmpty else { return nil }
+        let records = rows.filter { ids.contains($0.id) }
+        guard records.count == ids.count else { return nil }
+        return LibraryBatch(records, trash: currentFilter == .trash)
     }
 
     var allTrashChecked: Bool {
@@ -226,13 +235,13 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         lastRevision = controller.store.revision
         lastOptions = options
         rows = next
-        if filter == .trash {
-            let visible = Set(rows.map(\.id))
-            checkedTrashIDs.formIntersection(visible)
-            if trashSelection.map(visible.contains) != true { trashSelection = rows.first?.id }
-        } else {
-            controller.selection.reconcile(visible: rows)
+        if changedScope {
+            checkingTrash = false
+            controller.mainSelection = selectedID
+        } else if checkingTrash && !rows.contains(where: { controller.mainSelectedIDs.contains($0.id) }) {
+            checkingTrash = false
         }
+        controller.selection.reconcile(visible: rows)
         counts = Self.filterCounts(store: controller.store, query: controller.mainQuery, options: options)
         if changedScope {
             keyboardTarget = nil
@@ -287,8 +296,6 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         if filter == .trash { options = .init() }
         controller.mainOptions = options
         controller.mainFilter = filter
-        trashSelection = filter == .trash && previousFilter == .trash ? rows.first?.id : nil
-        checkedTrashIDs.removeAll()
         refresh()
         return true
     }
@@ -301,36 +308,92 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         return true
     }
 
-    func select(_ id: UUID, shift: Bool = false, command: Bool = false) {
-        guard finishEditing() else { return }
+    @discardableResult
+    func select(_ id: UUID, shift: Bool = false, command: Bool = false) -> Bool {
+        guard finishEditing() else { return false }
         refresh()
+        guard rows.contains(where: { $0.id == id }) else { return false }
         keyboardTarget = nil
-        if currentFilter == .trash {
-            trashSelection = id
-            return
-        }
-        controller.selection.select(id, extending: shift, toggling: command, visible: rows) { id in
-            rows.contains { $0.id == id }
-        }
+        controller.selection.select(id, extending: shift, toggling: command, visible: rows) { _ in true }
+        checkingTrash = currentFilter == .trash && (shift || command) && !controller.mainSelectedIDs.isEmpty
+        return true
+    }
+
+    func clearSelection() {
+        guard finishEditing() else { return }
+        keyboardTarget = nil
+        checkingTrash = false
+        controller.selection.clearSelection()
     }
 
     func toggleTrashCheck(_ id: UUID, checked: Bool) {
-        if checked { checkedTrashIDs.insert(id) } else { checkedTrashIDs.remove(id) }
+        guard currentFilter == .trash, checked != checkedTrashIDs.contains(id) else { return }
+        if checkedTrashIDs.isEmpty {
+            guard select(id) else { return }
+            checkingTrash = true
+        } else {
+            select(id, command: true)
+        }
+    }
+
+    func selectAll() {
+        guard finishEditing() else { return }
+        refresh()
+        guard !rows.isEmpty else { return }
+        controller.selection.setSelectedIDs(Set(rows.map(\.id)), visible: rows)
+        checkingTrash = currentFilter == .trash
     }
 
     func toggleTrashAll(_ all: Bool) {
-        checkedTrashIDs = all ? Set(rows.map(\.id)) : []
+        if all { selectAll() } else { clearSelection() }
+    }
+
+    func prepareContextMenu(for id: UUID) -> Bool {
+        refresh()
+        if multiIDs.contains(id) { return rows.contains { $0.id == id } }
+        return select(id)
+    }
+
+    func showContextMenu(for id: UUID) {
+        guard prepareContextMenu(for: id), let record = record(id) else { return }
+        if let batch {
+            if let command = recordMenu.chooseCommand(in: recordMenu.makeMenu(for: batch)) {
+                perform(command, batch: batch)
+            }
+        } else if multiIDs.isEmpty {
+            let deleted = record.deletedAt
+            let favorite = record.isFavorite
+            guard let command = recordMenu.chooseCommand(for: record) else { return }
+            refresh()
+            guard selectedID == id, multiIDs.isEmpty, let current = self.record(id),
+                  current.deletedAt == deleted, current.isFavorite == favorite else { return }
+            perform(command, id: id)
+        }
+    }
+
+    func perform(_ command: RecordMenu.Command, batch snapshot: LibraryBatch) {
+        refresh()
+        guard batch == snapshot else {
+            controller.store.notify("选择或记录状态已变化，请重新操作。", level: .warning, surface: .library)
+            return
+        }
+        switch command {
+        case .delete: delete(snapshot.ids)
+        case .star where !snapshot.trash: toggleFavorite(snapshot.ids)
+        case .restore where snapshot.trash: restore(snapshot.ids)
+        default: break
+        }
     }
 
     // MARK: - Actions
 
     func copy(_ id: UUID) {
-        guard let record = active(id) else { return }
+        guard multiIDs.isEmpty, let record = active(id) else { return }
         controller.copyRecordContents(record, origin: .manager)
     }
 
     func copySelected() {
-        guard let id = selectedID, let record = active(id) else { return }
+        guard multiIDs.isEmpty, let id = selectedID, let record = active(id) else { return }
         controller.copyRecordContents(record, origin: .manager)
     }
 
@@ -338,15 +401,13 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         guard controller.finishLibraryDraft() else { return }
         defer { refresh() }
         if ids.count == 1, let id = ids.first, let record = active(id) {
-            controller.store.setFavorite(record, !record.isFavorite)
+            controller.setFavorite([record.id], !record.isFavorite, origin: .manager)
             return
         }
         let targets = controller.store.records.filter { ids.contains($0.id) && $0.deletedAt == nil }
         guard !targets.isEmpty else { return }
-        controller.store.setFavorite(Set(targets.map(\.id)), !targets.allSatisfy(\.isFavorite))
+        controller.setFavorite(Set(targets.map(\.id)), !targets.allSatisfy(\.isFavorite), origin: .manager)
     }
-
-    func bulkFavorite() { toggleFavorite(multiIDs) }
 
     func delete(_ ids: Set<UUID>) {
         guard finishEditing() else { return }
@@ -363,38 +424,25 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
 
     func confirmPendingDeletion() {
         controller.confirmPendingDeletion()
-        if currentFilter == .trash {
-            trashSelection = controller.mainRecords.first?.id
-        } else {
-            controller.reconcileMainSelection()
-        }
+        controller.reconcileMainSelection()
         refresh()
     }
 
     func confirmPurge() {
         guard let ids = pendingPurge else { return }
         pendingPurge = nil
-        controller.store.permanentlyDeleteTrashed(ids)
-        checkedTrashIDs.subtract(ids)
-        if let trashSelection, ids.contains(trashSelection) {
-            self.trashSelection = controller.mainRecords.first?.id
-        }
+        guard controller.store.permanentlyDeleteTrashed(ids) else { return }
+        checkingTrash = !checkedTrashIDs.subtracting(ids).isEmpty
         controller.reconcileMainSelection()
         refresh()
     }
 
     func restore(_ ids: Set<UUID>) {
-        controller.store.restore(ids)
-        checkedTrashIDs.subtract(ids)
-        if let trashSelection, ids.contains(trashSelection) {
-            self.trashSelection = controller.mainRecords.first?.id
-        }
+        guard controller.store.restore(ids) else { return }
+        checkingTrash = !checkedTrashIDs.subtracting(ids).isEmpty
         controller.reconcileMainSelection()
         refresh()
     }
-
-    func bulkDelete() { delete(multiIDs) }
-    func bulkRestore() { restore(multiIDs) }
 
     func retry(_ notice: LibraryNotice) { controller.handleNotice(notice) }
 
@@ -423,6 +471,17 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
 
     func handleKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
+            if !event.isARepeat { selectAll() }
+            return true
+        }
+        if modifiers.isEmpty, !multiIDs.isEmpty {
+            if event.keyCode == 53 {
+                if let selectedID { select(selectedID) }
+                return true
+            }
+            if [36, 76, 49].contains(event.keyCode) { return false }
+        }
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
             if !event.isARepeat { copySelected() }
             return true
@@ -436,12 +495,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
             let delta = event.keyCode == 125 ? 1 : -1
             let target = max(0, min(rows.count - 1, (current ?? (delta > 0 ? -1 : rows.count)) + delta))
             let id = rows[target].id
-            if currentFilter == .trash {
-                trashSelection = id
-            } else {
-                controller.selection.select(id, extending: modifiers.contains(.shift), visible: rows) { _ in true }
-            }
-            keyboardTarget = id
+            if select(id, shift: modifiers.contains(.shift)) { keyboardTarget = id }
             return true
         case 36, 76:
             guard selectedID != nil, active(selectedID ?? UUID()) != nil else { return false }
@@ -464,6 +518,7 @@ struct NativeLibraryView: View {
     private var controller: AppController { model.controller }
     private var theme: WorkspaceTheme { controller.settings.workspaceTheme }
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var style: WorkspacePanelStyle {
         WorkspacePanelStyle(theme: theme, scheme: scheme, reduceTransparency: reduceTransparency)
@@ -519,18 +574,23 @@ struct NativeLibraryView: View {
             .keyboardShortcut("s", modifiers: [.control, .command])
             .help(controller.settings.sidebarVisible ? "收起边栏" : "展开边栏")
             .accessibilityLabel("切换边栏")
-            Text(NativeLibraryController.filterLabel(model.currentFilter))
-                .font(theme.titleFont(18)).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle()).gesture(WindowDragGesture())
-            if !controller.settings.sidebarVisible {
-                style.tool("gearshape", label: "设置") { controller.showSettings() }
+            if let batch = model.batch {
+                multiBar(batch).transition(.opacity)
+            } else {
+                Text(NativeLibraryController.filterLabel(model.currentFilter))
+                    .font(theme.titleFont(18)).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle()).gesture(WindowDragGesture())
+                if !controller.settings.sidebarVisible {
+                    style.tool("gearshape", label: "设置") { controller.showSettings() }
+                }
+                style.tool("plus", label: "新建便签") { controller.newNote(origin: .manager) }
             }
-            style.tool("plus", label: "新建便签") { controller.newNote(origin: .manager) }
         }
         // When collapsed the first list control must clear the zoom button.
         .padding(.leading, controller.settings.sidebarVisible ? 16 : 92)
-        .padding(.trailing, 16).frame(height: 61)
+        .padding(.trailing, model.multiIDs.isEmpty ? 16 : 9).frame(height: 61)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: model.multiIDs.isEmpty)
         .alert("彻底删除 \(model.pendingPurge?.count ?? 0) 条记录？", isPresented: Binding(
             get: { model.pendingPurge != nil },
             set: { if !$0 { model.pendingPurge = nil } }
@@ -645,21 +705,25 @@ struct NativeLibraryView: View {
             }
             .padding(.horizontal, 16).padding(.top, collapsed ? 10 : 0).padding(.bottom, 12)
             if filter != .trash && model.hasScope { scopeTags }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: style.metrics.gap) {
-                        if model.rows.isEmpty {
-                            emptyView.padding(.top, 28)
-                        } else {
-                            ForEach(model.rows, id: \.id) { record in
-                                LibraryRowView(model: model, record: record, style: style)
+            GeometryReader { viewport in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: style.metrics.gap) {
+                            if model.rows.isEmpty {
+                                emptyView.padding(.top, 28)
+                            } else {
+                                ForEach(model.rows, id: \.id) { record in
+                                    LibraryRowView(model: model, record: record, style: style)
+                                }
                             }
                         }
+                        .padding(.horizontal, 9).padding(.bottom, 7)
+                        .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
+                        .background(LibraryBlankArea(model: model))
                     }
-                    .padding(.horizontal, 9).padding(.bottom, 7)
-                }
-                .onChange(of: model.keyboardTarget) { _, id in
-                    if let id { proxy.scrollTo(id) }
+                    .onChange(of: model.keyboardTarget) { _, id in
+                        if let id { proxy.scrollTo(id) }
+                    }
                 }
             }
             HStack {
@@ -776,7 +840,9 @@ struct NativeLibraryView: View {
 
     private var detailPane: some View {
         VStack(spacing: 0) {
-            if let record = model.selectedRecord {
+            if let batch = model.batch {
+                selectionSummary(batch)
+            } else if let record = model.selectedRecord {
                 RecordDetailView(record: record, controller: controller, origin: .manager, inputHost: model)
                     .id(record.id)
             } else {
@@ -786,28 +852,81 @@ struct NativeLibraryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if !model.multiIDs.isEmpty { multiBar }
         }
         .background(theme.canvas)
     }
 
-    private var multiBar: some View {
-        let count = model.multiIDs.count
-        let trash = model.currentFilter == .trash
-        return HStack(spacing: 8) {
-            Text("\(count) 项已选").font(.system(size: 11)).foregroundStyle(style.muted)
-            Spacer()
-            if trash {
-                Button("批量恢复", action: model.bulkRestore).buttonStyle(WorkspaceControlStyle()).font(.system(size: 12))
-                Button("彻底删除…", action: model.bulkDelete).buttonStyle(WorkspaceControlStyle()).font(.system(size: 12))
-            } else {
-                Button("批量收藏", action: model.bulkFavorite).buttonStyle(WorkspaceControlStyle()).font(.system(size: 12))
-                Button("删除所选…", action: model.bulkDelete).buttonStyle(WorkspaceControlStyle()).font(.system(size: 12))
+    private func multiBar(_ batch: LibraryBatch) -> some View {
+        let compact = !controller.settings.sidebarVisible
+        return HStack(spacing: compact ? 0 : 4) {
+            Text("\(batch.ids.count) 项已选")
+                .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle()).gesture(WindowDragGesture())
+            Button {
+                model.perform(batch.trash ? .restore : .star, batch: batch)
+            } label: {
+                FoldIcon(batch.trash ? "arrow.uturn.backward" : batch.favorites == batch.ids ? "star.fill" : "star")
+            }
+            .help(batch.actionTitle).accessibilityLabel(batch.actionTitle)
+            Button(role: .destructive) { model.perform(.delete, batch: batch) } label: {
+                FoldIcon(batch.trash ? "trash.slash" : "trash")
+            }
+            .help(batch.deleteTitle).accessibilityLabel(batch.deleteTitle)
+            divider.frame(height: 16).padding(.horizontal, compact ? 1 : 3)
+            Button(action: model.clearSelection) { FoldIcon("xmark") }
+                .help("清空选择").accessibilityLabel("清空选择")
+        }
+        .buttonStyle(BatchButtonStyle())
+        .padding(.leading, compact ? 8 : 12).padding(.trailing, 3).frame(height: 38)
+        .background(theme.selection, in: FoldShape(radius: 10))
+    }
+
+    private func selectionSummary(_ batch: LibraryBatch) -> some View {
+        let records = model.rows.filter { batch.ids.contains($0.id) }
+        let counts = Dictionary(grouping: records, by: \.kind)
+        let breakdown = RecordKind.allCases.compactMap { kind in
+            counts[kind].map { "\(kind.label) \($0.count)" }
+        }.joined(separator: "   ·   ")
+        let clipboard = records.count { $0.isClipboard }
+        return VStack(spacing: 0) {
+            HStack {
+                Text("多项选择").font(.system(size: 13, weight: .medium)).foregroundStyle(style.muted)
+                Spacer()
+                Button("取消选择", action: model.clearSelection).buttonStyle(WorkspaceControlStyle())
+            }
+            .padding(.horizontal, 20).frame(height: 58)
+            WorkspaceDivider()
+            ZStack {
+                LibraryBlankArea(model: model)
+                VStack(spacing: 12) {
+                    HStack(spacing: -8) {
+                        ForEach(Array(records.prefix(3)), id: \.id) { record in
+                            LibrarySummaryMark(record: record, store: controller.store, style: style)
+                        }
+                    }
+                    .padding(.bottom, 6).accessibilityHidden(true)
+                    Text("已选择 \(records.count) 项").font(theme.titleFont(22))
+                    Text(breakdown).foregroundStyle(style.muted).multilineTextAlignment(.center)
+                    WorkspaceDivider().padding(.vertical, 8)
+                    HStack {
+                        Text("收藏状态").foregroundStyle(style.muted)
+                        Spacer()
+                        Text("\(batch.favorites.count) 项已收藏")
+                    }
+                    HStack {
+                        Text("来源").foregroundStyle(style.muted)
+                        Spacer()
+                        Text(clipboard == 0 ? "手动添加或创建" :
+                            clipboard == records.count ? "剪贴板" : "剪贴板 \(clipboard) · 手动 \(records.count - clipboard)")
+                    }
+                }
+                .frame(maxWidth: 308).padding(20)
+                .allowsHitTesting(false)
             }
         }
-        .padding(.horizontal, 13).frame(minHeight: 38)
-        .background(theme.surface)
-        .overlay(alignment: .top) { divider }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private var statusBar: some View {
@@ -821,6 +940,65 @@ struct NativeLibraryView: View {
         let ids = model.pendingPurge ?? []
         let includesFiles = model.rows.contains { ids.contains($0.id) && $0.kind == .files }
         return "所选记录及其本地附件将永久移除，无法恢复。" + (includesFiles ? "\n文件记录只移除 ZaFe 引用，原文件不受影响。" : "")
+    }
+}
+
+private struct BatchButtonStyle: ButtonStyle {
+    @Environment(\.workspaceTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let tint = configuration.role == .destructive ? theme.dangerColor : theme.ink
+        return configuration.label
+            .foregroundStyle(tint)
+            .frame(width: 32, height: 32)
+            .background(tint.opacity(configuration.isPressed ? 0.24 : hovered ? 0.13 : 0), in: FoldShape(radius: 8))
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: hovered)
+    }
+}
+
+private struct LibrarySummaryMark: View {
+    let record: LibraryRecord
+    let store: LibraryStore
+    let style: WorkspacePanelStyle
+    @State private var thumbnail: CGImage?
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
+                    .frame(width: 40, height: 42).clipShape(FoldShape())
+            } else {
+                style.mark(record.kind)
+            }
+        }
+        .overlay(FoldShape().stroke(style.canvas, lineWidth: 2))
+        .task(id: record.imageName) {
+            guard let name = record.imageName, let url = store.imageURL(for: record) else { return }
+            let image = await RecordImageCache.shared.image(name: name, url: url, maximumPixelSize: 96)
+            if !Task.isCancelled { thumbnail = image?.image }
+        }
+    }
+}
+
+private struct LibraryBlankArea: NSViewRepresentable {
+    let model: NativeLibraryController
+
+    func makeNSView(context: Context) -> Target { Target() }
+    func updateNSView(_ view: Target, context: Context) { view.model = model }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Target, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
+    final class Target: NSView {
+        weak var model: NativeLibraryController?
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func mouseDown(with event: NSEvent) { model?.clearSelection() }
+        override func rightMouseDown(with event: NSEvent) { model?.clearSelection() }
     }
 }
 
@@ -851,7 +1029,7 @@ private struct LibraryRowView: View {
             }
             style.recordRow(record, summary: controller.store.listSummary(for: record), hit: hit,
                             selected: isSelected || isMulti, hovered: model.hovered == record.id,
-                            copyHovered: !isTrash && copyHover, copied: controller.copiedRecordID == record.id && controller.copyOrigin == .manager,
+                            copyHovered: !isTrash && model.multiIDs.isEmpty && copyHover, copied: controller.copiedRecordID == record.id && controller.copyOrigin == .manager,
                             thumbnail: thumbnail, multi: isMulti, onCopyHover: { copyHover = $0 })
                 .overlay(alignment: .leading) {
                     if isMulti { Rectangle().fill(style.accent).frame(width: 3).allowsHitTesting(false) }
@@ -865,7 +1043,7 @@ private struct LibraryRowView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { model.select(record.id) }
                 .accessibilityActions {
-                    if !isTrash { Button("复制") { model.copy(record.id) } }
+                    if !isTrash && model.multiIDs.isEmpty { Button("复制") { model.copy(record.id) } }
                 }
                 .task(id: record.imageName) {
                     thumbnail = nil
@@ -896,6 +1074,11 @@ struct LibraryRowTarget: NSViewRepresentable {
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control) {
+                start = nil
+                row.model.showContextMenu(for: row.id)
+                return
+            }
             start = event.locationInWindow
             startModifiers = event.modifierFlags
         }
@@ -905,29 +1088,27 @@ struct LibraryRowTarget: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             guard start != nil, visibleRect.contains(point) else { return }
             let time = CGRect(x: bounds.maxX - row.inset - 40, y: bounds.midY - 15, width: 40, height: 30)
-            if row.model.currentFilter != .trash, time.contains(point),
+            if row.model.multiIDs.isEmpty, row.model.currentFilter != .trash, time.contains(point),
                startModifiers.intersection([.command, .control, .shift, .option]).isEmpty {
                 if event.clickCount == 1 { row.model.copy(row.id) }
                 return
             }
-            if event.clickCount >= 2, let record = row.model.active(row.id), record.kind == .files, record.deletedAt == nil {
+            if row.model.multiIDs.isEmpty, event.clickCount >= 2, let record = row.model.active(row.id), record.kind == .files, record.deletedAt == nil {
                 row.model.controller.openFile(record)
                 return
             }
             row.model.select(row.id,
                              shift: startModifiers.contains(.shift),
-                             command: startModifiers.contains(.command) || startModifiers.contains(.control))
+                             command: startModifiers.contains(.command))
         }
 
         override func rightMouseDown(with event: NSEvent) {
-            let id = row.id
-            guard let record = row.model.record(id), let command = row.model.recordMenu.chooseCommand(for: record) else { return }
-            row.model.perform(command, id: id)
+            row.model.showContextMenu(for: row.id)
         }
 
         override func mouseDragged(with event: NSEvent) {
             let point = event.locationInWindow
-            guard let start, hypot(point.x - start.x, point.y - start.y) >= 4,
+            guard row.model.multiIDs.isEmpty, let start, hypot(point.x - start.x, point.y - start.y) >= 4,
                   let record = row.model.active(row.id) else { return }
             self.start = nil
             do {
@@ -939,8 +1120,13 @@ struct LibraryRowTarget: NSViewRepresentable {
                                           contents: FoldIcon.image(record.kind.symbol, size: 21))
                     return item
                 }
+                row.model.controller.temporaryContent.draggingID = record.id
                 beginDraggingSession(with: items, event: event, source: self)
             } catch { row.model.controller.store.report(error, record: record) }
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            row.model.controller.temporaryContent.draggingID = nil
         }
 
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }

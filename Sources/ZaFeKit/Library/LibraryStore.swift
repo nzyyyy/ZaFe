@@ -42,6 +42,7 @@ final class LibraryStore {
     /// 任意记录内容变化都会递增，供原生列表观察者刷新。
     private(set) var revision = 0 { didSet { lastSearch = nil } }
     @ObservationIgnored var beforeNotesDeleted: ((Set<UUID>) -> Bool)?
+    @ObservationIgnored var onPermanentDeletion: ((Set<UUID>) -> Void)?
     @ObservationIgnored var onNotesDeleted: ((Set<UUID>) -> Void)?
     @ObservationIgnored lazy var imageOCR = ImageOCRIndex(store: self)
     let settings: AppSettings
@@ -283,6 +284,7 @@ final class LibraryStore {
                 record = try LibraryRecord(kind: .files, isClipboard: true, references: references, fingerprint: fingerprint,
                                            byteCount: try JSONEncoder().encode(references).count, now: now)
             }
+            guard favorite || record.byteCount <= settings.limits.bytes else { throw LibraryError.exceedsHistory }
             record.isFavorite = favorite
             context.insert(record)
             try context.save()
@@ -491,10 +493,28 @@ final class LibraryStore {
         setFavorite([record.id], value)
     }
 
-    func setFavorite(_ ids: Set<UUID>, _ value: Bool) {
+    func unfavoriteRemovals(_ ids: Set<UUID>) -> Set<UUID> {
+        guard records.contains(where: { ids.contains($0.id) && $0.isClipboard && $0.isFavorite && $0.deletedAt == nil })
+        else { return [] }
+        return RetentionPolicy.removals(in: records.filter { $0.deletedAt == nil }, limits: settings.limits,
+                                        now: .now, unfavoriting: ids)
+    }
+
+    func setFavorite(_ ids: Set<UUID>, _ value: Bool, confirmedRemovals: Set<UUID> = []) {
         let targets = records.filter { $0.deletedAt == nil && ids.contains($0.id) && $0.isFavorite != value }
         guard !targets.isEmpty else { return }
-        if change({ for record in targets { record.isFavorite = value } }) { cleanup() }
+        let removals = value ? [] : unfavoriteRemovals(ids)
+        guard removals == confirmedRemovals, removals.isEmpty || targets.count == ids.count else {
+            notify("清理范围已变化，请重新取消收藏。", level: .warning)
+            return
+        }
+        let victims = records.filter { removals.contains($0.id) }
+        let names = victims.compactMap(\.imageName)
+        guard change({
+            for record in targets { record.isFavorite = value }
+            for record in victims { context.delete(record) }
+        }) else { return }
+        finishDeletion(removals, images: names)
     }
 
     @discardableResult
@@ -509,6 +529,7 @@ final class LibraryStore {
         guard !targets.isEmpty else { return false }
         let protected = targets.filter(\.isProtected)
         let ordinary = targets.filter { !$0.isProtected }
+        let ordinaryIDs = Set(ordinary.map(\.id))
         let imageNames = ordinary.compactMap(\.imageName)
         guard change({
             for record in protected { record.deletedAt = now }
@@ -516,31 +537,88 @@ final class LibraryStore {
         }) else { return false }
         let notes = Set(protected.filter { $0.kind == .note }.map(\.id))
         if !notes.isEmpty { onNotesDeleted?(notes) }
-        imageOCR.invalidate(ids)
-        removeImageAttachments(named: imageNames)
+        imageOCR.invalidate(ids.subtracting(ordinaryIDs))
+        finishDeletion(ordinaryIDs, images: imageNames)
         return true
     }
 
-    func restore(_ record: LibraryRecord) {
+    @discardableResult
+    func restore(_ record: LibraryRecord) -> Bool {
         restore([record.id])
     }
 
-    func restore(_ ids: Set<UUID>) {
+    private func duplicateKey(_ record: LibraryRecord) -> String? {
+        if record.kind == .note { return nil }
+        if record.kind == .files {
+            let references = record.references
+            guard !references.isEmpty else { return nil }
+            guard let paths = try? references.map({ try $0.resolved().url.path }) else { return nil }
+            return (record.isClipboard ? "clipboard:" : "manual:") + paths.joined(separator: "\0")
+        }
+        return record.isClipboard ? record.fingerprint : nil
+    }
+
+    private func hasValidImage(_ record: LibraryRecord) -> Bool {
+        guard let url = imageURL(for: record), url.isLocalItem(.typeRegular) else { return false }
+        return (try? ImageContent.metadata(at: url)) != nil
+    }
+
+    private func mergeRestored(_ record: LibraryRecord, into existing: LibraryRecord, now: Date) -> String? {
+        existing.isFavorite = existing.isFavorite || record.isFavorite
+        if let copied = record.lastCopiedAt {
+            existing.lastCopiedAt = max(existing.lastCopiedAt ?? existing.touchedAt, copied)
+        }
+        existing.touchedAt = now
+        guard record.kind == .image else { return nil }
+        if !hasValidImage(existing), hasValidImage(record) {
+            swap(&existing.imageName, &record.imageName)
+            existing.byteCount = record.byteCount
+        }
+        if existing.ocrText == nil, record.ocrText != nil {
+            existing.ocrText = record.ocrText
+            existing.ocrLayout = record.ocrLayout
+            existing.ocrStateRaw = record.ocrStateRaw
+            existing.ocrVersion = record.ocrVersion
+        }
+        return record.imageName == existing.imageName ? nil : record.imageName
+    }
+
+    @discardableResult
+    func restore(_ ids: Set<UUID>) -> Bool {
         let trashed = trashedRecords(withIDs: ids)
-        guard !trashed.isEmpty else { return }
+        guard !trashed.isEmpty else { return false }
         let now = Date.now
-        _ = change {
+        let kinds = Set(trashed.map(\.kind))
+        var active = [String: LibraryRecord]()
+        for record in records where record.deletedAt == nil && kinds.contains(record.kind) {
+            if let key = duplicateKey(record), active[key] == nil { active[key] = record }
+        }
+        var merged = Set<UUID>()
+        var obsoleteImages = [String]()
+        guard change({
             for record in trashed {
                 if record.isClipboard, record.lastCopiedAt == nil { record.lastCopiedAt = record.touchedAt }
+                if let key = duplicateKey(record) {
+                    if let existing = active[key] {
+                        if let name = mergeRestored(record, into: existing, now: now) { obsoleteImages.append(name) }
+                        merged.insert(record.id)
+                        context.delete(record)
+                        continue
+                    }
+                    active[key] = record
+                }
                 record.deletedAt = nil
                 record.touchedAt = now
             }
-        }
+        }) else { return false }
+        finishDeletion(merged, images: obsoleteImages)
+        return true
     }
 
-    func permanentlyDeleteTrashed(_ ids: Set<UUID>) {
+    @discardableResult
+    func permanentlyDeleteTrashed(_ ids: Set<UUID>) -> Bool {
         let trashed = trashedRecords(withIDs: ids)
-        if !trashed.isEmpty { permanentlyDelete(trashed) }
+        return !trashed.isEmpty && permanentlyDelete(trashed)
     }
 
     private func trashedRecords(withIDs ids: Set<UUID>) -> [LibraryRecord] {
@@ -553,17 +631,25 @@ final class LibraryStore {
         let names = records.compactMap(\.imageName)
         let noteIDs = records.filter { $0.kind == .note }.map(\.id)
         guard change({ for record in records { context.delete(record) } }) else { return false }
-        imageOCR.invalidate(ids)
-        removeImageAttachments(named: names)
+        finishDeletion(ids, images: names)
         removeNoteAttachmentDirectories(for: noteIDs)
         return true
+    }
+
+    private func finishDeletion(_ ids: Set<UUID>, images: [String]) {
+        guard !ids.isEmpty else { return }
+        imageOCR.invalidate(ids)
+        onPermanentDeletion?(ids)
+        removeImageAttachments(named: images)
     }
 
     private func removeImageAttachments(named names: [String]) {
         for name in names {
             do {
                 let url = try imageURL(name: name)
-                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                if url.deletingLastPathComponent().isLocalItem(.typeDirectory), url.isLocalItem(.typeRegular) {
+                    try FileManager.default.removeItem(at: url)
+                }
             } catch { notify("图片清理未完成，将在下次启动重试。", level: .warning) }
         }
     }
@@ -573,35 +659,35 @@ final class LibraryStore {
             .appendingPathComponent(noteID.uuidString, isDirectory: true)
     }
 
+    private func pruneNoteDirectory(_ folder: URL, keeping names: Set<String>) throws {
+        guard folder.deletingLastPathComponent().isLocalItem(.typeDirectory), folder.isLocalItem(.typeDirectory) else { return }
+        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        where !names.contains(file.lastPathComponent) && file.isGeneratedImage {
+            try FileManager.default.removeItem(at: file)
+        }
+        _ = rmdir(folder.path) // Only remove an empty directory. Unknown files belong to the user.
+    }
+
     private func removeNoteAttachmentDirectories(for noteIDs: [UUID]) {
         for id in noteIDs {
-            do {
-                let url = noteAttachmentDirectory(for: id)
-                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-            } catch { notify("便签图片清理未完成，将在下次启动重试。", level: .warning) }
+            do { try pruneNoteDirectory(noteAttachmentDirectory(for: id), keeping: []) }
+            catch { notify("便签图片清理未完成，将在下次启动重试。", level: .warning) }
         }
     }
 
     private func removeOrphanedNoteAttachments() {
         let root = directory.appendingPathComponent("NoteAttachments", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: root.path) else { return }
+        guard root.isLocalItem(.typeDirectory) else { return }
         let notes = Dictionary(uniqueKeysWithValues: records.filter { $0.kind == .note }.map { ($0.id, $0) })
         do {
-            for directoryURL in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
-                guard let noteID = UUID(uuidString: directoryURL.lastPathComponent), let note = notes[noteID] else {
-                    try FileManager.default.removeItem(at: directoryURL)
-                    continue
-                }
-                let activeNames: Set<String>
-                if let data = note.noteDocumentData {
+            for folder in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                guard let id = UUID(uuidString: folder.lastPathComponent) else { continue }
+                var names = Set<String>()
+                if let data = notes[id]?.noteDocumentData {
                     guard let document = try? NoteDocument.decode(data) else { continue }
-                    activeNames = Set(document.images.map(\.storedName))
-                } else {
-                    activeNames = []
+                    names = Set(document.images.map(\.storedName))
                 }
-                for fileURL in try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {
-                    if !activeNames.contains(fileURL.lastPathComponent) { try FileManager.default.removeItem(at: fileURL) }
-                }
+                try pruneNoteDirectory(folder, keeping: names)
             }
         } catch { notify("便签图片清理未完成：\(error.localizedDescription)", level: .warning) }
     }
@@ -676,8 +762,11 @@ final class LibraryStore {
     private func removeOrphanedImages() {
         let activeNames = Set(records.compactMap(\.imageName))
         do {
-            for url in try FileManager.default.contentsOfDirectory(at: directory.appendingPathComponent("Images"), includingPropertiesForKeys: nil) {
-                if !activeNames.contains(url.lastPathComponent), (try? imageURL(name: url.lastPathComponent)) != nil {
+            let root = directory.appendingPathComponent("Images")
+            guard root.isLocalItem(.typeDirectory) else { return }
+            for url in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                if !activeNames.contains(url.lastPathComponent), (try? imageURL(name: url.lastPathComponent)) != nil,
+                   url.isLocalItem(.typeRegular) {
                     try FileManager.default.removeItem(at: url)
                 }
             }

@@ -26,7 +26,7 @@ extension NativeQuickPanelController {
         case .pin:
             do { try controller.pinRecord(record) }
             catch { controller.store.report(error, record: record) }
-        case .star: if controller.finishLibraryDraft() { controller.store.setFavorite(record, !record.isFavorite) }
+        case .star: if controller.finishLibraryDraft() { controller.setFavorite([record.id], !record.isFavorite, origin: .quickPanel) }
         case .convert: controller.convertToNote(record, origin: .quickPanel)
         case .save: controller.saveImage(record, origin: .quickPanel)
         case .index:
@@ -162,8 +162,13 @@ struct QuickRowTarget: NSViewRepresentable {
                                           contents: FoldIcon.image(record.kind.symbol, size: 21))
                     return item
                 }
+                row.model.controller.temporaryContent.draggingID = record.id
                 beginDraggingSession(with: items, event: event, source: self)
             } catch { row.model.controller.store.report(error, record: record) }
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            row.model.controller.temporaryContent.draggingID = nil
         }
 
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }

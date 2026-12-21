@@ -145,7 +145,43 @@ struct LibraryPersistenceTests {
         #expect(favorite.deletedAt == now)
     }
 
-    @Test func cancellingFavoriteReappliesRetention() throws {
+    @Test func oversizedCapturePreservesOlderHistory() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        library.settings.historyMegabytes = 1
+        let store = try library.store()
+        let first = try store.capture(.text("first"))
+        let second = try store.capture(.text("second"))
+        let large = ClipboardPayload.text(String(repeating: "a", count: 1_000_001))
+        #expect(throws: LibraryError.exceedsHistory) { try store.capture(large) }
+        #expect(Set(store.records.map(\.id)) == [first.id, second.id])
+        let saved = try store.capture(large, favorite: true)
+        #expect(store.unfavoriteRemovals([saved.id]) == [saved.id])
+    }
+
+    @Test func restoreMergesDuplicatesAndKeepsWorkingAttachments() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try library.store()
+        let original = try library.file()
+        let file = try #require(store.addFiles([original], favorite: true))
+        let png = try samplePNG()
+        let image = try store.capture(.image(png), favorite: true)
+        let text = try store.capture(.text("same"), favorite: true)
+        let ids: Set = [file.id, image.id, text.id]
+        #expect(store.delete(ids))
+        let active = try #require(store.addFiles([original]))
+        let copy = try store.capture(.image(png))
+        let newer = try store.capture(.text("same"))
+        let copied = newer.lastCopiedAt
+        try FileManager.default.removeItem(at: #require(store.imageURL(for: copy)))
+        #expect(store.restore(ids))
+        #expect(Set(store.records.map(\.id)) == [active.id, copy.id, newer.id])
+        #expect(store.records.allSatisfy { $0.isFavorite && $0.deletedAt == nil })
+        #expect(newer.lastCopiedAt == copied)
+        #expect(try store.imageData(for: copy) == png)
+        #expect(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    @Test func cancellingFavoriteRequiresConsentBeforeRetention() throws {
         let library = try TestLibrary(); defer { library.clean() }
         let store = try library.store()
         let record = try store.capture(.text("keep"))
@@ -155,6 +191,8 @@ struct LibraryPersistenceTests {
         store.cleanup()
         #expect(store.records.count == 1)
         store.setFavorite(record, false)
+        #expect(record.isFavorite && store.records.count == 1)
+        store.setFavorite([record.id], false, confirmedRemovals: [record.id])
         #expect(store.records.isEmpty)
     }
 
@@ -346,6 +384,9 @@ struct LibraryPersistenceTests {
         var referencedURL: URL!
         var orphanURL: URL!
         var corruptURL: URL!
+        let unknown = directory.appendingPathComponent("NoteAttachments/unknown/backup.txt")
+        try FileManager.default.createDirectory(at: unknown.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: unknown)
         var legacyURL: URL!
         try autoreleasepool {
             let store = try LibraryStore(directory: directory, settings: library.settings, inMemory: false)
@@ -353,8 +394,9 @@ struct LibraryPersistenceTests {
             let image = try store.addNoteAttachment(to: note, data: png, originalName: "inline.png")
             #expect(store.updateNote(note, document: NoteDocument(blocks: [.image(image)])))
             referencedURL = try store.noteAttachmentURL(for: note, image: image)
-            orphanURL = referencedURL.deletingLastPathComponent().appendingPathComponent("orphan.png")
+            orphanURL = referencedURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".png")
             try png.write(to: orphanURL)
+            try png.write(to: orphanURL.deletingLastPathComponent().appendingPathComponent("unknown.png"))
 
             let corrupt = try #require(store.newNote())
             store.updateNote(corrupt, body: "损坏文档回退")
@@ -376,6 +418,8 @@ struct LibraryPersistenceTests {
         _ = try LibraryStore(directory: directory, settings: library.settings, inMemory: false)
         #expect(FileManager.default.fileExists(atPath: referencedURL.path))
         #expect(!FileManager.default.fileExists(atPath: orphanURL.path))
+        #expect(FileManager.default.fileExists(atPath: unknown.path))
+        #expect(FileManager.default.fileExists(atPath: orphanURL.deletingLastPathComponent().appendingPathComponent("unknown.png").path))
         #expect(FileManager.default.fileExists(atPath: corruptURL.path))
         #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
     }
@@ -417,6 +461,16 @@ struct LibraryPersistenceTests {
         #expect(metadata.fileExtension == "png")
         #expect(try Data(contentsOf: exported) == png)
         #expect(store.records.count == 3)
+        temporary.draggingID = image.id
+        temporary.previewURLs = [textPreview]
+        #expect(store.delete([image.id, text.id]))
+        #expect(FileManager.default.fileExists(atPath: imagePreview.path))
+        #expect(FileManager.default.fileExists(atPath: textPreview.path))
+        temporary.draggingID = nil
+        temporary.previewURLs = []
+        #expect(!FileManager.default.fileExists(atPath: imagePreview.path))
+        #expect(!FileManager.default.fileExists(atPath: textPreview.path))
+        #expect(FileManager.default.fileExists(atPath: exported.path))
         #expect(pasteboard.string(forType: .string) == "保留剪贴板")
     }
 

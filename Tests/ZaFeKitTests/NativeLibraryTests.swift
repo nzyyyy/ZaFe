@@ -144,6 +144,105 @@ struct NativeLibraryTests {
         controller.changeWorkspaceTheme(.native)
     }
 
+    @Test func batchContextAndToolbarShareSelectionAndRejectStaleActions() throws {
+        let env = try TestEnvironment(); defer { env.cleanUp() }
+        let rows = try env.seedNativeBaseline()
+        let host = NativeLibraryController(controller: env.controller)
+        defer { host.close() }
+        host.select(rows[0].id)
+        host.select(rows[2].id, shift: true)
+        let batch = try #require(host.batch)
+        for row in rows.prefix(3) {
+            #expect(host.prepareContextMenu(for: row.id))
+            #expect(host.batch == batch)
+        }
+        #expect(host.recordMenu.makeMenu(for: batch).items.filter { !$0.isSeparatorItem }.map(\.title)
+                == ["已选择 3 项", "收藏剩余 2 项", "删除 3 项…"])
+        host.perform(.delete, batch: batch)
+        #expect(env.controller.pendingDeletion?.ids == batch.ids)
+        #expect(env.controller.pendingDeletion?.permanentCount == 2)
+        env.controller.pendingDeletion = nil
+        host.perform(.star, batch: batch)
+        let favorites = try #require(host.batch)
+        #expect(favorites.actionTitle == "取消收藏 3 项")
+        #expect(favorites.deleteTitle == "移到最近删除（3 项）…")
+        host.perform(.delete, batch: batch)
+        #expect(env.controller.pendingDeletion == nil)
+        #expect(host.prepareContextMenu(for: rows[3].id))
+        #expect(host.multiIDs.isEmpty && host.selectedID == rows[3].id)
+        host.perform(.star, batch: favorites)
+        #expect(rows.prefix(3).allSatisfy { $0.isFavorite })
+        host.select(rows[4].id, command: true)
+        #expect(host.batch?.deleteTitle == "永久删除 2 项…")
+        host.clearSelection()
+        _ = try env.store.capture(.text("refresh"))
+        host.refresh()
+        #expect(host.selectedID == nil && host.multiIDs.isEmpty)
+    }
+
+    @Test func trashSelectionUsesOneRangeForChecksAndMenu() throws {
+        let env = try TestEnvironment(); defer { env.cleanUp() }
+        let records = try env.seedNativeBaseline()
+        #expect(env.store.delete([records[0].id, records[5].id]))
+        let host = NativeLibraryController(controller: env.controller)
+        defer { host.close() }
+        try #require(host.setFilter(.trash))
+        let rows = host.rows
+        try #require(rows.count == 3)
+        host.toggleTrashCheck(rows[0].id, checked: true)
+        host.select(rows[2].id, shift: true)
+        #expect(host.allTrashChecked)
+        host.select(rows[1].id, command: true)
+        let batch = try #require(host.batch)
+        #expect(batch.ids == [rows[0].id, rows[2].id])
+        #expect(host.prepareContextMenu(for: rows[0].id))
+        #expect(host.recordMenu.makeMenu(for: batch).items.filter { !$0.isSeparatorItem }.map(\.title)
+                == ["已选择 2 项", "恢复 2 项", "彻底删除 2 项…"])
+        host.perform(.delete, batch: batch)
+        #expect(host.pendingPurge == batch.ids)
+        host.pendingPurge = nil
+        host.perform(.restore, batch: batch)
+        #expect(host.rows.map(\.id) == [rows[1].id] && host.checkedTrashIDs.isEmpty)
+        host.toggleTrashAll(true)
+        #expect(host.checkedTrashIDs == [rows[1].id])
+        host.toggleTrashAll(false)
+        #expect(host.selectedID == nil)
+    }
+
+    @Test func batchKeysAndBlankSpaceClicks() async throws {
+        let env = try TestEnvironment(); defer { env.cleanUp() }
+        _ = try env.seedNativeBaseline()
+        env.controller.showManager()
+        let host = try #require(env.controller.windows.libraryHost as? NativeLibraryController)
+        let window = host.window
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        host.setFilter(.files)
+        func key(_ code: UInt16, _ letter: String = "") throws -> Bool {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: letter.isEmpty ? [] : .command, timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+            return host.handleKey(event)
+        }
+        let changes = env.pasteboard.changeCount
+        #expect(try key(0, "a"))
+        #expect(host.multiIDs.count == 2)
+        let primary = host.selectedID
+        #expect(try key(8, "c"))
+        _ = try key(36)
+        #expect(env.pasteboard.changeCount == changes)
+        #expect(try key(53))
+        #expect(host.multiIDs.isEmpty && host.selectedID == primary)
+        for x: CGFloat in [300, 740] {
+            host.selectAll()
+            try await Task.sleep(for: .milliseconds(260))
+            try click(window, x: x, y: 110)
+            #expect(host.selectedID == nil && host.multiIDs.isEmpty)
+        }
+        host.selectAll()
+        host.search("txt")
+        #expect(host.multiIDs.isEmpty)
+    }
+
     @Test func multiSelectionTrashAndFileReferences() async throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }
@@ -163,7 +262,7 @@ struct NativeLibraryTests {
         host.select(rows[2].id, shift: true)
         #expect(controller.mainSelectedIDs == Set(rows[0...2].map(\.id)))
         #expect(host.multiIDs.count == 3)
-        host.bulkFavorite()
+        host.perform(.star, batch: try #require(host.batch))
         let allFavorite = rows[0...2].allSatisfy { $0.isFavorite }
         #expect(allFavorite)
         host.select(rows[0].id)
@@ -174,12 +273,12 @@ struct NativeLibraryTests {
         #expect(FileManager.default.fileExists(atPath: validPath))
         host.select(rows[3].id)
         host.select(rows[4].id, command: true)
-        host.bulkDelete()
+        host.perform(.delete, batch: try #require(host.batch))
         let request = try #require(controller.pendingDeletion)
         #expect(request.origin == .manager && request.permanentCount == 2 && request.includesFiles)
         controller.pendingDeletion = nil
         #expect(rows[3].deletedAt == nil && rows[4].deletedAt == nil)
-        host.bulkDelete()
+        host.perform(.delete, batch: try #require(host.batch))
         host.confirmPendingDeletion()
         #expect(!env.store.records.contains { $0.id == rows[3].id || $0.id == rows[4].id })
         #expect(FileManager.default.fileExists(atPath: validPath))
@@ -197,7 +296,7 @@ struct NativeLibraryTests {
         let purged = try #require(host.rows.first { $0.id == rows[5].id })
         host.toggleTrashCheck(purged.id, checked: true)
         #expect(host.multiIDs == [purged.id])
-        host.bulkDelete()
+        host.perform(.delete, batch: try #require(host.batch))
         #expect(host.pendingPurge == [purged.id])
         host.confirmPurge()
         #expect(!env.store.records.contains { $0.id == purged.id })
@@ -362,11 +461,22 @@ struct NativeLibraryTests {
         try click(second, time: true)
         #expect(controller.mainSelection == first.row.id)
         #expect(controller.copiedRecordID == second.row.id)
+        let originalFrame = first.convert(first.bounds, to: nil)
         try click(second, modifiers: .command)
         #expect(controller.mainSelectedIDs == [first.row.id, second.row.id])
+        try await Task.sleep(for: .milliseconds(220))
         let firstAgain = try #require(targets(root).first { $0.row.id == first.row.id })
+        #expect(firstAgain.convert(firstAgain.bounds, to: nil) == originalFrame)
         try click(firstAgain, modifiers: .command)
         #expect(controller.mainSelectedIDs == [second.row.id])
+        try click(firstAgain, modifiers: .shift)
+        let before = env.pasteboard.changeCount
+        try click(firstAgain, time: true)
+        #expect(controller.mainSelectedIDs == [first.row.id])
+        #expect(env.pasteboard.changeCount == before)
+        try await Task.sleep(for: .milliseconds(220))
+        let after = try #require(targets(root).first { $0.row.id == first.row.id })
+        #expect(after.convert(after.bounds, to: nil) == originalFrame)
     }
 }
 

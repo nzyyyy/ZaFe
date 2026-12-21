@@ -43,6 +43,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             installMenu()
             controller.captureTools.onPreviewDockChange = { [weak self] in self?.updateDockIcon() }
             updateDockIcon()
+            let otherInstance = NSWorkspace.shared.runningApplications.contains {
+                $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
+                    ($0.bundleIdentifier == Bundle.main.bundleIdentifier && $0.bundleIdentifier != nil ||
+                     $0.executableURL?.lastPathComponent == "ZaFe")
+            }
+            if !otherInstance {
+                TemporaryContentStore.cleanAbandoned(in: FileManager.default.temporaryDirectory)
+                controller.captureTools.recoverRecordings()
+            }
         } catch {
             let alert = NSAlert()
             alert.messageText = "无法打开 ZaFe 资料库"

@@ -154,6 +154,50 @@ struct CaptureOutputTests {
         #expect(try Data(contentsOf: existing) == contents)
     }
 
+    @Test @MainActor func recoveryOnlyTargetsGeneratedRegularFiles() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let movie = try library.file(UUID().uuidString + ".mov")
+        let other = try library.file("other.mov")
+        let link = library.root.appendingPathComponent(UUID().uuidString + ".mov")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: other)
+        let found = try CaptureTools.abandonedRecordings(in: library.root)
+        #expect(found.map(\.lastPathComponent) == [movie.lastPathComponent])
+        let temp = library.root.appendingPathComponent("ZaFeContent-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let generated = temp.appendingPathComponent(UUID().uuidString + ".txt")
+        let unknown = temp.appendingPathComponent("notes.txt")
+        try Data().write(to: generated)
+        try Data().write(to: unknown)
+        TemporaryContentStore.cleanAbandoned(in: library.root)
+        #expect(!FileManager.default.fileExists(atPath: generated.path))
+        #expect(FileManager.default.fileExists(atPath: unknown.path))
+        #expect(try RecordingClip(start: 0, end: 3, duration: 3).coversFullDuration)
+        #expect(try !RecordingClip(start: 0, end: 2, duration: 3).coversFullDuration)
+    }
+
+    @Test @MainActor func onlyAnExistingFullMovieAllowsDiscardingTheSource() async throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let source = library.root.appendingPathComponent("video.mov")
+        try await CaptureTestSupport.makeVideo(at: source)
+        let duration = try await AVURLAsset(url: source).load(.duration).seconds
+        let playback = RecordingPlayback(source: source)
+        defer { playback.stop() }
+        let output = library.root.appendingPathComponent("export.mp4")
+        func export(start: Double) async throws {
+            let clip = try RecordingClip(start: start, end: duration, duration: duration)
+            playback.write(output, clip: clip, format: .mp4)
+            let deadline = ContinuousClock.now + .seconds(10)
+            while playback.exporting && .now < deadline { try await Task.sleep(for: .milliseconds(30)) }
+            try #require(playback.exportSucceeded)
+        }
+        try await export(start: 0.1)
+        #expect(playback.needsOriginal)
+        try await export(start: 0)
+        #expect(!playback.needsOriginal)
+        try await export(start: 0.1)
+        #expect(playback.needsOriginal)
+    }
+
     @Test @MainActor func recordingPlaybackTrimUpdatesTheNativeClip() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

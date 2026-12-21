@@ -1,5 +1,34 @@
 import AppKit
 
+/// Freeze the scope and labels together while NSMenu runs its tracking loop.
+struct LibraryBatch: Equatable {
+    let ids: Set<UUID>
+    let favorites: Set<UUID>
+    let permanent: Set<UUID>
+    let trash: Bool
+
+    init(_ records: [LibraryRecord], trash: Bool) {
+        ids = Set(records.map(\.id))
+        favorites = Set(records.filter(\.isFavorite).map(\.id))
+        permanent = Set(records.filter { !$0.isProtected }.map(\.id))
+        self.trash = trash
+    }
+
+    var actionTitle: String {
+        if trash { return "恢复 \(ids.count) 项" }
+        if favorites == ids { return "取消收藏 \(ids.count) 项" }
+        if favorites.isEmpty { return "收藏 \(ids.count) 项" }
+        return "收藏剩余 \(ids.count - favorites.count) 项"
+    }
+
+    var deleteTitle: String {
+        if trash { return "彻底删除 \(ids.count) 项…" }
+        if permanent.isEmpty { return "移到最近删除（\(ids.count) 项）…" }
+        if permanent == ids { return "永久删除 \(ids.count) 项…" }
+        return "删除 \(ids.count) 项…"
+    }
+}
+
 @MainActor
 final class RecordMenu: NSObject {
     enum Command: String {
@@ -11,13 +40,20 @@ final class RecordMenu: NSObject {
     private var command: Command?
 
     func chooseCommand(for record: LibraryRecord) -> Command? {
+        chooseCommand(in: makeMenu(for: record))
+    }
+
+    func chooseCommand(in menu: NSMenu) -> Command? {
         command = nil
-        let menu = makeMenu(for: record)
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         return command
     }
 
-    func makeMenu(for record: LibraryRecord) -> NSMenu {
+    func makeMenu(for record: LibraryRecord) -> NSMenu { makeMenu(single: record, batch: nil) }
+
+    func makeMenu(for batch: LibraryBatch) -> NSMenu { makeMenu(single: nil, batch: batch) }
+
+    private func makeMenu(single: LibraryRecord?, batch: LibraryBatch?) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         func add(_ title: String, _ command: Command) {
@@ -25,6 +61,15 @@ final class RecordMenu: NSObject {
             item.target = self
             item.representedObject = command.rawValue
         }
+        if let batch {
+            menu.addItem(withTitle: "已选择 \(batch.ids.count) 项", action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(.separator())
+            add(batch.actionTitle, batch.trash ? .restore : .star)
+            menu.addItem(.separator())
+            add(batch.deleteTitle, .delete)
+            return menu
+        }
+        guard let record = single else { return menu }
         if record.deletedAt != nil {
             add("恢复", .restore)
             add("彻底删除…", .delete)

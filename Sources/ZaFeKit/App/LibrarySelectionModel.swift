@@ -6,6 +6,12 @@ import Observation
 final class LibrarySelectionModel {
     var mainFilter: LibraryFilter? = .all
     private var rangeAnchor: UUID?
+    private var explicitlyCleared = false
+
+    func clearSelection() {
+        mainSelection = nil
+        explicitlyCleared = true
+    }
     var mainPrimarySelection: UUID?
     var mainSelectedIDs = Set<UUID>()
     var mainOptions = LibraryOptions()
@@ -13,6 +19,7 @@ final class LibrarySelectionModel {
     var mainSelection: UUID? {
         get { mainPrimarySelection }
         set {
+            explicitlyCleared = false
             rangeAnchor = nil
             mainPrimarySelection = newValue
             mainSelectedIDs = newValue.map { [$0] } ?? []
@@ -25,6 +32,7 @@ final class LibrarySelectionModel {
 
     func setSelectedIDs(_ ids: Set<UUID>, visible: [LibraryRecord]) {
         rangeAnchor = nil
+        explicitlyCleared = ids.isEmpty
         mainSelectedIDs = ids
         adjustPrimary(visible: visible)
     }
@@ -42,7 +50,7 @@ final class LibrarySelectionModel {
         mainSelectedIDs.formIntersection(visible.map(\.id))
         if let rangeAnchor, !mainSelectedIDs.contains(rangeAnchor) { self.rangeAnchor = nil }
         adjustPrimary(visible: visible)
-        if mainSelectedIDs.isEmpty, let first = visible.first { mainSelection = first.id }
+        if !explicitlyCleared, mainSelectedIDs.isEmpty, let first = visible.first { mainSelection = first.id }
     }
 
     /// 内容库的单击/⌘/Shift 多选入口。
@@ -54,6 +62,7 @@ final class LibrarySelectionModel {
             return
         }
         guard let index = visible.firstIndex(where: { $0.id == id }) else { return }
+        explicitlyCleared = false
         if extending, let anchor = rangeAnchor ?? mainSelection,
            let anchorIndex = visible.firstIndex(where: { $0.id == anchor }) {
             rangeAnchor = anchor
@@ -64,7 +73,8 @@ final class LibrarySelectionModel {
             rangeAnchor = nil
             if mainSelectedIDs.contains(id) {
                 mainSelectedIDs.remove(id)
-                if mainPrimarySelection == id { mainPrimarySelection = mainSelectedIDs.first }
+                explicitlyCleared = mainSelectedIDs.isEmpty
+                adjustPrimary(visible: visible)
             } else {
                 mainSelectedIDs.insert(id)
                 mainPrimarySelection = id

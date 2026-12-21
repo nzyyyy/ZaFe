@@ -15,16 +15,23 @@ struct DeleteRequest: Identifiable {
     var permanentCount: Int { permanentIDs.count }
     let includesFiles: Bool
     var changed = false
+    var unfavoriteIDs: Set<UUID>?
 
     var title: String {
+        if unfavoriteIDs != nil { return "取消收藏并永久清理？" }
         if permanentCount == 0 { return "将 \(ids.count) 条记录移到最近删除？" }
         return protectedCount == 0 ? "永久删除 \(ids.count) 条记录？" : "删除所选的 \(ids.count) 条记录？"
     }
     var confirmTitle: String {
+        if unfavoriteIDs != nil { return "取消收藏并清理" }
         if permanentCount == 0 { return "移到最近删除" }
         return protectedCount == 0 ? "永久删除" : "删除 \(ids.count) 条记录"
     }
     var message: String {
+        if let unfavoriteIDs {
+            let selected = permanentIDs.intersection(unfavoriteIDs).count
+            return "按当前保留规则，将永久删除所选记录中的 \(selected) 条和其他历史中的 \(permanentCount - selected) 条，包括对应的本地附件。原始引用文件不受影响。此操作无法撤销。"
+        }
         var lines: [String] = changed ? ["记录或保护状态已变化，请重新确认。"] : []
         if permanentCount > 0 { lines.append("\(permanentCount) 条普通历史将被永久删除，无法恢复。") }
         if protectedCount > 0 { lines.append("\(protectedCount) 条记录将移到最近删除，保留 \(HistoryLimits.trashDays) 天。") }
@@ -132,6 +139,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
         translation = TranslationController(settings: settings, clipboard: clipboard)
         super.init()
+        store.onPermanentDeletion = { [weak temporaryContent] ids in temporaryContent?.purge(ids) }
         store.currentSurface = { [weak self] in
             guard let self, let window = NSApp?.keyWindow else { return .library }
             if window === panel { return .quick }
@@ -323,7 +331,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
            let native = windows.libraryHost as? NativeLibraryController, native.handleKey(event) {
             return nil
         }
-        if NSApp.keyWindow === windows.mainWindow, mainFilter != .trash, event.keyCode == 49, !isEditingText,
+        if NSApp.keyWindow === windows.mainWindow, mainFilter != .trash, mainSelectedIDs.count == 1, event.keyCode == 49, !isEditingText,
            let record = store.records.first(where: { $0.id == mainSelection }), canPreview(record) {
             preview(record, origin: .manager)
             return nil

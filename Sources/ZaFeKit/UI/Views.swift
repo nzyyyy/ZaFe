@@ -28,7 +28,7 @@ struct RecordDetailView: View {
                     }
                     Button {
                         guard controller.finishLibraryDraft() else { return }
-                        controller.store.setFavorite(record, !record.isFavorite)
+                        controller.setFavorite([record.id], !record.isFavorite, origin: origin)
                     } label: {
                         FoldIcon(record.isFavorite ? "star.fill" : "star")
                     }.help(record.isFavorite ? "取消收藏" : "收藏").accessibilityLabel(record.isFavorite ? "取消收藏" : "收藏")

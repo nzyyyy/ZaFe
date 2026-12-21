@@ -120,6 +120,7 @@ extension AppController {
 
     private func presentPreview(_ urls: [URL], origin: OperationOrigin) {
         windows.previewURLs = urls
+        temporaryContent.previewURLs = urls
         NSApp.activate()
         guard let previewPanel = QLPreviewPanel.shared() else { return }
         // Keep the originating window in the responder chain until Quick Look takes control.
@@ -172,6 +173,18 @@ extension AppController {
         try actions.draggingWriters(for: record)
     }
 
+    func setFavorite(_ ids: Set<UUID>, _ value: Bool, origin: OperationOrigin) {
+        if !value {
+            let removals = store.unfavoriteRemovals(ids)
+            if !removals.isEmpty {
+                pendingDeletion = DeleteRequest(origin: origin, ids: removals, permanentIDs: removals,
+                                                includesFiles: false, unfavoriteIDs: ids)
+                return
+            }
+        }
+        store.setFavorite(ids, value)
+    }
+
     func requestDeletion(of records: [LibraryRecord], origin: OperationOrigin) {
         let active = records.filter { $0.deletedAt == nil }
         guard !active.isEmpty else { return }
@@ -186,6 +199,10 @@ extension AppController {
     func confirmPendingDeletion() {
         guard let request = pendingDeletion else { return }
         pendingDeletion = nil
+        if let ids = request.unfavoriteIDs {
+            store.setFavorite(ids, false, confirmedRemovals: request.permanentIDs)
+            return
+        }
         let active = store.records.filter { request.ids.contains($0.id) && $0.deletedAt == nil }
         let permanent = Set(active.filter { !$0.isProtected }.map(\.id))
         guard active.count == request.ids.count, permanent == request.permanentIDs else {
@@ -235,13 +252,13 @@ extension AppController {
                   let reference = record.references.first(where: { $0.id == referenceID }) else { return }
             relocate(record, reference: reference, origin: notice.surface == .quick ? .quickPanel : .manager)
         case let .undoDelete(ids, date):
-            store.clearNotice(notice)
             let valid = store.records.filter { ids.contains($0.id) && $0.deletedAt == date }
             guard valid.count == ids.count else {
+                store.clearNotice(notice)
                 store.notify("记录状态已变化，请在最近删除中查看。", level: .warning, surface: notice.surface)
                 return
             }
-            store.restore(ids)
+            if store.restore(ids) { store.clearNotice(notice) }
         case let .viewConflict(id):
             guard let draft = store.records.first(where: { $0.id == id && $0.deletedAt == nil }) else {
                 store.clearNotice(notice)
@@ -265,6 +282,11 @@ extension AppController {
     }
 
     nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        MainActor.assumeIsolated { panel.dataSource = nil; panel.delegate = nil; windows.previewURLs = [] }
+        MainActor.assumeIsolated {
+            panel.dataSource = nil
+            panel.delegate = nil
+            windows.previewURLs = []
+            temporaryContent.previewURLs = []
+        }
     }
 }

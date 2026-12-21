@@ -93,7 +93,7 @@ extension WorkspacePanelStyle {
         .accessibilityElement(children: .combine)
     }
 
-    private func mark(_ kind: RecordKind) -> some View {
+    func mark(_ kind: RecordKind) -> some View {
         let colors: (UInt32, UInt32) = switch kind {
         case .text: (0xdfe9fc, 0x365f9a)
         case .image: (0xdfd6fc, 0x6945ad)

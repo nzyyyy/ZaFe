@@ -11,6 +11,47 @@ import UniformTypeIdentifiers
 struct LibraryActionTests {
     let now = Date(timeIntervalSince1970: 2_000_000_000)
 
+    @Test func unstarRechecksWhichOtherRecordWillBeRemoved() throws {
+        let env = try TestEnvironment(); defer { env.cleanUp() }
+        env.store.settings.historyCount = 1
+        let older = try env.store.capture(.text("older"))
+        let newer = try env.store.capture(.text("newer"), favorite: true)
+        env.controller.setFavorite([newer.id], false, origin: .quickPanel)
+        #expect(env.controller.pendingDeletion?.permanentIDs == [older.id])
+        #expect(newer.isFavorite && env.store.records.count == 2)
+        env.store.setFavorite(older, true)
+        env.controller.confirmPendingDeletion()
+        #expect(newer.isFavorite && older.isFavorite)
+        env.store.setFavorite(older, false)
+        env.controller.setFavorite([newer.id], false, origin: .manager)
+        env.controller.confirmPendingDeletion()
+        #expect(env.store.records.map(\.id) == [newer.id])
+        #expect(!newer.isFavorite)
+    }
+
+    @Test func trashSelectionSurvivesFailedFlush() throws {
+        let library = try TestLibrary(); defer { library.clean() }
+        let store = try LibraryStore(directory: library.root, settings: library.settings, inMemory: true,
+                                     saveNoteChanges: { _ in throw CocoaError(.fileWriteUnknown) })
+        let board = NSPasteboard(name: .init(UUID().uuidString))
+        let controller = AppController(store: store, settings: library.settings, pasteboard: board)
+        controller.clipboard.stop()
+        defer { controller.stop(); board.releaseGlobally() }
+        let note = try #require(store.newNote())
+        #expect(store.delete(note))
+        let draft = try #require(store.newNote())
+        let host = NativeLibraryController(controller: controller)
+        try #require(host.setFilter(.trash))
+        host.toggleTrashCheck(note.id, checked: true)
+        store.updateNote(draft, body: "pending")
+        host.restore([note.id])
+        #expect(host.checkedTrashIDs == [note.id] && host.trashSelection == note.id)
+        host.pendingPurge = [note.id]
+        host.confirmPurge()
+        #expect(host.checkedTrashIDs == [note.id] && host.trashSelection == note.id)
+        #expect(note.deletedAt != nil && store.records.contains(note))
+    }
+
     @Test func addingFilesReportsSuccessWithoutOpeningQuickPanel() throws {
         let application = NSApplication.shared
         let library = try TestLibrary(); defer { library.clean() }
