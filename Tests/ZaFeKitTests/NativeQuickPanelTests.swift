@@ -59,7 +59,7 @@ struct NativeQuickPanelTests {
             let point = list.contentView.convert(NSPoint(x: 60, y: 24), to: nil)
             let row = try #require(panel.contentView?.hitTest(point) as? QuickRowTarget.Target)
             let rect = row.convert(row.bounds, to: list)
-            #expect(rect.minX == PanelScrollStyling.columnInset)
+            #expect(rect.minX + 8 == PanelScrollStyling.columnInset)
             #expect(list.bounds.width - rect.maxX == PanelScrollStyling.columnInset)
             #expect(rect.maxX <= list.contentView.frame.maxX)
         }

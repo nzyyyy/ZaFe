@@ -461,7 +461,7 @@ struct NativeLibraryTests {
         let first = try #require(all.first)
         let list = try #require(first.enclosingScrollView)
         let rowRect = first.convert(first.bounds, to: list)
-        #expect(abs(rowRect.minX - PanelScrollStyling.columnInset) <= 0.5)
+        #expect(abs(rowRect.minX + 8 - PanelScrollStyling.columnInset) <= 0.5)
         #expect(abs(list.bounds.width - rowRect.maxX - PanelScrollStyling.columnInset) <= 0.5)
         try click(first)
         #expect(controller.mainSelection == first.row.id)

@@ -148,7 +148,8 @@ extension WorkspacePanelStyle {
             }
             .contentShape(Rectangle()).onHover { onCopyHover?($0) }
         }
-        .padding(.horizontal, QuickRowTarget.horizontalInset)
+        .padding(.leading, PanelScrollStyling.rowLeadingInset)
+        .padding(.trailing, QuickRowTarget.horizontalInset)
         .frame(height: metrics.height)
         .background(selected ? theme.selection : hovered ? ink.opacity(0.055) : .clear)
         .overlay(alignment: .bottomTrailing) {

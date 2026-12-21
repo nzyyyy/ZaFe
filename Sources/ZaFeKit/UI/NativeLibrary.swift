@@ -715,6 +715,7 @@ struct NativeLibraryView: View {
                             } else {
                                 ForEach(model.rows, id: \.id) { record in
                                     LibraryRowView(model: model, record: record, style: style)
+                                        .padding(.leading, -PanelScrollStyling.rowLeadingInset)
                                 }
                             }
                         }

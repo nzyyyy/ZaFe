@@ -27,6 +27,7 @@ extension View {
 @MainActor
 enum PanelScrollStyling {
     static let columnInset: CGFloat = 17
+    static let rowLeadingInset: CGFloat = 8
 
     static func apply(in root: NSView, theme: WorkspaceTheme = .native) {
         for view in root.subviews {

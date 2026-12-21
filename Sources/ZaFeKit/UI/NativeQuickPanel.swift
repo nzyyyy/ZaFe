@@ -229,6 +229,7 @@ struct NativeQuickPanel: View {
                         }
                         ForEach(model.rows, id: \.id) { record in
                             NativeQuickRow(model: model, record: record, style: style)
+                                .padding(.leading, -PanelScrollStyling.rowLeadingInset)
                         }
                     }
                 }
