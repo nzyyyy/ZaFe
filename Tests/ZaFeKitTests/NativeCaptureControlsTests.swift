@@ -268,9 +268,12 @@ struct NativeCaptureControlsTests {
         func slider(_ label: String) -> NSSlider? {
             descendants(bar).compactMap { $0 as? NSSlider }.first { $0.accessibilityLabel() == label }
         }
-        for label in ["播放位置", "裁剪起点", "裁剪终点"] {
-            #expect(slider(label) != nil)
-        }
+        let track = try #require(bar.subviews.compactMap { $0 as? ClipTrack }.first)
+        #expect(track.isHidden)
+        #expect(bar.bounds.height == 92)
+        #expect(slider("音量") != nil)
+        #expect(button("切换全屏") != nil)
+        #expect(button("画中画") != nil)
         let format = try #require(descendants(bar).compactMap { $0 as? NSPopUpButton }.first)
         #expect(format.accessibilityLabel() == "导出格式")
         #expect(format.itemTitles == ["MP4", "GIF", "WebP"])
@@ -282,17 +285,38 @@ struct NativeCaptureControlsTests {
         position.doubleValue = 0.25
         position.sendAction(position.action, to: position.target)
         try await waitUntil { abs(playback.player.currentTime().seconds - 0.25) < 0.03 }
-        let startSlider = try #require(slider("裁剪起点"))
-        startSlider.doubleValue = 0.23
-        startSlider.sendAction(startSlider.action, to: startSlider.target)
-        try await waitUntil { abs(playback.start - 0.23) < 0.001 }
+        let trim = try #require(button("裁剪"))
+        trim.sendAction(trim.action, to: trim.target)
+        try await waitUntil { !track.isHidden && bar.bounds.height == 154 }
+        func edit(_ name: String, _ text: String) throws {
+            let field = try #require(bar.subviews.compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == name })
+            field.stringValue = text
+            field.sendAction(field.action, to: field.target)
+        }
+        try edit("裁剪起点", "00:00.23")
+        try edit("裁剪终点", "0.80")
         #expect(abs(playback.start - 0.23) < 0.001)
-        let endSlider = try #require(slider("裁剪终点"))
-        endSlider.doubleValue = 0.80
-        endSlider.sendAction(endSlider.action, to: endSlider.target)
-        try await waitUntil { abs(playback.end - 0.80) < 0.001 }
         #expect(abs(playback.end - 0.80) < 0.001)
-
+        #expect(NativePlaybackBar.seconds("01:60") == nil)
+        #expect(NativePlaybackBar.seconds("nan") == nil)
+        trim.sendAction(trim.action, to: trim.target)
+        try await waitUntil { track.isHidden && bar.bounds.height == 92 }
+        #expect(bar.subviews.compactMap { $0 as? NSTextField }.contains { !$0.isHidden && $0.stringValue == "已裁剪 00:00.57" })
+        trim.sendAction(trim.action, to: trim.target)
+        try await waitUntil { !track.isHidden }
+        let reset = try #require(button("重置"))
+        reset.sendAction(reset.action, to: reset.target)
+        #expect(playback.start == 0 && playback.end == playback.duration)
+        try await waitUntil { track.end == playback.duration && track.start == 0 }
+        func mouse(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+            let location = track.convert(NSPoint(x: x, y: track.bounds.midY), to: nil)
+            return try #require(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        track.mouseDown(with: try mouse(.leftMouseDown, x: track.bounds.width - 6))
+        track.mouseDragged(with: try mouse(.leftMouseDragged, x: 18 + (track.bounds.width - 24) * 0.8 / playback.duration))
+        #expect(abs(playback.end - 0.8) < 0.001)
         playback.setClipStart(12)
         #expect(abs(playback.start - 0.79) < 0.001)
         playback.setClipEnd(-1)
@@ -476,10 +500,10 @@ struct NativeCaptureControlsTests {
     }
 
     @Test func playbackExportStatusFitsMinimumWidth() throws {
-        let bar = NativePlaybackBar(frame: CGRect(x: 0, y: 0, width: 435, height: 169))
+        let bar = NativePlaybackBar(frame: CGRect(x: 0, y: 0, width: 435, height: 116))
         let error = "导出失败，无法写入选中的文件夹，请检查文件夹权限后重试。"
         for busy in [true, false] {
-            bar.update(theme: .light, duration: 60, position: 0, playing: false, start: 0, end: 60,
+            bar.update(theme: .light, duration: 60, position: 0, playing: false, start: 2, end: 50,
                        format: .webp, exporting: busy, hasExport: true, message: busy ? "" : error)
             bar.layoutSubtreeIfNeeded()
             let buttons = bar.subviews.compactMap { $0 as? NSButton }
@@ -488,10 +512,13 @@ struct NativeCaptureControlsTests {
             #expect(bar.bounds.maxY - export.frame.maxY >= 8)
             let row = bar.subviews.filter { !$0.isHidden && $0.frame.midY == export.frame.midY }
                 .sorted { $0.frame.minX < $1.frame.minX }
-            #expect(row.count == (busy ? 3 : 4))
+            #expect(row.count == 5)
             #expect(row.allSatisfy { bar.bounds.contains($0.frame) && $0.frame.width > 0 })
             #expect(zip(row, row.dropFirst()).allSatisfy { $0.frame.maxX <= $1.frame.minX })
-            if !busy { #expect(row.first?.toolTip == error) }
+            if !busy {
+                let message = try #require(bar.subviews.first { $0.toolTip == error })
+                #expect(message.frame.maxY < export.frame.minY)
+            }
         }
     }
 

@@ -663,12 +663,28 @@ extension NativeLibraryTests {
         #expect([1, 1.5, 3, 8].map { ZoomableImageView.decodeSize(for: $0) } == [2048, 4096, 8192, 8192])
     }
 
+    @Test func imagePinchKeepsPointerOverTheSamePixel() {
+        let viewport = CGSize(width: 400, height: 300)
+        let fit = CGSize(width: 400, height: 200)
+        let initial = ImagePinch(zoom: 1, offset: .zero, anchor: UnitPoint(x: 0.75, y: 0.5))
+        let enlarged = initial.target(magnification: 2, fit: fit, viewport: viewport)
+        #expect(enlarged.zoom == 2)
+        #expect(enlarged.offset == CGPoint(x: 300, y: 50))
+        let panned = ImagePinch(zoom: 2, offset: CGPoint(x: 150, y: 80), anchor: .center)
+        #expect(panned.target(magnification: 1.5, fit: fit, viewport: viewport).offset == CGPoint(x: 325, y: 195))
+        let small = panned.target(magnification: 0.1, fit: fit, viewport: viewport)
+        #expect(small.zoom == 0.25 && small.offset == .zero)
+        #expect(panned.target(magnification: 10, fit: fit, viewport: viewport).zoom == 8)
+        let original = ImagePinch(zoom: 12, offset: .zero, anchor: .center)
+        #expect(original.target(magnification: 0.9, fit: fit, viewport: viewport).zoom == 10.8)
+    }
+
     @Test func zoomedOCRMovesBothScrollAxes() async throws {
         let png = try samplePNG()
         let bitmap = try #require(NSBitmapImageRep(data: png)?.cgImage)
         let image = RecordImage(image: bitmap, pixelWidth: 1600, pixelHeight: 1200)
         func content(_ origin: CGFloat) -> ZoomableImageView {
-            ZoomableImageView(image: image, detail: "", zoom: .constant(4),
+            ZoomableImageView(image: image, zoom: .constant(4),
                               boxes: [CGRect(x: origin, y: origin, width: 0.06, height: 0.05)])
         }
         let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 560, height: 420),
@@ -696,6 +712,19 @@ extension NativeLibraryTests {
         try await Task.sleep(for: .milliseconds(200))
         let near = scroll.contentView.bounds.origin
         #expect(near.x < 10 && near.y < 10)
+
+        #expect(!scroll.usesPredominantAxisScrolling)
+        for phase in [NSEvent.Phase.began, .changed, .ended] {
+            let pan = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                           wheel1: -80, wheel2: -120, wheel3: 0))
+            pan.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+            let event = try #require(NSEvent(cgEvent: pan))
+            scroll.scrollWheel(with: event)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        let moved = scroll.contentView.bounds.origin
+        #expect(moved.x > near.x)
+        #expect(moved.y > near.y)
     }
 }
 
@@ -824,7 +853,7 @@ extension NativeLibraryTests {
         let doc = try #require(scroll.documentView)
         let height = doc.frame.height
         try #require(height > 400)
-        try click(preview, x: 296, y: 36) // 放大图片
+        try click(preview, x: root.bounds.midX, y: 30) // 放大图片
         try await Task.sleep(for: .milliseconds(180))
         #expect(abs(doc.frame.height - height * 1.25) < 2)
         env.controller.changeWorkspaceTheme(.light)

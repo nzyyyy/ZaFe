@@ -1,45 +1,132 @@
 import SwiftUI
 
+struct ImagePinch {
+    let zoom: CGFloat
+    let offset: CGPoint
+    let anchor: UnitPoint
+
+    func target(magnification: CGFloat, fit: CGSize, viewport: CGSize) -> (zoom: CGFloat, offset: CGPoint) {
+        // Actual size can exceed the toolbar limit on very large images.
+        let next = min(max(8, zoom), max(0.25, zoom * magnification))
+        func origin(_ offset: CGFloat, _ anchor: CGFloat, _ length: CGFloat, _ available: CGFloat) -> CGFloat {
+            let inset = max(0, available - length * zoom) / 2
+            let focus = anchor * available
+            let pixel = min(length * zoom, max(0, offset + focus - inset))
+            return min(max(0, length * next - available), max(0, pixel * next / zoom - focus))
+        }
+        return (next, CGPoint(x: origin(offset.x, anchor.x, fit.width, viewport.width),
+                              y: origin(offset.y, anchor.y, fit.height, viewport.height)))
+    }
+}
+
+private struct ImagePanConfiguration: NSViewRepresentable {
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            enclosingScrollView?.usesPredominantAxisScrolling = false
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {}
+}
+
 struct ZoomableImageView: View {
     let image: RecordImage
-    let detail: String
+    var floating = false
+    var isQuickPanel = false
     @Binding var zoom: CGFloat
     var boxes: [CGRect] = []
+    @State private var visible = false
+    @State private var hovering = false
+    @State private var activity = 0
+    @FocusState private var focused: Bool
     @State private var position = ScrollPosition()
+    @State private var scrollOffset = CGPoint.zero
+    @State private var pinch: ImagePinch?
+    @GestureState private var pinching = false
     @Environment(\.workspaceTheme) private var theme
 
     var body: some View {
         GeometryReader { proxy in
-            let fit = fittedSize(for: image, in: proxy.size)
-            ScrollView([.horizontal, .vertical]) {
-                Image(decorative: image.image, scale: 1)
-                    .resizable()
-                    .frame(width: fit.width * zoom, height: fit.height * zoom)
-                    .overlay {
-                        Canvas { context, size in
-                            for box in boxes {
-                                let rect = box.applying(CGAffineTransform(scaleX: size.width, y: size.height))
-                                context.fill(Path(rect), with: .color(.yellow.opacity(0.35)))
-                                context.stroke(Path(rect), with: .color(.orange), lineWidth: 1)
-                            }
-                        }.allowsHitTesting(false)
+            let size = CGSize(width: proxy.size.width, height: max(1, proxy.size.height - (floating ? 0 : 36)))
+            let fit = fittedSize(for: image, in: size)
+            let toolbar = controls(for: image, fit: fit, compact: size.width < 385)
+            VStack(spacing: 0) {
+                ScrollView([.horizontal, .vertical]) {
+                    Image(decorative: image.image, scale: 1)
+                        .resizable()
+                        .frame(width: fit.width * zoom, height: fit.height * zoom)
+                        .overlay {
+                            Canvas { context, size in
+                                for box in boxes {
+                                    let rect = box.applying(CGAffineTransform(scaleX: size.width, y: size.height))
+                                    context.fill(Path(rect), with: .color(.yellow.opacity(0.35)))
+                                    context.stroke(Path(rect), with: .color(.orange), lineWidth: 1)
+                                }
+                            }.allowsHitTesting(false)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .frame(minWidth: size.width, minHeight: size.height, alignment: .center)
+                        .background(ImagePanConfiguration())
+                        .accessibilityLabel("已保存的图片，\(image.pixelWidth) 乘 \(image.pixelHeight) 像素")
+                }
+                .frame(width: size.width, height: size.height)
+                .scrollPosition($position)
+                .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { _, offset in
+                    scrollOffset = offset
+                }
+                .simultaneousGesture(magnification(fit: fit, viewport: size), isEnabled: !isQuickPanel)
+                .onChange(of: pinching) { if !pinching { pinch = nil } }
+                .onChange(of: boxes) { _, targets in
+                    guard let box = targets.first else { return }
+                    let x = fit.width * zoom * box.midX - size.width / 2
+                    let y = fit.height * zoom * box.midY - size.height / 2
+                    position.scrollTo(x: max(0, x), y: max(0, y))
+                }
+                .overlay(alignment: .bottom) {
+                    if floating {
+                        toolbar
+                            .background(.regularMaterial, in: Capsule())
+                            .onHover { hovering = $0 }
+                            .focusSection()
+                            .focused($focused)
+                            .opacity(visible || hovering || focused ? 1 : 0)
+                            .allowsHitTesting(visible || hovering || focused)
+                            .padding(.bottom, 12)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .center)
-                    .accessibilityLabel("已保存的图片，\(image.pixelWidth) 乘 \(image.pixelHeight) 像素")
+                }
+                if !floating { toolbar }
             }
-            .contentMargins(.bottom, boxes.isEmpty ? 0 : 64, for: .scrollContent)
-            .scrollPosition($position)
-            .onChange(of: boxes) { _, targets in
-                guard let box = targets.first else { return }
-                let x = fit.width * zoom * box.midX - proxy.size.width / 2
-                let y = fit.height * zoom * box.midY - proxy.size.height / 2
-                position.scrollTo(x: max(0, x), y: max(0, y))
+            .onContinuousHover { phase in
+                guard floating else { return }
+                switch phase {
+                case .active: activity &+= 1
+                case .ended: visible = false
+                }
             }
-            .overlay(alignment: .bottom) {
-                controls(for: image, fit: fit, compact: proxy.size.width < 465)
+            .onChange(of: zoom) { if floating { activity &+= 1 } }
+            .task(id: activity) {
+                guard floating else { return }
+                visible = true
+                try? await Task.sleep(for: .milliseconds(1500))
+                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.15)) { visible = false } }
             }
         }
+    }
+
+    private func magnification(fit: CGSize, viewport: CGSize) -> some Gesture {
+        MagnifyGesture()
+            .updating($pinching) { _, active, _ in active = true }
+            .onChanged { value in
+                let start = pinch ?? ImagePinch(zoom: zoom, offset: scrollOffset, anchor: value.startAnchor)
+                if pinch == nil { pinch = start }
+                let target = start.target(magnification: value.magnification, fit: fit, viewport: viewport)
+                zoom = target.zoom
+                position.scrollTo(point: target.offset)
+            }
     }
 
     static func decodeSize(for zoom: CGFloat) -> Int {
@@ -58,39 +145,46 @@ struct ZoomableImageView: View {
     }
 
     private func controls(for image: RecordImage, fit: CGSize, compact: Bool) -> some View {
-        HStack(spacing: 8) {
-            Button { zoom = max(0.25, zoom / 1.25) } label: { FoldIcon("minus.magnifyingglass") }
-                .disabled(zoom <= 0.25).help("缩小").accessibilityLabel("缩小图片")
-            Text(zoom, format: .percent.precision(.fractionLength(0)))
-                .font(.caption).monospacedDigit().frame(minWidth: 44)
-            Button { zoom = min(8, zoom * 1.25) } label: { FoldIcon("plus.magnifyingglass") }
-                .disabled(zoom >= 8).help("放大").accessibilityLabel("放大图片")
-            Divider().frame(height: 16)
-            Button("适应窗口") { zoom = 1 }.font(.caption)
-            Button("实际大小") {
-                let scale = CGFloat(image.pixelWidth) / fit.width
-                zoom = scale
-            }.font(.caption)
-            if !compact {
-                Divider().frame(height: 16)
-                Text("\(image.pixelWidth)×\(image.pixelHeight)" + (detail.isEmpty ? "" : " · " + detail))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let actual = CGFloat(image.pixelWidth) / fit.width
+        return HStack(spacing: 4) {
+            if !floating {
+                if !isQuickPanel && !compact {
+                    Text("\(image.pixelWidth) × \(image.pixelHeight) px")
+                        .font(.caption).foregroundStyle(theme.muted)
+                }
+                Spacer(minLength: 0)
             }
+            Button { zoom = max(0.25, zoom / 1.25) } label: { FoldIcon("minus.magnifyingglass", size: 16) }
+                .disabled(zoom <= 0.25).help("缩小").accessibilityLabel("缩小图片")
+            Text(zoom / actual, format: .percent.precision(.fractionLength(0)))
+                .font(.caption).monospacedDigit().frame(minWidth: 44)
+            Button { zoom = min(8, zoom * 1.25) } label: { FoldIcon("plus.magnifyingglass", size: 16) }
+                .disabled(zoom >= 8).help("放大").accessibilityLabel("放大图片")
+            Divider().frame(height: 16).padding(.horizontal, 4)
+            Button { zoom = 1 } label: {
+                FoldIcon("arrow.up.left.and.arrow.down.right", size: 16)
+                    .foregroundStyle(zoom == 1 ? theme.accent : theme.ink)
+            }
+            .background(zoom == 1 ? theme.selection : .clear, in: FoldShape())
+            .help("适应窗口").accessibilityLabel("适应窗口")
+            Button { zoom = actual } label: {
+                Text("1:1").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(zoom == actual && zoom != 1 ? theme.accent : theme.ink)
+            }
+            .background(zoom == actual && zoom != 1 ? theme.selection : .clear, in: FoldShape())
+            .help("实际大小").accessibilityLabel("实际大小")
         }
         .buttonStyle(WorkspaceControlStyle())
         .lineLimit(1)
-        .padding(.horizontal, compact ? 4 : 12).padding(.vertical, compact ? 2 : 9)
-        .background(theme.surface,
-                    in: RoundedRectangle(cornerRadius: theme.buttonRadius))
-        .overlay { RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.line).allowsHitTesting(false) }
-        .padding(compact ? 4 : 12)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, floating ? 8 : 0)
+        .frame(height: 36)
     }
 }
 
 struct ZoomableRecordImageView: View {
     let record: LibraryRecord
     let store: LibraryStore
+    var isQuickPanel = false
     var boxes: [CGRect] = []
     @State private var loaded: RecordImage?
     @State private var zoom: CGFloat = 1
@@ -101,7 +195,7 @@ struct ZoomableRecordImageView: View {
     var body: some View {
         Group {
             if let loaded {
-                ZoomableImageView(image: loaded, detail: record.subtitle, zoom: $zoom, boxes: boxes)
+                ZoomableImageView(image: loaded, isQuickPanel: isQuickPanel, zoom: $zoom, boxes: boxes)
             } else if failed {
                 ContentUnavailableView { Label { Text("找不到图片") } icon: { FoldIcon("photo.badge.exclamationmark", size: 28) } }
             } else {
@@ -146,7 +240,7 @@ struct ImageDetailView: View {
                     .font(.caption).controlSize(.small).padding(.top, 6)
                     .frame(maxWidth: .infinity)
             }
-            ZoomableRecordImageView(record: record, store: controller.store, boxes: hit?.boxes ?? [])
+            ZoomableRecordImageView(record: record, store: controller.store, isQuickPanel: origin == .quickPanel, boxes: hit?.boxes ?? [])
             if hit == nil && origin == .manager {
                 ViewThatFits(in: .vertical) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -257,7 +351,7 @@ struct NoteAttachmentPreview: View {
             .padding(.horizontal, 16).frame(height: 40)
             WorkspaceDivider()
             if let loaded {
-                ZoomableImageView(image: loaded, detail: "", zoom: $zoom)
+                ZoomableImageView(image: loaded, floating: true, zoom: $zoom)
                     .workspaceTheme(settings.workspaceTheme)
             } else if failed {
                 ContentUnavailableView { Label { Text("找不到图片") } icon: { FoldIcon("photo.badge.exclamationmark", size: 28) } }

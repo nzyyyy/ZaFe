@@ -56,9 +56,9 @@ struct NativeCaptureEvidence {
                     try await capture(.recording, theme, recorder, suffix: "-" + phase.rawValue)
                 }
             }
-            let playback = NativePlaybackBar(frame: CGRect(x: 0, y: 0, width: 435, height: 169))
+            let playback = NativePlaybackBar(frame: CGRect(x: 0, y: 0, width: 435, height: 178))
             playback.update(theme: theme, duration: 60, position: 18, playing: false, start: 2, end: 50,
-                            format: .mp4, exporting: false, hasExport: true, message: "导出失败")
+                            format: .mp4, exporting: false, hasExport: true, message: "导出失败", trimming: true)
             try await capture(.playback, theme, playback)
             let pin = PinChromeView(frame: CGRect(x: 0, y: 0, width: 305, height: 210))
             pin.update(theme: theme, passesMouse: false, live: false, appName: "", sourceTitle: "", iconPNG: "")
