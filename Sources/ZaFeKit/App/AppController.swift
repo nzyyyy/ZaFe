@@ -124,6 +124,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored private var cleanupTimer: Timer?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored var statusItem: NSStatusItem?
+    @ObservationIgnored var onDockChange: (() -> Void)?
     @ObservationIgnored var onSelectionStart: (() -> Void)?
 
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
@@ -345,6 +346,16 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         quickQuery = ""
         quickDetailID = nil
         showQuickPanel()
+    }
+
+    var shouldShowDockIcon: Bool {
+        settings.dockMode.showsIcon(hasWindow: windows.hasDockWindow,
+                                    hasMinimizedPreview: captureTools.hasMinimizedPreview)
+    }
+
+    func setDockMode(_ mode: DockMode) {
+        settings.dockMode = mode
+        onDockChange?()
     }
 
     func setSidebarVisible(_ visible: Bool) {

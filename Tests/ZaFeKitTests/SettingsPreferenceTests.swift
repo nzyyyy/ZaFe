@@ -26,15 +26,48 @@ struct SettingsPreferenceTests {
         #expect(item.keyEquivalentModifierMask == [.control, .shift, .command])
     }
 
-    @Test func dockIconDefaultsToHiddenAndPersistsChanges() {
+    @Test func dockModeMigratesLegacyPreferenceAndPersists() {
         let defaults = MemoryDefaults()
+        #expect(AppSettings(defaults: defaults).dockMode == .automatic)
+        defaults.set(false, forKey: "showInDock")
+        #expect(AppSettings(defaults: defaults).dockMode == .automatic)
+        defaults.set(true, forKey: "showInDock")
         let settings = AppSettings(defaults: defaults)
-        #expect(!settings.showInDock)
-        settings.showInDock = true
-        let reloaded = AppSettings(defaults: defaults)
-        #expect(reloaded.showInDock)
-        reloaded.showInDock = false
-        #expect(!AppSettings(defaults: defaults).showInDock)
+        #expect(settings.dockMode == .always)
+        for mode in DockMode.allCases {
+            settings.dockMode = mode
+            #expect(AppSettings(defaults: defaults).dockMode == mode)
+        }
+    }
+
+    @Test func dockModeTracksWindowsUntilLastClose() throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let controller = env.controller
+        var shown = false
+        controller.onDockChange = { [weak controller] in shown = controller?.shouldShowDockIcon == true }
+        #expect(!controller.shouldShowDockIcon)
+        controller.showManager()
+        controller.showManager()
+        #expect(shown)
+        controller.showSettings()
+        controller.windows.mainWindow?.close()
+        #expect(shown)
+        controller.setDockMode(.never)
+        #expect(!shown)
+        controller.setDockMode(.automatic)
+        #expect(shown)
+        controller.openNoteEditor(try #require(env.store.newNote()))
+        controller.windows.settingsWindow?.close()
+        #expect(shown)
+        controller.windows.noteEditorWindow?.close()
+        #expect(!shown)
+        controller.setDockMode(.always)
+        #expect(shown)
+        controller.setDockMode(.automatic)
+        #expect(!shown)
+        #expect(DockMode.automatic.showsIcon(hasWindow: false, hasMinimizedPreview: true))
+        #expect(!DockMode.never.showsIcon(hasWindow: true, hasMinimizedPreview: true))
     }
 
     @Test func screenshotEntryHintIsRememberedAcrossLaunches() {

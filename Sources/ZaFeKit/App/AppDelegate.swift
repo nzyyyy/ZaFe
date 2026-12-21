@@ -41,7 +41,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 MainActor.assumeIsolated { self?.trackStatusDrag() }
             }
             installMenu()
-            controller.captureTools.onPreviewDockChange = { [weak self] in self?.updateDockIcon() }
+            controller.onDockChange = { [weak self] in self?.updateDockIcon() }
+            controller.captureTools.onPreviewDockChange = controller.onDockChange
             updateDockIcon()
             let otherInstance = NSWorkspace.shared.runningApplications.contains {
                 $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
@@ -198,6 +199,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.target = self
         }
         add("窗口画中画…", #selector(chooseWindowPin))
+        add("恢复画中画", #selector(restorePreview))
         add("桌面悬浮球", #selector(toggleDesktopFloatingBall))
         add("平铺贴图", #selector(tilePins))
         add("恢复上次排列", #selector(restorePinLayout))
@@ -212,7 +214,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.target = self
         }
         app.addItem(.separator())
-        add("在 Dock 中显示", #selector(toggleDockIcon))
+        let dockMenu = NSMenu(title: "Dock 图标")
+        for mode in DockMode.allCases {
+            let item = dockMenu.addItem(withTitle: mode.title, action: #selector(selectDockMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+        }
+        app.addItem(withTitle: dockMenu.title, action: nil, keyEquivalent: "").submenu = dockMenu
         add("设置…", #selector(showSettings), key: ",")
         app.addItem(.separator())
         add("退出 ZaFe", #selector(quit), key: "q")
@@ -235,8 +243,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 (menuItem.action == #selector(captureCommand(_:)) && menuItem.tag == Int(HotKeyAction.screenshot.rawValue))
         }
         if menuItem.action == #selector(restorePinLayout) { return controller?.captureTools.canRestorePinLayout == true }
-        if menuItem.action == #selector(toggleDockIcon) {
-            menuItem.state = controller?.settings.showInDock == true ? .on : .off
+        if menuItem.action == #selector(restorePreview) { return controller?.captureTools.hasMinimizedPreview == true }
+        if menuItem.action == #selector(selectDockMode(_:)) {
+            menuItem.state = controller?.settings.dockMode.rawValue == (menuItem.representedObject as? String) ? .on : .off
         }
         if menuItem.action == #selector(toggleDesktopFloatingBall) {
             guard let controller else { return false }
@@ -276,14 +285,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func showManager() { controller?.showManager() }
     private func updateDockIcon() {
         guard let controller else { return }
-        let show = controller.settings.showInDock || controller.captureTools.hasMinimizedPreview
-        let policy: NSApplication.ActivationPolicy = show ? .regular : .accessory
+        let policy: NSApplication.ActivationPolicy = controller.shouldShowDockIcon ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
-        NSApp.dockTile.showPinThumbnail(controller.captureTools.dockThumbnail)
     }
-    @objc private func toggleDockIcon() {
-        controller?.settings.showInDock.toggle()
-        updateDockIcon()
+    @objc private func selectDockMode(_ item: NSMenuItem) {
+        guard let value = item.representedObject as? String, let mode = DockMode(rawValue: value) else { return }
+        controller?.setDockMode(mode)
+    }
+    @objc private func restorePreview() {
+        _ = controller?.captureTools.restoreMinimizedPreview()
     }
     @objc private func showSettings() {
         if statusMenuState != .idle {

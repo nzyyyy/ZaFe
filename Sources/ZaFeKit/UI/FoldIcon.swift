@@ -50,6 +50,7 @@ struct FoldIcon: View {
         case "folder": "M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h4"
         case "note.text": "M4 3h16v12l-6 6H4zM14 21v-6h6M8 8h8m-8 4h5"
         case "trash", "trash.slash": "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"
+        case "gear": "M10.3 2h3.4l.6 2.5 1.5.6 2.2-1.3 2.2 2.2-1.3 2.2.6 1.5 2.5.6v3.4l-2.5.6-.6 1.5 1.3 2.2-2.2 2.2-2.2-1.3-1.5.6-.6 2.5h-3.4l-.6-2.5-1.5-.6L6 20.2 3.8 18l1.3-2.2-.6-1.5-2.5-.6v-3.4l2.5-.6.6-1.5L3.8 6 6 3.8l2.2 1.3 1.5-.6zM15.3 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0"
         case "gearshape", "slider.horizontal.3": "M3 7h5m4 0h9M3 17h9m4 0h5M8 4h4v6H8zM12 14h4v6h-4z"
         case "sidebar.left", "rectangle.split.2x1": "M2 4h20v16H2zM9 4v16M5 8h1m-1 4h1"
         case "magnifyingglass": "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M16 16l5 5"

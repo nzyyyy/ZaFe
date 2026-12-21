@@ -323,6 +323,26 @@ struct ModelTranslationConfiguration: Codable, Identifiable, Equatable {
     }
 }
 
+enum DockMode: String, CaseIterable {
+    case automatic, always, never
+
+    var title: String {
+        switch self {
+        case .automatic: "自动"
+        case .always: "始终显示"
+        case .never: "始终隐藏"
+        }
+    }
+
+    func showsIcon(hasWindow: Bool, hasMinimizedPreview: Bool) -> Bool {
+        switch self {
+        case .automatic: hasWindow || hasMinimizedPreview
+        case .always: true
+        case .never: false
+        }
+    }
+}
+
 @MainActor @Observable
 final class AppSettings {
     private static let translationEntriesKey = "translationEngineEntries"
@@ -336,7 +356,7 @@ final class AppSettings {
     var sidebarVisible: Bool { didSet { defaults.set(sidebarVisible, forKey: "sidebarVisible") } }
     var liquidGlassEnabled: Bool { didSet { defaults.set(liquidGlassEnabled, forKey: "liquidGlassEnabled") } }
     var workspaceTheme: WorkspaceTheme { didSet { defaults.set(workspaceTheme.rawValue, forKey: "appearanceMode") } }
-    var showInDock: Bool { didSet { defaults.set(showInDock, forKey: "showInDock") } }
+    var dockMode: DockMode { didSet { defaults.set(dockMode.rawValue, forKey: "dockMode") } }
     var automaticImageOCR: Bool { didSet { defaults.set(automaticImageOCR, forKey: "automaticImageOCR") } }
     var autoPinNotes: Bool { didSet { defaults.set(autoPinNotes, forKey: "autoPinNotes") } }
     var desktopFloatingBallEnabled: Bool { didSet { defaults.set(desktopFloatingBallEnabled, forKey: "desktopFloatingBallEnabled") } }
@@ -362,7 +382,8 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        showInDock = defaults.bool(forKey: "showInDock")
+        dockMode = defaults.string(forKey: "dockMode").flatMap(DockMode.init(rawValue:))
+            ?? (defaults.object(forKey: "showInDock") as? Bool == true ? .always : .automatic)
         automaticImageOCR = defaults.object(forKey: "automaticImageOCR") as? Bool ?? false
         autoPinNotes = defaults.object(forKey: "autoPinNotes") as? Bool ?? true
         desktopFloatingBallEnabled = defaults.bool(forKey: "desktopFloatingBallEnabled")

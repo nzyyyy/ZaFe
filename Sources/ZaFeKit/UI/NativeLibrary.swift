@@ -122,6 +122,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     func show(onPresented: ((Bool) -> Void)? = nil) {
         guard !controller.captureTools.isSelecting else { onPresented?(false); return }
         refresh()
+        controller.windows.willPresentDockWindow(window)
         WindowCoordinator.bringForward(window)
         window.makeFirstResponder(nil)
         onPresented?(window.isVisible)
@@ -146,6 +147,10 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
         guard finishEditing() else { return false }
         sender.makeFirstResponder(nil)
         return controller.store.flush()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        controller.windows.windowWillClose(window)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -640,14 +645,10 @@ struct NativeLibraryView: View {
                 .padding(.bottom, 10)
             }
             HStack(spacing: 4) {
-                Button { controller.showSettings() } label: {
-                    HStack(spacing: 11) { FoldIcon("gearshape"); Text("设置") }
-                        .padding(.leading, 5).frame(height: 42)
-                }.buttonStyle(WorkspaceControlStyle())
+                style.tool("gear", label: "设置") { controller.showSettings() }
                 Spacer(minLength: 0)
-                style.tool("bolt", label: "快捷面板") { controller.toggleQuickPanel() }
                 style.tool("folder", label: "添加文件") { controller.chooseFiles(origin: .manager) }
-            }.padding(.horizontal, PanelScrollStyling.columnInset).padding(.bottom, 16)
+            }.frame(height: 42).padding(.horizontal, PanelScrollStyling.columnInset).padding(.bottom, 16)
         }
     }
 

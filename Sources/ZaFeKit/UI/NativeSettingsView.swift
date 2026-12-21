@@ -208,6 +208,12 @@ struct NativeSettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            formRow("Dock 图标", hint: "自动模式下，打开内容库、设置、独立便签编辑器或最小化画中画时显示。", last: false) {
+                ThemedMenu(options: DockMode.allCases.map { ($0.rawValue, $0.title) },
+                           selected: controller.settings.dockMode.rawValue, label: "Dock 图标") { value in
+                    if let mode = DockMode(rawValue: value) { controller.setDockMode(mode) }
+                }
+            }
             formRow("快捷面板", last: false) { shortcutControl(.quickPanel) }
             formRow("自动固定快捷面板", hint: "在快捷面板中新建或打开便签时自动固定。", last: false) {
                 toggleControl(title: "自动固定快捷面板", value: controller.settings.autoPinNotes) { model.setAutoPinNotes($0) }

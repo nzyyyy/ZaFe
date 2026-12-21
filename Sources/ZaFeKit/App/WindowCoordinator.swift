@@ -74,6 +74,14 @@ struct NoteEditorWindowContent: View {
 final class WindowCoordinator {
     private weak var controller: AppController?
 
+    // 只跟踪打开与关闭。最小化、隐藏应用或切换空间时窗口仍然存在。
+    private var dockWindows: Set<ObjectIdentifier> = []
+    var hasDockWindow: Bool { !dockWindows.isEmpty }
+
+    func willPresentDockWindow(_ window: NSWindow) {
+        if dockWindows.insert(ObjectIdentifier(window)).inserted { controller?.onDockChange?() }
+    }
+
     var mainWindow: NSWindow?
     var libraryHost: (any LibraryWindowHost)?
     var settingsWindow: NSWindow?
@@ -124,12 +132,11 @@ final class WindowCoordinator {
     func openNoteEditor(_ record: LibraryRecord) {
         guard let controller else { return }
         guard noteEditorHost?.finishEditing() != false, controller.store.flush() else { return }
-        if let noteEditorWindow {
-            noteEditorWindow.close()
-        }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
                               styleMask: [.titled, .closable, .resizable],
                               backing: .buffered, defer: false)
+        willPresentDockWindow(window)
+        noteEditorWindow?.close()
         window.title = record.displayTitle
         window.isReleasedWhenClosed = false
         window.delegate = controller
@@ -179,6 +186,7 @@ final class WindowCoordinator {
     }
 
     func windowWillClose(_ window: NSWindow) {
+        if dockWindows.remove(ObjectIdentifier(window)) != nil { controller?.onDockChange?() }
         if window === noteEditorWindow {
             noteEditorID = nil
             noteEditorWindow = nil
@@ -207,5 +215,6 @@ final class WindowCoordinator {
         libraryHost?.close()
         libraryHost = nil
         mainWindow = nil
+        dockWindows.removeAll()
     }
 }

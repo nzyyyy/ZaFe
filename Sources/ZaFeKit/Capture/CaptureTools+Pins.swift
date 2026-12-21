@@ -70,7 +70,6 @@ extension CaptureTools {
     }
 
     func restoreOpenPins() { pins.restoreOpen() }
-    var dockThumbnail: NSImage? { pins.dockThumbnail }
     var hasMinimizedPreview: Bool { pins.hasMinimizedPreview }
     var onPreviewDockChange: (() -> Void)? {
         get { pins.onPreviewDockChange }

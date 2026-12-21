@@ -263,7 +263,7 @@ struct NativeQuickPanel: View {
             Spacer()
             style.tool("plus", label: "添加文件") { controller.chooseFiles(origin: .quickPanel) }
             style.tool("note.text", label: "新建便签") { controller.newNote() }
-            style.tool("gearshape", label: "设置") { controller.showSettings() }
+            style.tool("gear", label: "设置") { controller.showSettings() }
         }
         .padding(.horizontal, 13).frame(height: 45)
         .background(style.chrome)

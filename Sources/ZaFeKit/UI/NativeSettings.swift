@@ -102,6 +102,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
             errorMessage = nil
         }
         if page.parent == .annotation { refreshAnnotation() }
+        controller.windows.willPresentDockWindow(window)
         present()
     }
 
@@ -201,6 +202,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
     }
 
     func windowWillClose(_ notification: Notification) {
+        controller.windows.windowWillClose(window)
         cancelFrontRequest()
         stopTrackingMenu()
         returnRequest = nil

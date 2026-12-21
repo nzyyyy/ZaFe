@@ -8,8 +8,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     private var windows: [UUID: PinPanel] = [:]
     private(set) var tabs: [UUID: PinDockTab] = [:]
     private let drag = DockDrag()
-    private var minimizedPreviews: [(id: UUID, thumbnail: NSImage?)] = []
-    var dockThumbnail: NSImage? { minimizedPreviews.last?.thumbnail }
+    private var minimizedPreviews: [UUID] = []
     var hasMinimizedPreview: Bool { !minimizedPreviews.isEmpty }
     var onPreviewDockChange: (() -> Void)?
     private var persistTask: Task<Void, Never>?
@@ -69,7 +68,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     func restoreMinimizedPreview() -> Bool {
-        guard let id = minimizedPreviews.last?.id, let panel = windows[id] else { return false }
+        guard let id = minimizedPreviews.last, let panel = windows[id] else { return false }
         panel.deminiaturize(nil)
         return true
     }
@@ -530,9 +529,9 @@ final class PinShelf: NSObject, NSWindowDelegate {
 
     func windowWillMiniaturize(_ notification: Notification) {
         guard let panel = notification.object as? PinPanel, let preview = panel.preview else { return }
-        let thumbnail = preview.dockThumbnail()
-        minimizedPreviews.append((panel.pinID, thumbnail))
-        panel.dockTile.showPinThumbnail(thumbnail)
+        guard !minimizedPreviews.contains(panel.pinID) else { return }
+        minimizedPreviews.append(panel.pinID)
+        panel.dockTile.showPinThumbnail(preview.dockThumbnail())
         onPreviewDockChange?()
     }
 
@@ -542,7 +541,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
 
     private func removeMinimizedPreview(_ panel: PinPanel) {
-        guard let index = minimizedPreviews.firstIndex(where: { $0.id == panel.pinID }) else { return }
+        guard let index = minimizedPreviews.firstIndex(of: panel.pinID) else { return }
         minimizedPreviews.remove(at: index)
         panel.dockTile.showPinThumbnail(nil)
         onPreviewDockChange?()
