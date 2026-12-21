@@ -98,7 +98,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         if let engine { openEngine(engine) }
         else if let target, target != page { navigate(target) }
         controller.loginItems.refresh()
-        if page == .history, !window.isVisible {
+        if page == .history || page == .imageOCR, !window.isVisible {
             syncHistoryDrafts()
             errorMessage = nil
         }
@@ -247,7 +247,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
             finishEditing()
             selectedEngine = target == .engineDetail ? engine ?? selectedEngine : nil
             if page != target { recordingAction = nil }
-            if target == .history, page != target { syncHistoryDrafts() }
+            if target == .history || target == .imageOCR, page != .history, page != .imageOCR { syncHistoryDrafts() }
             page = target
             errorMessage = nil
             if target.parent == .annotation { refreshAnnotation() }
@@ -319,6 +319,13 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         historyMegabytesDraft = String(settings.historyMegabytes)
     }
 
+    var historyChanged: Bool {
+        let settings = controller.settings
+        return historyDaysDraft != String(settings.historyDays)
+            || historyCountDraft != String(settings.historyCount)
+            || historyMegabytesDraft != String(settings.historyMegabytes)
+    }
+
     func applyHistoryDrafts() async {
         func number(_ text: String) -> Int? {
             Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -355,8 +362,8 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
 
     func requestClearImageIndex() {
         let alert = NSAlert()
-        alert.messageText = "关闭并清除图片文字索引？"
-        alert.informativeText = "停止所有识别任务，清除包括最近删除在内的识别文字和位置。原图和其他记录将保留。"
+        alert.messageText = "关闭自动识别并清除识别结果？"
+        alert.informativeText = "所有识别任务都会停止。“最近删除”中的识别结果也会清除。原图和其他记录会保留。"
         alert.addButton(withTitle: "取消")
         alert.addButton(withTitle: "关闭并清除").hasDestructiveAction = true
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -485,7 +492,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
             errorMessage = nil
         } catch {
             errorMessage = title.contains("色板")
-                ? "请输入最多 10 个有效的十六进制颜色，用空格分隔。"
+                ? "请保留 1 到 10 个有效颜色。"
                 : error.localizedDescription
         }
         refreshAnnotation()
@@ -662,6 +669,8 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
 
     func path(for page: SettingsPage) -> [SettingsPage] {
         switch page {
+        case .imageOCR:
+            return [.history, .imageOCR]
         case .annotationGeneral, .behavior, .tools, .palette, .shortcuts, .style:
             return [.capture, .annotation, page]
         case .annotation:
@@ -683,6 +692,7 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
         switch page {
         case .general: "通用"
         case .history: "剪贴板历史"
+        case .imageOCR: "图片文字识别"
         case .capture: "屏幕捕获"
         case .translate: "翻译"
         case .appearance: "外观"

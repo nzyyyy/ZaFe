@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 final class CaptureOptions: NSViewController {
@@ -252,6 +253,16 @@ final class CaptureOptions: NSViewController {
             sender.stringValue = String(format: "%.*f", decimals, slider.doubleValue)
         }
         add(title, slider, field)
+    }
+
+    func palette(_ title: String, _ value: String, action: @escaping (String) -> Void) {
+        let editor = AnnotationPalette(title: title, value: value, save: action)
+            .workspaceTheme(workspaceTheme)
+            .frame(width: 320, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.fitToRows() }
+            }
+        rows.addArrangedSubview(NSHostingView(rootView: editor))
     }
 
     func field(_ title: String, _ value: String, action: @escaping (String) -> Void) {

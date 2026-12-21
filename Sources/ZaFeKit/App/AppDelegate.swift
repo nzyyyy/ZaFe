@@ -55,7 +55,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "无法打开 ZaFe 资料库"
+            alert.messageText = "无法打开 ZaFe 内容库"
             alert.informativeText = error.localizedDescription
             alert.addButton(withTitle: "退出")
             alert.runModal()

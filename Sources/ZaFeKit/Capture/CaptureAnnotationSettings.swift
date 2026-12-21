@@ -35,7 +35,7 @@ final class CaptureAnnotationSettings {
             case "toggle": options.toggle(row.title, row.value == "true") { change(String($0)) }
             case "menu": options.menu(row.title, items: row.items, selected: Int(row.value) ?? 0, rebuild: true) { change(String($0)) }
             case "button": options.button(row.title, rebuild: true) { change("") }
-            case "field": options.field(row.title, row.value, action: change)
+            case "palette": options.palette(row.title, row.value, action: change)
             case "number":
                 options.slider(row.title, CGFloat(Int(row.value) ?? 0), CGFloat(row.minimum ?? 0)...CGFloat(row.maximum ?? 999)) { change(String(Int($0))) }
             default: options.label(row.title)
@@ -130,7 +130,7 @@ final class CaptureAnnotationSettings {
     private func paletteOptions(highlighter: Bool) {
         let key = highlighter ? \CaptureAnnotationPreferences.highlighterPalette : \CaptureAnnotationPreferences.palette
         let colors = CaptureAnnotationPreferences.current[keyPath: key] ?? MarkupDocument.colors.map(CaptureColor.init)
-        field(highlighter ? "荧光笔色板" : "常用色板", colors.map(\.hex).joined(separator: " ")) { text in
+        palette(highlighter ? "荧光笔色板" : "常用色板", colors.map(\.hex).joined(separator: " ")) { text in
             let parts = text.split { $0.isWhitespace || $0 == "," || $0 == "，" }.map(String.init)
             let values = parts.compactMap { CaptureColor(hex: $0) }
             guard !values.isEmpty, values.count == parts.count, values.count <= 10 else { throw AppActionError.invalidRequest }
@@ -139,7 +139,6 @@ final class CaptureAnnotationSettings {
         button(highlighter ? "恢复荧光笔色板" : "恢复常用色板") {
             CaptureAnnotationPreferences.current[keyPath: key] = nil
         }
-        if !highlighter { label("用空格分隔十六进制颜色，最多 10 项，可修改顺序。") }
     }
 
     private func toolbarOptions() {
@@ -268,17 +267,13 @@ final class CaptureAnnotationSettings {
         }
     }
 
-    private func field(_ title: String, _ value: String, action: @escaping (String) throws -> Void) {
-        rows.append(Row(title: title, kind: "field", value: value))
+    private func palette(_ title: String, _ value: String, action: @escaping (String) throws -> Void) {
+        rows.append(Row(title: title, kind: "palette", value: value))
         actions[title] = action
     }
 
     private func button(_ title: String, action: @escaping () -> Void) {
         rows.append(Row(title: title, kind: "button", value: ""))
         actions[title] = { _ in action() }
-    }
-
-    private func label(_ title: String) {
-        rows.append(Row(title: title, kind: "label", value: ""))
     }
 }

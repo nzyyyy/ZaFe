@@ -29,6 +29,7 @@ struct NativeSettingsEvidence {
         let scenarios: [Scenario] = [
             Scenario(label: "general", page: .general, themes: WorkspaceTheme.allCases),
             Scenario(label: "history", page: .history, themes: [.native, .dark]),
+            Scenario(label: "image-ocr", page: .imageOCR, themes: [.native, .dark]),
             Scenario(label: "capture", page: .capture, themes: [.native, .light]),
             Scenario(label: "translate", page: .translate, themes: [.native, .light]),
             Scenario(label: "appearance", page: .appearance, themes: [.native, .dark]),
@@ -92,7 +93,7 @@ struct NativeSettingsEvidence {
             try await captureState("model-" + theme.rawValue)
             native.finishEditing()
         }
-        for page in [SettingsPage.general, .history, .translate, .appearance, .annotation, .annotationGeneral,
+        for page in [SettingsPage.general, .history, .imageOCR, .translate, .appearance, .annotation, .annotationGeneral,
                      .tools, .style, .behavior, .palette, .shortcuts, .engines] {
             native.setTheme(.native)
             native.navigate(page)

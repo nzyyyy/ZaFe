@@ -673,7 +673,7 @@ struct NativeLibraryView: View {
                             Picker("来源", selection: $draftSource) {
                                 Text("全部来源").tag(LibraryOptions.Source.all)
                                 Text("剪贴板").tag(LibraryOptions.Source.clipboard)
-                                Text("手动添加或创建").tag(LibraryOptions.Source.manual)
+                                Text("手动添加").tag(LibraryOptions.Source.manual)
                             }.pickerStyle(.radioGroup)
                             WorkspaceDivider()
                             Toggle("仅显示收藏", isOn: $draftFavorites)
@@ -735,7 +735,7 @@ struct NativeLibraryView: View {
                 if filter == .trash && !model.rows.isEmpty {
                     Toggle("全选", isOn: Binding(get: { model.allTrashChecked }, set: { model.toggleTrashAll($0) }))
                         .toggleStyle(.checkbox)
-                } else if controller.store.toast(for: .library) == nil { Text("按时间排序") }
+                }
             }.font(.system(size: 12)).foregroundStyle(style.muted)
                 .padding(.horizontal, PanelScrollStyling.columnInset).frame(height: 40)
                 .overlay(alignment: .top) { divider.frame(height: 1) }
@@ -757,7 +757,9 @@ struct NativeLibraryView: View {
                 }
             }
             if options.source != .all && options.favoritesOnly {
-                scopeTag("清除筛选") { model.applyScope(.init()) }
+                Button("清除全部") { model.applyScope(.init()) }
+                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(style.accent)
+                    .accessibilityLabel("清除全部筛选")
             }
         }
         .padding(.horizontal, PanelScrollStyling.columnInset).padding(.bottom, 8)
@@ -774,14 +776,14 @@ struct NativeLibraryView: View {
             .background(style.control, in: RoundedRectangle(cornerRadius: 5))
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(style.line) }
         }
-        .buttonStyle(.plain).accessibilityLabel(title)
+        .buttonStyle(.plain).accessibilityLabel("移除筛选，\(title)")
     }
 
     private func sourceTitle(_ source: LibraryOptions.Source) -> String {
         switch source {
         case .all: "全部来源"
         case .clipboard: "剪贴板"
-        case .manual: "手动添加或创建"
+        case .manual: "手动添加"
         }
     }
 
@@ -848,7 +850,7 @@ struct NativeLibraryView: View {
     private func multiBar(_ batch: LibraryBatch) -> some View {
         let compact = !controller.settings.sidebarVisible
         return HStack(spacing: compact ? 0 : 4) {
-            Text("\(batch.ids.count) 项已选")
+            Text("已选择 \(batch.ids.count) 项")
                 .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -865,7 +867,7 @@ struct NativeLibraryView: View {
             .help(batch.deleteTitle).accessibilityLabel(batch.deleteTitle)
             divider.frame(height: 16).padding(.horizontal, compact ? 1 : 3)
             Button(action: model.clearSelection) { FoldIcon("xmark") }
-                .help("清空选择").accessibilityLabel("清空选择")
+                .help("取消选择").accessibilityLabel("取消选择")
         }
         .buttonStyle(BatchButtonStyle())
         .padding(.leading, compact ? 8 : 12).padding(.trailing, 3).frame(height: 38)
@@ -878,42 +880,20 @@ struct NativeLibraryView: View {
         let breakdown = RecordKind.allCases.compactMap { kind in
             counts[kind].map { "\(kind.label) \($0.count)" }
         }.joined(separator: "   ·   ")
-        let clipboard = records.count { $0.isClipboard }
-        return VStack(spacing: 0) {
-            HStack {
-                Text("多项选择").font(.system(size: 13, weight: .medium)).foregroundStyle(style.muted)
-                Spacer()
-                Button("取消选择", action: model.clearSelection).buttonStyle(WorkspaceControlStyle())
-            }
-            .padding(.horizontal, 20).frame(height: 58)
-            WorkspaceDivider()
-            ZStack {
-                LibraryBlankArea(model: model)
-                VStack(spacing: 12) {
-                    HStack(spacing: -8) {
-                        ForEach(Array(records.prefix(3)), id: \.id) { record in
-                            LibrarySummaryMark(record: record, store: controller.store, style: style)
-                        }
-                    }
-                    .padding(.bottom, 6).accessibilityHidden(true)
-                    Text("已选择 \(records.count) 项").font(theme.titleFont(22))
-                    Text(breakdown).foregroundStyle(style.muted).multilineTextAlignment(.center)
-                    WorkspaceDivider().padding(.vertical, 8)
-                    HStack {
-                        Text("收藏状态").foregroundStyle(style.muted)
-                        Spacer()
-                        Text("\(batch.favorites.count) 项已收藏")
-                    }
-                    HStack {
-                        Text("来源").foregroundStyle(style.muted)
-                        Spacer()
-                        Text(clipboard == 0 ? "手动添加或创建" :
-                            clipboard == records.count ? "剪贴板" : "剪贴板 \(clipboard) · 手动 \(records.count - clipboard)")
+        return ZStack {
+            LibraryBlankArea(model: model)
+            VStack(spacing: 12) {
+                HStack(spacing: -8) {
+                    ForEach(Array(records.prefix(3)), id: \.id) { record in
+                        LibrarySummaryMark(record: record, store: controller.store, style: style)
                     }
                 }
-                .frame(maxWidth: 308).padding(20)
-                .allowsHitTesting(false)
+                .padding(.bottom, 6).accessibilityHidden(true)
+                Text("已选择 \(records.count) 项").font(theme.titleFont(22))
+                Text(breakdown).foregroundStyle(style.muted).multilineTextAlignment(.center)
             }
+            .frame(maxWidth: 308).padding(20)
+            .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

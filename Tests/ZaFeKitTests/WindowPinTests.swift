@@ -97,7 +97,9 @@ struct WindowPinTests {
 
     @Test func gridNavigationClampsPartialRowsAndResetsWhenFiltering() {
         let model = WindowPinPickerModel(theme: .light)
+        #expect(!model.navigating)
         model.move(124, count: 7)
+        #expect(model.navigating)
         model.move(125, count: 7)
         #expect(model.index == 4)
         model.move(125, count: 7)
@@ -108,6 +110,7 @@ struct WindowPinTests {
         model.move(123, count: 7)
         #expect(model.index == 2)
         model.query = "微信"
+        #expect(!model.navigating)
         #expect(model.index == 0)
         model.move(125, count: 0)
         #expect(model.index == 0)

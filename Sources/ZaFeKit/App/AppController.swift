@@ -557,7 +557,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
 
     func showSettings(imageOCR: Bool = false) {
         guard closeQuickPanel(returnFocus: false) else { return }
-        windows.showSettings(page: imageOCR ? .history : nil)
+        windows.showSettings(page: imageOCR ? .imageOCR : nil)
     }
 
     /// 翻译引擎管理页面；模型和凭据编辑仍打开原生安全表单。

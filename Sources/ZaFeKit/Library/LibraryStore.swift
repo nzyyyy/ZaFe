@@ -736,12 +736,12 @@ final class LibraryStore {
             catch {
                 context.rollback()
                 revision &+= 1
-                notify("索引未完全清除，请重试", surface: .settings)
+                notify("识别结果未完全清除，请重试", surface: .settings)
                 return
             }
         }
         revision &+= 1
-        notify("图片文字索引已清除", level: .success, surface: .settings)
+        notify("已清除图片文字识别结果", level: .success, surface: .settings)
     }
 
     func imageURL(for record: LibraryRecord) -> URL? {

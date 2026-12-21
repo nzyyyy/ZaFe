@@ -42,7 +42,8 @@ struct WindowPinSource: Identifiable {
 @MainActor @Observable
 final class WindowPinPickerModel {
     var theme: WorkspaceTheme
-    var query = "" { didSet { index = 0 } }
+    var query = "" { didSet { index = 0; navigating = false } }
+    private(set) var navigating = false
     var sources: [WindowPinSource] = []
     var index = 0
     var columns = 3
@@ -73,6 +74,7 @@ final class WindowPinPickerModel {
 
     func load() async {
         sources = []
+        navigating = false
         index = 0
         message = "正在获取窗口…"
         do {
@@ -92,7 +94,8 @@ final class WindowPinPickerModel {
     }
 
     func move(_ key: UInt16, count: Int) {
-        guard count > 0 else { return }
+        guard count > 0, (123...126).contains(key) else { return }
+        navigating = true
         switch key {
         case 123: index = max(0, index - 1)
         case 124: index = min(count - 1, index + 1)
@@ -224,7 +227,7 @@ private struct WindowPinGrid: View {
             HStack {
                 Text("\(results.count) 个可用窗口")
                 Spacer()
-                Text("方向键选择    ↩ 打开    Esc 关闭")
+                if model.navigating && !results.isEmpty { Text("↩ 打开    Esc 关闭") }
             }.font(.caption).foregroundStyle(theme.muted).padding(.horizontal, PanelScrollStyling.columnInset).padding(.vertical, 10)
         }
         .foregroundStyle(theme.ink).background(theme.canvas)

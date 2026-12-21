@@ -359,7 +359,7 @@ struct NativeTranslationPanel: View {
                     languageRow
                         .padding(.top, 6)
                         .padding(.bottom, 10)
-                    if let hint = host.inputTooLong ? "原文超过 20 MB，已拒绝本次编辑，请缩短后重试。" : host.clipboardHint {
+                    if let hint = host.inputTooLong ? "原文超过 20 MB，请分段翻译。" : host.clipboardHint {
                         Text(hint)
                             .font(.system(size: 11))
                             .foregroundStyle(style.muted)
@@ -367,7 +367,7 @@ struct NativeTranslationPanel: View {
                     }
                     if translation.issue == .selectionDenied {
                         HStack {
-                            Text("未获划词授权，可手动粘贴原文。")
+                            Text("无法读取选中文字，请粘贴原文。")
                             Button("系统设置", action: TranslationController.openAccessibilitySettings)
                         }.font(.caption).padding(.bottom, 8)
                     }

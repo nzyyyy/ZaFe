@@ -259,9 +259,16 @@ struct NativeQuickPanel: View {
             if let notice = controller.store.toast(for: .quick) {
                 WorkspaceFeedback(controller: controller, notice: notice)
             } else if controller.quickDetail == nil {
-                ViewThatFits(in: .horizontal) {
-                    Text("↑ ↓  选择　 ↵  查看详情　 ⌘ C  复制")
-                    Text("\(model.rows.count) 条记录")
+                Group {
+                    let count = Text("\(model.rows.count) 条记录")
+                    if model.keyboardID != nil {
+                        ViewThatFits(in: .horizontal) {
+                            Text("↵  查看详情　 ⌘ C  复制")
+                            count
+                        }
+                    } else {
+                        count
+                    }
                 }.font(.system(size: 12)).foregroundStyle(style.muted)
                 if let progress = controller.store.imageOCR.progressLabel {
                     Button(progress) { controller.showSettings(imageOCR: true) }

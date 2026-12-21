@@ -664,10 +664,10 @@ enum OnlineTranslationError: LocalizedError, Equatable {
         switch self {
         case .missingKey: "请先在设置中保存此服务的 API Key。"
         case .keychain: "无法访问钥匙串，请检查授权后重试。"
-        case .authentication: "在线服务拒绝了请求，请检查凭据和服务权限。"
-        case .rateLimited: "在线服务已限流，请稍后重试。"
+        case .authentication: "无法验证账号，请检查密钥和服务权限。"
+        case .rateLimited: "请求过于频繁，请稍后重试。"
         case .server: "在线服务未能完成翻译，请检查服务配置后重试。"
-        case .emptyResult: "没有收到译文，请重试。"
+        case .emptyResult: "未获取到译文，请重试。"
         case .unsupportedLanguages: "此引擎无法翻译这组语言，请更换源语言或目标语言。"
         case .textTooLong: "原文超过此引擎的单次长度限制，请分段翻译。"
         case .quota: "在线服务账号额度不足，请检查服务账户。"

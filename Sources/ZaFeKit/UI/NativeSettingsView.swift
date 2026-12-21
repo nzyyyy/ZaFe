@@ -177,6 +177,7 @@ struct NativeSettingsView: View {
         switch model.page {
         case .general: generalContent
         case .history: historyContent
+        case .imageOCR: imageOCRContent
         case .capture: captureContent
         case .translate: translateContent
         case .appearance: appearanceContent
@@ -208,18 +209,20 @@ struct NativeSettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            formRow("Dock 图标", hint: "自动模式下，打开内容库、设置、独立便签编辑器或最小化画中画时显示。", last: false) {
+            formRow("Dock 图标", last: false) {
                 ThemedMenu(options: DockMode.allCases.map { ($0.rawValue, $0.title) },
                            selected: controller.settings.dockMode.rawValue, label: "Dock 图标") { value in
                     if let mode = DockMode(rawValue: value) { controller.setDockMode(mode) }
                 }
             }
+            .help("自动模式下，打开内容库、设置、独立便签编辑器或最小化画中画时显示。")
             formRow("快捷面板", last: false) { shortcutControl(.quickPanel) }
-            formRow("自动固定快捷面板", hint: "在快捷面板中新建或打开便签时自动固定。", last: false) {
-                toggleControl(title: "自动固定快捷面板", value: controller.settings.autoPinNotes) { model.setAutoPinNotes($0) }
+            formRow("打开便签时固定快捷面板", last: false) {
+                toggleControl(title: "打开便签时固定快捷面板", value: controller.settings.autoPinNotes) { model.setAutoPinNotes($0) }
             }
-            formRow("资料库存储", hint: "~/Library/Application Support/ZaFe/", last: true) {
+            formRow("内容库位置", last: true) {
                 Button("在 Finder 中显示") { model.revealLibrary() }
+                    .help(controller.store.directory.path)
                     .buttonStyle(SettingsButtonStyle())
             }
         }
@@ -245,36 +248,48 @@ struct NativeSettingsView: View {
                 themedField(text: Binding(get: { model.historyDaysDraft }, set: { model.historyDaysDraft = $0 }),
                             width: 70, label: "保留天数")
             }
-            formRow("最多条目", last: false) {
+            formRow("最多记录数", last: false) {
                 themedField(text: Binding(get: { model.historyCountDraft }, set: { model.historyCountDraft = $0 }),
-                            width: 70, label: "最多条目")
+                            width: 70, label: "最多记录数")
             }
             formRow("容量上限（MB）", last: false) {
                 themedField(text: Binding(get: { model.historyMegabytesDraft }, set: { model.historyMegabytesDraft = $0 }),
                             width: 70, label: "容量上限（MB）")
             }
-            formRow("保留规则", hint: "收藏与主动保存的条目长期保留。", last: false) {
+            formRow("保留规则", hint: "收藏和手动保存的记录长期保留。", last: false) {
                 Button("应用") { Task { await model.applyHistoryDrafts() } }
-                    .buttonStyle(SettingsButtonStyle())
+                    .buttonStyle(SettingsButtonStyle(prominent: model.historyChanged))
+                    .disabled(!model.historyChanged)
             }
-            formRow("自动识别图片文字", hint: "仅在本机识别新增图片。文字随图片保存，额外占用磁盘空间。关闭后保留已有索引。", last: false) {
+            formRow("自动识别图片文字", hint: "仅在本机处理新图片。关闭后保留已有结果。", last: false) {
                 toggleControl(title: "自动识别图片文字", value: controller.settings.automaticImageOCR) { model.setAutomaticImageOCR($0) }
             }
-            formRow("图片文字搜索",
-                    hint: "已识别 \(stats.ready) · 无文字 \(stats.empty) · 未识别 \(stats.missing) · 失败 \(stats.failed) · 队列 \(stats.pending)",
-                    last: false) {
-                Button(stats.paused ? "继续" : "暂停") { model.togglePauseImages() }
-                    .buttonStyle(SettingsButtonStyle())
-                    .disabled(!stats.paused && stats.pending == 0)
+            destinationRow("管理图片文字识别", hint: controller.store.imageOCR.progressLabel ?? "已识别 \(stats.ready) 张图片", last: true) {
+                model.navigate(.imageOCR)
             }
-            HStack(spacing: 6) {
-                Button("补识别历史图片…") { confirmingBackfill = true }
+        }
+    }
+
+    private var imageOCRContent: some View {
+        let stats = controller.store.imageOCR.stats
+        return settingGroup {
+            if stats.pending > 0 {
+                formRow(stats.paused ? "后台识别已暂停" : "正在识别", hint: "剩余 \(stats.pending) 张", last: false) {
+                    Button(stats.paused ? "继续" : "暂停") { model.togglePauseImages() }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            formRow("已识别", last: false) { Text("\(stats.ready) 张") }
+            formRow("未发现文字", last: false) { Text("\(stats.empty) 张") }
+            formRow("未识别", last: false) {
+                Text("\(stats.missing) 张")
+                Button("识别历史图片…") { confirmingBackfill = true }
                     .buttonStyle(SettingsButtonStyle())
                     .disabled(stats.missing == 0)
                     .popover(isPresented: $confirmingBackfill) {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("在本机识别 \(stats.missing) 张图片？").font(theme.titleFont(15))
-                            Text("跳过已在队列中的图片。识别文字随图片保存在本机。").font(.system(size: 13))
+                            Text("识别结果仅保存在本机。").font(.system(size: 13))
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack {
                                 Button("取消") { confirmingBackfill = false }.keyboardShortcut(.cancelAction)
@@ -286,16 +301,18 @@ struct NativeSettingsView: View {
                             }
                         }.padding(16).frame(width: 268).workspaceTheme(theme)
                     }
-                Button("重试失败项") { model.backfillImages(failed: true) }
-                    .buttonStyle(SettingsButtonStyle())
-                    .disabled(stats.failed == 0)
-                Button("关闭并清除索引…") { model.requestClearImageIndex() }
-                    .buttonStyle(SettingsButtonStyle(destructive: true))
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 4)
-            .padding(.bottom, 10)
+            if stats.failed > 0 {
+                formRow("识别失败", last: false) {
+                    Text("\(stats.failed) 张")
+                    Button("重试") { model.backfillImages(failed: true) }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            formRow("识别结果", hint: "清除后会关闭自动识别，原图将保留。") {
+                Button("清除识别结果…") { model.requestClearImageIndex() }
+                    .buttonStyle(SettingsButtonStyle(destructive: true))
+            }
         }
     }
 
@@ -368,7 +385,7 @@ struct NativeSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("使用液态玻璃效果").font(.headline)
-                    Text(reduceTransparency ? "系统已开启降低透明度，当前使用实色背景。" : "应用于边栏和浮动面板外壳，内容保持实色。")
+                    Text(reduceTransparency ? "系统已开启“降低透明度”" : "边栏和浮动面板使用半透明背景。")
                         .font(.system(size: 12)).foregroundStyle(theme.muted)
                 }
                 Spacer()
@@ -430,13 +447,11 @@ struct NativeSettingsView: View {
                     model.applyAnnotation(row.title, value: value)
                 }
             }
-        case "field":
-            VStack(alignment: .leading, spacing: 6) {
-                Text(row.title).font(.system(size: 13, weight: .semibold))
-                AnnotationFieldRow(value: row.value, width: nil, label: row.title) { value in
-                    model.applyAnnotation(row.title, value: value)
-                }
+        case "palette":
+            AnnotationPalette(title: row.title, value: row.value) { value in
+                model.applyAnnotation(row.title, value: value)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
         case "button":
             HStack {

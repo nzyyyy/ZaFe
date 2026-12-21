@@ -283,10 +283,15 @@ struct NativeSettingsTests {
             #expect(env.store.settings.historyMegabytes == 500)
         }
         controller.showSettings(imageOCR: true)
+        #expect(model.page == .imageOCR)
+        #expect(model.path(for: model.page) == [.history, .imageOCR])
+        #expect(model.goBack())
+        #expect(model.page == .history && model.historyChanged)
         #expect(model.historyMegabytesDraft == "100001")
         window.close()
         controller.showSettings()
         #expect(model.historyMegabytesDraft == "500")
+        #expect(!model.historyChanged)
         #expect(model.errorMessage == nil)
 
         let image = try env.store.capture(.image(try samplePNG()))
@@ -327,7 +332,7 @@ struct NativeSettingsTests {
         for _ in 0..<100 where env.store.settings.automaticImageOCR { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!env.store.settings.automaticImageOCR)
         #expect(image.ocrStateRaw == nil)
-        #expect(controller.store.notice?.message == "图片文字索引已清除")
+        #expect(controller.store.notice?.message == "已清除图片文字识别结果")
     }
 
     @Test func engineManagementReordersEditsAndProtectsDrafts() async throws {
@@ -494,13 +499,27 @@ struct NativeSettingsTests {
         #expect((CaptureAnnotationPreferences.current.groups ?? CaptureToolbar.defaultGroups).flatMap { $0 }.contains(.rectangle) == !rectangleEnabled)
 
         model.navigate(.palette)
-        #expect(model.annotationRows.contains { $0.title == "常用色板" && $0.kind == "field" })
+        #expect(model.annotationRows.contains { $0.title == "常用色板" && $0.kind == "palette" })
         let paletteBefore = CaptureAnnotationPreferences.current.palette
         model.applyAnnotation("常用色板", value: "not-a-color")
         #expect(model.errorMessage != nil)
         #expect(CaptureAnnotationPreferences.current.palette == paletteBefore)
         model.applyAnnotation("常用色板", value: "#FF0000 #00FF00")
         #expect(model.errorMessage == nil)
+        #expect(CaptureAnnotationPreferences.current.palette?.map(\.hex) == ["#FF0000", "#00FF00"])
+        let ten = Array(repeating: "#10203080", count: 10).joined(separator: " ")
+        model.applyAnnotation("荧光笔色板", value: ten)
+        let highlighter = try #require(CaptureAnnotationPreferences.current.highlighterPalette)
+        #expect(highlighter.count == 10 && highlighter.first?.hex == "#10203080")
+        #expect(CaptureToolbar.swatchTitle(highlighter[0].appKit) == "#10203080")
+        #expect(CaptureToolbar.swatchTitle(.systemBlue) == "蓝")
+        for invalid in ["", ten + " #FFFFFF"] {
+            model.applyAnnotation("荧光笔色板", value: invalid)
+            #expect(model.errorMessage != nil)
+            #expect(CaptureAnnotationPreferences.current.highlighterPalette == highlighter)
+        }
+        model.applyAnnotation("恢复荧光笔色板", value: "")
+        #expect(CaptureAnnotationPreferences.current.highlighterPalette == nil)
         #expect(CaptureAnnotationPreferences.current.palette?.map(\.hex) == ["#FF0000", "#00FF00"])
 
         model.navigate(.shortcuts)
@@ -570,7 +589,7 @@ struct NativeSettingsTests {
         let model = try #require(controller.windows.settingsHost as? NativeSettingsController)
 
         let pages: [SettingsPage] = [
-            .general, .history, .capture, .translate, .appearance, .annotation,
+            .general, .history, .imageOCR, .capture, .translate, .appearance, .annotation,
             .annotationGeneral, .tools, .style, .behavior, .palette, .shortcuts, .engines,
         ]
         for page in pages {

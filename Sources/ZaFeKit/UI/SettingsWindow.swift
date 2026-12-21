@@ -1,12 +1,13 @@
 import AppKit
 
 enum SettingsPage: String {
-    case general, history, capture, translate, appearance
+    case general, history, imageOCR, capture, translate, appearance
     case annotation, annotationGeneral, tools, style, behavior, palette, shortcuts
     case engines, engineDetail, addModel, editModel, credentials
 
     var parent: Self? {
         switch self {
+        case .imageOCR: .history
         case .annotation: .capture
         case .annotationGeneral, .tools, .style, .behavior, .palette, .shortcuts: .annotation
         case .engines: .translate
@@ -72,7 +73,7 @@ extension AppController {
         case invalidLimits, changed
         var errorDescription: String? {
             switch self {
-            case .invalidLimits: "请输入整数。保留天数为 1–3650，条目数和容量（MB）为 1–100000。"
+            case .invalidLimits: "请输入整数。保留天数为 1–3650，记录数和容量（MB）为 1–100000。"
             case .changed: "待清理记录已变化，请重新应用并确认。"
             }
         }

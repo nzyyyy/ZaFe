@@ -215,7 +215,12 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
         let palette = palette(for: tool)
         for (index, button) in swatches.enumerated() {
             button.swatch = palette.indices.contains(index) ? palette[index] : nil
-            if !palette.indices.contains(index) { button.isHidden = true }
+            if let color = button.swatch {
+                let title = Self.swatchTitle(color)
+                if button.toolTip != title { button.setIcon(nil, title: title) }
+            } else {
+                button.isHidden = true
+            }
             button.isChosen = index == (selected?.color ?? canvas?.color)
         }
         paletteCount = [.mosaic, .autoMosaic, .eraser].contains(tool) ? 0 : min(swatches.count, palette.count)
@@ -410,7 +415,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
         addDivider(to: settingsRow)
         settingsRow.addArrangedSubview(styleButton)
         for index in 0..<10 {
-            let button = CaptureToolbarButton(Self.swatchTitle(index), width: 27, height: 29) { [weak self] _ in
+            let button = CaptureToolbarButton("颜色", width: 27, height: 29) { [weak self] _ in
                 self?.applyInk(index)
             }
             swatches.append(button)
@@ -645,7 +650,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
                 }
             }
             if !colors.isEmpty {
-                let choices = colors.map { CaptureStyleChoice(title: Self.swatchTitle($0), preview: Self.swatchImage(palette[$0])) }
+                let choices = colors.map { CaptureStyleChoice(title: Self.swatchTitle(palette[$0]), preview: Self.swatchImage(palette[$0])) }
                 options.gallery("颜色", choices: choices, selected: colors.firstIndex(of: currentInk)) { [weak self] choice in
                     self?.applyInk(colors[choice])
                     self?.closeOptions()
@@ -665,8 +670,11 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
 
     private static let swatchTitles = ["红", "黄", "绿", "蓝", "白", "黑"]
 
-    private static func swatchTitle(_ index: Int) -> String {
-        swatchTitles.indices.contains(index) ? swatchTitles[index] : "色板颜色 \(index + 1)"
+    static func swatchTitle(_ color: NSColor) -> String {
+        if let index = MarkupDocument.colors.firstIndex(of: color), swatchTitles.indices.contains(index) {
+            return swatchTitles[index]
+        }
+        return CaptureColor(color).hex
     }
 
     private static func swatchImage(_ color: NSColor) -> NSImage {

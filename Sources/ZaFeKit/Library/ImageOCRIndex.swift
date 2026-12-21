@@ -79,7 +79,7 @@ final class ImageOCRIndex {
 
     var progressLabel: String? {
         guard pending > 0 else { return nil }
-        return paused ? "自动识别已暂停" : "待识别 \(pending) 张"
+        return paused ? "后台识别已暂停" : "待识别 \(pending) 张"
     }
 
     struct Stats: Encodable, Equatable {
@@ -89,7 +89,10 @@ final class ImageOCRIndex {
 
     var stats: Stats {
         var counts = Stats(pending: pending, paused: paused)
+        var processing = Set(manual + automatic + history)
+        if let active { processing.insert(active.id) }
         for record in store?.records ?? [] where record.kind == .image && record.deletedAt == nil {
+            if processing.contains(record.id) { continue }
             if record.ocrVersion != Self.version { counts.missing += 1 }
             else if record.ocrStateRaw == "ready" { counts.ready += 1 }
             else if record.ocrStateRaw == "empty" { counts.empty += 1 }
