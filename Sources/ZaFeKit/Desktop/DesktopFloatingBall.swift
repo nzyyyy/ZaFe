@@ -20,7 +20,9 @@ final class DesktopFloatingBall: NSPanel {
     private let handle = BallButton(frame: .zero)
     private let countdown = Button()
     private let dropLabel = NSTextField(labelWithString: "松手贴到桌面")
-    private var workspaceTheme: WorkspaceTheme = .native
+    private let toolbarGlass = NSGlassEffectView()
+    private var useGlass = true
+    private var toolbarColor: NSColor?
     private var tools: [Button] = []
     private var center: CGPoint?
     private var expanded = false
@@ -33,28 +35,11 @@ final class DesktopFloatingBall: NSPanel {
     private var moved = false
 
     func applyWorkspaceTheme(_ theme: WorkspaceTheme, glass: Bool = true) {
-        workspaceTheme = theme
         theme.apply(to: self)
         let palette = theme.palette
-        surface.wantsLayer = true
-        surface.layer?.masksToBounds = true
-        let useGlass = glass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        if useGlass != (contentView is NSGlassEffectView) {
-            let frame = contentView?.bounds ?? .zero
-            (contentView as? NSGlassEffectView)?.contentView = nil
-            if useGlass {
-                let shell = NSGlassEffectView(frame: frame)
-                shell.contentView = surface
-                contentView = shell
-            } else {
-                contentView = surface
-            }
-            surface.frame = frame
-        }
-        surface.layer?.backgroundColor = palette?.rail.withAlphaComponent(useGlass ? 0.68 : 1).cgColor
+        useGlass = glass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        toolbarColor = palette?.rail
         surface.layer?.borderColor = palette?.line.cgColor
-        surface.layer?.borderWidth = 1
-        handle.contentTintColor = palette?.accent
         countdown.contentTintColor = palette?.ink
         dropLabel.textColor = palette?.ink ?? .labelColor
         for button in tools { button.contentTintColor = palette?.ink }
@@ -77,13 +62,16 @@ final class DesktopFloatingBall: NSPanel {
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
-        let glass = NSGlassEffectView(frame: contentView?.bounds ?? .zero)
-        glass.cornerRadius = Self.diameter / 2
-        surface.frame = glass.bounds
-        surface.autoresizingMask = [.width, .height]
-        glass.contentView = surface
-        contentView = glass
-        configure(handle, symbol: "square.stack.3d.up", label: "展开桌面工具", action: #selector(toggleTools))
+        surface.frame = contentView?.bounds ?? .zero
+        surface.wantsLayer = true
+        surface.layer?.cornerRadius = Self.diameter / 2
+        surface.layer?.masksToBounds = true
+        contentView = surface
+        toolbarGlass.frame = surface.bounds
+        toolbarGlass.autoresizingMask = [.width, .height]
+        toolbarGlass.cornerRadius = Self.diameter / 2
+        surface.addSubview(toolbarGlass)
+        configure(handle, symbol: nil, label: "展开桌面工具", action: #selector(toggleTools))
         handle.toolTip = "ZaFe · 单击展开，双击截图"
         configure(countdown, symbol: "xmark", label: "取消延时截图", action: #selector(toggleCountdown))
         countdown.imagePosition = .imageLeading
@@ -110,11 +98,12 @@ final class DesktopFloatingBall: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    private func configure(_ button: Button, symbol: String, label: String, action: Selector) {
+    private func configure(_ button: Button, symbol: String?, label: String, action: Selector) {
         button.title = ""
-        let image = FoldIcon.image(symbol).copy() as? NSImage
-        image?.size = NSSize(width: 18, height: 18)
-        button.image = button === handle ? FoldBrand.image : image
+        if let symbol, let image = FoldIcon.image(symbol).copy() as? NSImage {
+            image.size = NSSize(width: 18, height: 18)
+            button.image = image
+        }
         button.imageScaling = .scaleProportionallyDown
         button.imagePosition = .imageOnly
         button.bezelStyle = .accessoryBarAction
@@ -198,9 +187,10 @@ final class DesktopFloatingBall: NSPanel {
         let showingTools = expanded && secondsRemaining == 0 && !dropTargeted
         let wide = expanded || secondsRemaining > 0 || dropTargeted
         let width = wide ? Self.toolbarWidth : diameter
-        let radius: CGFloat = wide ? 21 : Self.diameter / 2
-        surface.layer?.cornerRadius = radius
-        (contentView as? NSGlassEffectView)?.cornerRadius = radius
+        toolbarGlass.isHidden = !wide || !useGlass
+        surface.layer?.backgroundColor = wide && !useGlass ? toolbarColor?.cgColor : nil
+        surface.layer?.borderWidth = wide && !useGlass ? 1 : 0
+        handle.dropTargeted = dropTargeted
         let opensLeft = anchor.x > visible.midX
         let handleOrigin = opensLeft ? width - diameter : 0
         var frame = CGRect(x: anchor.x - diameter / 2 - handleOrigin, y: anchor.y - diameter / 2,
@@ -376,6 +366,7 @@ final class DesktopFloatingBall: NSPanel {
     }
 
     private final class BallButton: Button {
+        var dropTargeted = false { didSet { if oldValue != dropTargeted { needsDisplay = true } } }
         var isHovered = false { didSet { needsDisplay = true } }
 
         override init(frame frameRect: NSRect) {
@@ -391,11 +382,41 @@ final class DesktopFloatingBall: NSPanel {
         override func mouseExited(with event: NSEvent) { isHovered = false }
 
         override func draw(_ dirtyRect: NSRect) {
-            if isHovered || isHighlighted {
-                NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.21 : 0.13).setFill()
-                NSBezierPath(ovalIn: bounds).fill()
+            let color = WorkspaceTheme.Palette.color
+            let lime = color(0xe6f779)
+            let disk = NSBezierPath(ovalIn: bounds)
+            NSGradient(colors: [color(0x55454b), color(0x2b212d), color(0x19141c)])?
+                .draw(in: disk, angle: isFlipped ? 72 : -72)
+            if isHovered && !isHighlighted {
+                NSColor.white.withAlphaComponent(0.08).setFill()
+                disk.fill()
             }
-            super.draw(dirtyRect)
+            let width: CGFloat = dropTargeted ? 2 : 0.5
+            let rim = NSBezierPath(ovalIn: bounds.insetBy(dx: width / 2, dy: width / 2))
+            rim.lineWidth = width
+            (dropTargeted ? lime : NSColor.white.withAlphaComponent(isHovered ? 0.32 : 0.16)).setStroke()
+            rim.stroke()
+
+            // Draw the folded ribbon independently of the square app icon.
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            let transform = NSAffineTransform()
+            transform.translateX(by: bounds.midX, yBy: bounds.midY)
+            let scale: CGFloat = isHighlighted ? 0.92 : 1
+            transform.scaleX(by: scale, yBy: isFlipped ? scale : -scale)
+            transform.concat()
+            let diagonal = NSBezierPath()
+            diagonal.move(to: CGPoint(x: 2, y: -5))
+            diagonal.line(to: CGPoint(x: 10.5, y: -5))
+            diagonal.line(to: CGPoint(x: -2, y: 5))
+            diagonal.line(to: CGPoint(x: -10.5, y: 5))
+            diagonal.close()
+            NSGradient(starting: color(0x91a238), ending: lime)?.draw(in: diagonal, angle: 135)
+            lime.setFill()
+            for y: CGFloat in [-10, 4.5] {
+                NSBezierPath(roundedRect: CGRect(x: -10.5, y: y, width: 21, height: 5.5),
+                             xRadius: 1.3, yRadius: 1.3).fill()
+            }
         }
     }
 

@@ -28,9 +28,9 @@ struct NativeCaptureEvidence {
             defer { ball.hide(); defaults.removePersistentDomain(forName: name) }
             ball.applyWorkspaceTheme(theme)
             ball.show()
+            try await capture(.ball, theme, try #require(ball.contentView), suffix: "-collapsed")
             _ = ball.perform(NSSelectorFromString("toggleTools"))
-            let glass = try #require(ball.contentView as? NSGlassEffectView)
-            try await capture(.ball, theme, try #require(glass.contentView))
+            try await capture(.ball, theme, try #require(ball.contentView))
 
             let ocr = CaptureOCRWindow(copyText: { _ in }, favoriteText: { _ in })
             defer { ocr.close() }

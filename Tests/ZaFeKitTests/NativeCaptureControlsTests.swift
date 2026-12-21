@@ -93,13 +93,21 @@ struct NativeCaptureControlsTests {
         ball.applyWorkspaceTheme(theme)
         ball.show()
         ball.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        let glass = try #require(ball.contentView as? NSGlassEffectView)
+        let glass = try #require(ball.contentView?.subviews.first { $0 is NSGlassEffectView } as? NSGlassEffectView)
+        #expect(glass.isHidden)
         #expect(glass.cornerRadius == 21)
         #expect(ball.frame.size == CGSize(width: 42, height: 42))
         let buttons = descendants(ball.contentView).compactMap { $0 as? NSButton }
         let handle = try #require(buttons.first { $0.accessibilityLabel() == "展开桌面工具" })
         #expect(handle.frame.size == CGSize(width: 42, height: 42))
-        #expect(handle.contentTintColor == theme.palette?.accent)
+        let bitmap = try #require(handle.bitmapImageRepForCachingDisplay(in: handle.bounds))
+        handle.cacheDisplay(in: handle.bounds, to: bitmap)
+        let mid = bitmap.pixelsWide / 2
+        let logo = try #require(bitmap.colorAt(x: mid, y: mid)?.usingColorSpace(.sRGB))
+        #expect(logo.greenComponent > 0.65 && logo.blueComponent < 0.6)
+        let disk = try #require(bitmap.colorAt(x: mid, y: mid / 4)?.usingColorSpace(.sRGB))
+        #expect(disk.alphaComponent > 0.95 && disk.greenComponent < 0.4)
+        #expect(bitmap.colorAt(x: 1, y: 1)?.alphaComponent == 0)
         let toolLabels = ["开始截图", "贴剪贴板", "延时截图", "快捷面板"]
         let tools = toolLabels.compactMap { label in buttons.first { $0.accessibilityLabel() == label } }
         #expect(tools.count == 4)
@@ -108,6 +116,7 @@ struct NativeCaptureControlsTests {
         _ = ball.perform(NSSelectorFromString("toggleTools"))
         #expect(ball.frame.size == CGSize(width: 186, height: 42))
         #expect(tools.allSatisfy { !$0.isHidden && $0.frame.size == CGSize(width: 34, height: 34) })
+        #expect(glass.isHidden == NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
         #expect(handle.accessibilityLabel() == "收起桌面工具")
         let tool = tools[0]
         let point = tool.convert(CGPoint(x: tool.bounds.midX, y: tool.bounds.midY), to: ball.contentView)
@@ -121,6 +130,10 @@ struct NativeCaptureControlsTests {
         #expect(countdown.title.contains("秒"))
         countdown.sendAction(countdown.action, to: countdown.target)
         #expect(countdown.isHidden)
+        #expect(glass.isHidden)
+        ball.applyWorkspaceTheme(theme, glass: false)
+        _ = ball.perform(NSSelectorFromString("toggleTools"))
+        #expect(glass.isHidden && ball.contentView?.layer?.backgroundColor != nil)
         ball.hide()
         ball.show()
         #expect(ball.frame.width == 42 && tools.allSatisfy { $0.isHidden })
