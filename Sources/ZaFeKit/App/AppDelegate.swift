@@ -17,7 +17,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             let settings = AppSettings()
-            let store = try LibraryStore(directory: LibraryStore.applicationDirectory(), settings: settings)
+            let directory = try LibraryStore.applicationDirectory()
+            let newLibrary = !FileManager.default.fileExists(atPath: directory.path)
+            let store = try LibraryStore(directory: directory, settings: settings)
             let controller = AppController(store: store, settings: settings)
             self.controller = controller
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -51,6 +53,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
             if !otherInstance {
                 TemporaryContentStore.cleanAbandoned(in: FileManager.default.temporaryDirectory)
+                if newLibrary {
+                    controller.showingWelcome = true
+                    controller.showQuickPanel()
+                }
                 controller.captureTools.recoverRecordings()
             }
         } catch {

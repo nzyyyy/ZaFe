@@ -59,6 +59,7 @@ final class PinChromeView: NSView {
         if self.theme != theme { self.theme = theme }
         self.passesMouse = passesMouse
         self.live = live
+        menuButton.quiet = live
         self.appName = appName
         self.sourceTitle = sourceTitle
         if lastIconPNG != iconPNG {
@@ -201,6 +202,7 @@ final class PinChromeView: NSView {
 private final class PinChromeButton: NSButton {
     var workspaceTheme: WorkspaceTheme = .native { didSet { updateTint(); needsDisplay = true } }
     private var handler: (() -> Void)?
+    var quiet = false { didSet { needsDisplay = true } }
     private var hovered = false
     private var tracking: NSTrackingArea?
 
@@ -236,6 +238,11 @@ private final class PinChromeButton: NSButton {
     override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
 
     override func draw(_ dirtyRect: NSRect) {
+        if quiet && !hovered && !isHighlighted && window?.firstResponder !== self
+            && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+            super.draw(dirtyRect)
+            return
+        }
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1),
                                  xRadius: min(workspaceTheme.controlRadius, 16),
                                  yRadius: min(workspaceTheme.controlRadius, 16))

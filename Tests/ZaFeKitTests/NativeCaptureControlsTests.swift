@@ -77,6 +77,32 @@ struct NativeCaptureControlsTests {
         #expect(!panel.isTargeted)
     }
 
+    @Test func floatingBallKeepsHandleAnchoredWhenReversing() async throws {
+        let suite = "ZaFeBall-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let screen = try #require(NSScreen.main)
+        for x in [screen.visibleFrame.minX + 60, screen.visibleFrame.maxX - 60] {
+            let center = CGPoint(x: x, y: screen.visibleFrame.midY)
+            defaults.set(NSStringFromPoint(center), forKey: "desktopFloatingBallPosition")
+            let ball = DesktopFloatingBall(defaults: defaults)
+            defer { ball.hide() }
+            ball.show()
+            let handle = try #require(descendants(ball.contentView).first { $0.accessibilityLabel() == "展开桌面工具" })
+            let toggle = NSSelectorFromString("toggleTools")
+            for _ in 0..<3 { _ = ball.perform(toggle) }
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(ball.frame.width == 186)
+            #expect(abs(ball.frame.minX + handle.frame.midX - x) <= 1)
+            #expect(ball.contentView?.layer?.mask == nil)
+            _ = ball.perform(toggle)
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(ball.frame.width == 42)
+            #expect(abs(ball.frame.midX - x) <= 1)
+            #expect(ball.contentView?.layer?.mask == nil)
+        }
+    }
+
     @Test(arguments: [WorkspaceTheme.native, .light])
     func floatingBallNativeControlsLayoutAndActions(theme: WorkspaceTheme) throws {
         let names = "ZaFeNativeCapture-" + UUID().uuidString
@@ -125,7 +151,8 @@ struct NativeCaptureControlsTests {
         ball.canDelayCapture = { true }
         _ = ball.perform(NSSelectorFromString("toggleCountdown"))
         #expect(ball.frame.size == CGSize(width: 186, height: 42))
-        let countdown = try #require(buttons.first { ($0.accessibilityLabel() ?? "").contains("取消延时截图") })
+        let countdown = try #require(buttons.first { $0 !== handle && ($0.accessibilityLabel() ?? "").contains("取消延时截图") })
+        #expect(handle.accessibilityLabel() == "取消延时截图")
         #expect(!countdown.isHidden)
         #expect(countdown.title.contains("秒"))
         countdown.sendAction(countdown.action, to: countdown.target)
@@ -596,6 +623,9 @@ struct NativeCaptureControlsTests {
         })
         let surface = try #require(row.superview)
         let copy = try #require(row.arrangedSubviews.last as? NSButton)
+        let labels = row.arrangedSubviews.compactMap { $0.accessibilityLabel() }
+        #expect(labels.suffix(7) == ["撤销 (⌘Z)", "更多操作", "识别文字 (⇧C)", "贴图 (⌘T)",
+                                     "保存到本地 (⌘S)", "退出截图 (Esc)", "复制 (⌘C)"])
         for theme in WorkspaceTheme.allCases {
             selection.workspaceTheme = theme
             #expect((surface.layer?.backgroundColor?.alpha ?? 0) > 0)

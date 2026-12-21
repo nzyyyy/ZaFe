@@ -16,57 +16,10 @@ struct NativeTranslationEvidence {
         defer { env.cleanUp() }
         env.pasteboard.clearContents()
 
-        env.controller.translation.open(.input, from: nil, menuAnchor: nil)
-        let translation = env.controller.translation
-        translation.isPinned = true
-        let window = try #require(NSApp.windows.first { $0.title == "ZaFe 翻译" })
-        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        let root = try #require(window.contentView)
-        _ = try #require(translation.nativeHost)
-
-        func capture(theme: WorkspaceTheme, label: String) async throws {
-            guard full || (theme == .native && label == "input") ||
-                  (theme == .dark && label == "dictionary") else { return }
-            env.controller.changeWorkspaceTheme(theme)
-            try await Task.sleep(for: .milliseconds(260))
-            root.layoutSubtreeIfNeeded()
-            root.displayIfNeeded()
-            let name = "\(label)-\(theme.rawValue)"
-            _ = try captureNative(root, name: "\(name)-native", output: output)
-            print("M4SNAPSHOT", name, root.bounds.width, root.bounds.height)
-        }
-
-        for theme in WorkspaceTheme.allCases {
-            try await capture(theme: theme, label: "input")
-        }
-
-        // Results: one successful translation and one failure card.
-        let target = Locale.Language(identifier: "zh-Hans")
-        func setText(_ text: String) async throws {
-            translation.model.text = text
-            try await Task.sleep(for: .milliseconds(40))
-        }
-        translation.model.target = .language(target)
-        try await setText("Strength through adversity")
-        translation.translate(.builtIn(.apple))
-        if let job = translation.model.run(for: .builtIn(.apple))?.job {
-            translation.model.complete(job, output: TranslationOutput(text: "逆境造就力量"))
-        }
-        translation.model.translate(.builtIn(.youdao), service: nil)
-        if let job = translation.model.run(for: .builtIn(.youdao))?.job {
-            translation.model.fail(job, error: URLError(.timedOut))
-        }
-        for theme in WorkspaceTheme.allCases {
-            try await capture(theme: theme, label: "results")
-        }
-
-        // Dictionary output.
-        translation.model.target = .language(target)
         let word = full ? "apple" : "pneumonoultramicroscopicsilicovolcanoconiosis"
-        try await setText(word)
-        translation.model.translate(.builtIn(.youdao), service: nil)
-        if let job = translation.model.run(for: .builtIn(.youdao))?.job {
-            translation.model.complete(job, output: TranslationOutput(dictionary: TranslationDictionaryEntry(
+        let model = TranslationModel { job, _ in
+            guard job.text == word else { throw URLError(.timedOut) }
+            return TranslationOutput(dictionary: TranslationDictionaryEntry(
                 word: word,
                 language: "en-US",
                 definitions: full ? ["n. 苹果；苹果树", "n. 苹果公司"] : ["n. 硅肺病"],
@@ -79,15 +32,67 @@ struct NativeTranslationEvidence {
                 ],
                 forms: full ? [.init(label: "复数", text: "apples")] : [],
                 phrases: full ? [.init(label: "apple pie", text: "苹果派")] : []
-            )))
+            ))
         }
+        let translation = TranslationController(settings: env.controller.settings, clipboard: env.controller.clipboard, model: model)
+        defer { translation.stop() }
+        translation.open(.input, from: nil, menuAnchor: nil)
+        translation.isPinned = true
+        let window = try #require(translation.nativeHost?.panel)
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let root = try #require(window.contentView)
+        _ = try #require(translation.nativeHost)
+
+        func capture(theme: WorkspaceTheme, label: String) async throws {
+            guard full || (theme == .native && label == "input") ||
+                  (theme == .dark && label == "dictionary") else { return }
+            env.controller.changeWorkspaceTheme(theme)
+            translation.applyWorkspaceTheme()
+            try await Task.sleep(for: .milliseconds(260))
+            root.layoutSubtreeIfNeeded()
+            root.displayIfNeeded()
+            let name = "\(label)-\(theme.rawValue)"
+            _ = try captureNative(root, name: "\(name)-native", output: output)
+            print("M4SNAPSHOT", name, root.bounds.width, root.bounds.height)
+        }
+
+        for theme in WorkspaceTheme.allCases {
+            try await capture(theme: theme, label: "input")
+        }
+
+        // Show a translation and a retryable error together.
+        let target = Locale.Language(identifier: "zh-Hans")
+        func setText(_ text: String) async throws {
+            translation.model.text = text
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        translation.model.target = .language(target)
+        try await setText("Strength through adversity")
+        translation.translate(.builtIn(.apple))
+        if let job = translation.model.run(for: .builtIn(.apple))?.job {
+            translation.model.complete(job, output: TranslationOutput(text: "逆境造就力量"))
+        }
+        translation.translate(.builtIn(.youdao))
+        for _ in 0..<50 where model.isRunning(.builtIn(.youdao)) { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(model.run(for: .builtIn(.youdao))?.failure == "在线翻译超时，请重试。")
+        for theme in WorkspaceTheme.allCases {
+            try await capture(theme: theme, label: "results")
+        }
+
+        // Dictionary output.
+        translation.model.target = .language(target)
+        model.invalidate(.builtIn(.apple))
+        try await setText(word)
+        translation.translate(.builtIn(.youdao))
+        for _ in 0..<50 where model.isRunning(.builtIn(.youdao)) { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(model.output(for: .builtIn(.youdao))?.dictionary != nil)
         for theme in WorkspaceTheme.allCases {
             try await capture(theme: theme, label: "dictionary")
         }
 
         // Clipboard hint and empty engine state.
         env.pasteboard.clearContents()
-        env.controller.translation.open(.clipboard, from: nil, menuAnchor: nil)
+        translation.open(.clipboard, from: nil, menuAnchor: nil)
         try await Task.sleep(for: .milliseconds(80))
         try await capture(theme: .native, label: "clipboard-empty")
 

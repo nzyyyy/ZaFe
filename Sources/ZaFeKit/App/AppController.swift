@@ -65,6 +65,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     let settings: AppSettings
     let loginItems: LoginItemSettings
     let hotKey = GlobalHotKey()
+    var showingWelcome = false
     let captureTools: CaptureTools
     let translation: TranslationController
     let temporaryContent: TemporaryContentStore
@@ -128,13 +129,14 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     @ObservationIgnored var onSelectionStart: (() -> Void)?
 
     init(store: LibraryStore, settings: AppSettings, pasteboard: NSPasteboard = .general,
+         clipboardAccess: (() -> ClipboardMonitor.AccessPolicy)? = nil,
          temporaryContent: TemporaryContentStore = TemporaryContentStore(),
          loginItems: LoginItemSettings = LoginItemSettings()) {
         self.loginItems = loginItems
         self.store = store
         self.settings = settings
         self.temporaryContent = temporaryContent
-        let clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard)
+        let clipboard = ClipboardMonitor(store: store, pasteboard: pasteboard, accessPolicy: clipboardAccess)
         self.clipboard = clipboard
         actions = RecordActionService(store: store, clipboard: clipboard, temporaryContent: temporaryContent)
         captureTools = CaptureTools(store: store, clipboard: clipboard, pasteboard: pasteboard)
@@ -291,6 +293,10 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         if NSApp.keyWindow === windows.mainWindow, windows.libraryHost?.isEditingText == true { return event }
         if NSApp.keyWindow === panel, quickHost?.isEditingText == true { return event }
         if NSApp.keyWindow === panel {
+            if showingWelcome {
+                if event.keyCode == 53 { closeQuickPanel(); return nil }
+                return event
+            }
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
             if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
                !isEditingText, quickDetail == nil, let quickHost {
@@ -341,6 +347,11 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     func toggleQuickPanel() {
+        if showingWelcome {
+            showingWelcome = false
+            showQuickPanel()
+            return
+        }
         if panel?.isVisible == true { closeQuickPanel(); return }
         quickFilter = .all
         quickQuery = ""

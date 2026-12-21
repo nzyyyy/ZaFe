@@ -5,6 +5,31 @@ import Testing
 
 @MainActor
 struct NativeQuickPanelTests {
+    @Test(arguments: [ClipboardMonitor.AccessPolicy.allowed, .ask, .denied])
+    func welcomeUsesRealShortcutAndDoesNotCaptureClipboard(policy: ClipboardMonitor.AccessPolicy) async throws {
+        let env = try TestEnvironment(clipboardAccess: { policy })
+        defer { env.cleanUp() }
+        let controller = env.controller
+        env.pasteboard.clearContents()
+        try #require(env.pasteboard.setString("首次启动前的内容", forType: .string))
+        controller.showingWelcome = true
+        controller.showQuickPanel()
+        let host = try #require(controller.quickHost as? NativeQuickPanelController)
+        host.panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(host.isPresented && host.searchField == nil)
+        #expect(env.store.records.isEmpty)
+        controller.performShortcut(.quickPanel)
+        try await Task.sleep(for: .milliseconds(240))
+        #expect(!controller.showingWelcome && host.isPresented)
+        #expect(host.searchField != nil && env.store.records.isEmpty)
+        controller.performShortcut(.quickPanel)
+        #expect(!host.isPresented)
+        controller.performShortcut(.quickPanel)
+        #expect(host.isPresented && !controller.showingWelcome)
+        #expect(env.pasteboard.string(forType: .string) == "首次启动前的内容")
+    }
+
     @Test func scopedSearchCanExpandOrClearWithoutChangingLibrary() async throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }
@@ -248,7 +273,8 @@ extension NativeQuickPanelTests {
         let output = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent(".build/m6/m1-compare")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let env = try TestEnvironment()
+        var policy = ClipboardMonitor.AccessPolicy.allowed
+        let env = try TestEnvironment(clipboardAccess: { policy })
         defer { env.cleanUp() }
         let records = try env.seedNativeBaseline()
         let c = env.controller
@@ -290,6 +316,18 @@ extension NativeQuickPanelTests {
         c.changeWorkspaceTheme(.native)
         panel.setContentSize(QuickPanel.minimumSize)
         try await capture("minimum")
+        c.showingWelcome = true
+        try await capture("welcome")
+        policy = .ask
+        c.clipboard.poll()
+        try await capture("welcome-consent")
+        policy = .denied
+        c.clipboard.poll()
+        try await capture("welcome-denied")
+        policy = .allowed
+        c.clipboard.poll()
+        c.performShortcut(.quickPanel)
+        try await Task.sleep(for: .milliseconds(200))
         c.showQuickDetail(records[2])
         try await capture("image-minimum")
         c.closeQuickDetail()

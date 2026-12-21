@@ -3,6 +3,8 @@ import SwiftUI
 struct NativeSettingsView: View {
     let model: NativeSettingsController
     @State private var confirmingBackfill = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var navigationStep = 0
     private var controller: AppController { model.controller }
     private var theme: WorkspaceTheme { controller.settings.workspaceTheme }
     @Environment(\.colorScheme) private var scheme
@@ -40,6 +42,16 @@ struct NativeSettingsView: View {
                 sidebar.frame(width: 184)
                 rightPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .keyframeAnimator(initialValue: CGFloat.zero, trigger: navigationStep) { content, offset in
+                        content.offset(x: offset)
+                    } keyframes: { _ in
+                        MoveKeyframe(navigationStep > 0 ? CGFloat(16) : CGFloat(-16))
+                        CubicKeyframe(0, duration: 0.16)
+                    }
+                    .onChange(of: model.path(for: model.page).count) { old, new in
+                        if !reduceMotion { navigationStep = new > old ? new : -new }
+                    }
+                    .clipped()
                     .background(theme.canvas, in: RoundedRectangle(cornerRadius: 15))
                     .padding([.vertical, .trailing], 7)
             }

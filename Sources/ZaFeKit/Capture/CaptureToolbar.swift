@@ -331,6 +331,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
             if let button = child as? CaptureToolbarButton, force || button.workspaceTheme != workspaceTheme {
                 button.workspaceTheme = workspaceTheme
             }
+            if let divider = child as? NSBox, divider.boxType == .custom { divider.fillColor = workspaceTheme.nsLine }
             if !child.subviews.isEmpty { updateButtonThemes(in: child, force: force) }
         }
     }
@@ -357,17 +358,14 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
             mainRow.addArrangedSubview(CaptureToolbarButton("重做 (⌘Y)", symbol: "arrow.uturn.forward") { [weak self] _ in
                 self?.canvas?.editHistory(redo: true)
             })
-            mainRow.addArrangedSubview(CaptureToolbarButton("更多操作", symbol: "ellipsis") { [weak self] in
-                self?.showMore(from: $0)
-            })
-            return
         }
-        mainRow.addArrangedSubview(commandButton("识别文字 (⇧C)", symbol: "text.viewfinder", command: .ocr))
-        mainRow.addArrangedSubview(commandButton("贴图 (⌘T)", symbol: "pin", command: .pin))
         mainRow.addArrangedSubview(CaptureToolbarButton("更多操作", symbol: "ellipsis") { [weak self] button in
             self?.showMore(from: button)
         })
+        guard !embedded else { return }
         addDivider(to: mainRow)
+        mainRow.addArrangedSubview(commandButton("识别文字 (⇧C)", symbol: "text.viewfinder", command: .ocr))
+        mainRow.addArrangedSubview(commandButton("贴图 (⌘T)", symbol: "pin", command: .pin))
         mainRow.addArrangedSubview(commandButton("保存到本地 (⌘S)", symbol: "arrow.down.to.line", command: .save))
         mainRow.addArrangedSubview(CaptureToolbarButton("退出截图 (Esc)", symbol: "xmark", iconSize: 21) { [weak self] _ in
             self?.onCancel?()
@@ -428,7 +426,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
         let divider = NSBox()
         divider.boxType = .custom
         divider.borderWidth = 0
-        divider.fillColor = NSColor.white.withAlphaComponent(0.17)
+        divider.fillColor = workspaceTheme.nsLine
         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
         divider.heightAnchor.constraint(equalToConstant: 21).isActive = true
         if let previous = stack.arrangedSubviews.last { stack.setCustomSpacing(8, after: previous) }
@@ -526,13 +524,13 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
         var actions: [(String, String, String?, () -> Void)] = []
         if !embedded {
             actions.append(contentsOf: [
+                ("重做", "arrow.uturn.forward", "⌘Y", { [weak self] in self?.canvas?.editHistory(redo: true) }),
                 ("收藏", "star", nil, { [weak self] in self?.onCommand?(.favorite) }),
                 ("录屏", "record.circle", "G", { [weak self] in self?.onCommand?(.record) }),
                 ("选择当前屏幕", "arrow.up.left.and.arrow.down.right", "⌘A", { [weak self] in self?.onCommand?(.fullScreen) }),
             ])
         }
         actions.append(contentsOf: [
-            ("重做", "arrow.uturn.forward", "⌘Y", { [weak self] in self?.canvas?.editHistory(redo: true) }),
             ("标注设置…", "gearshape", nil, { [weak self, weak button] in
                 if let self, let button { showPreferences(from: button) }
             }),

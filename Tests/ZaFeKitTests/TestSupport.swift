@@ -18,7 +18,7 @@ struct TestEnvironment {
         try? FileManager.default.removeItem(at: root)
     }
 
-    init(loginItems: LoginItemSettings = LoginItemSettings()) throws {
+    init(loginItems: LoginItemSettings = LoginItemSettings(), clipboardAccess: (() -> ClipboardMonitor.AccessPolicy)? = nil) throws {
         _ = NSApplication.shared
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ZaFeTest-" + UUID().uuidString, isDirectory: true)
@@ -28,7 +28,8 @@ struct TestEnvironment {
         let settings = AppSettings(defaults: defaults)
         store = try LibraryStore(directory: root, settings: settings, inMemory: true)
         pasteboard = NSPasteboard(name: .init("ZaFeTest-\(UUID().uuidString)"))
-        controller = AppController(store: store, settings: settings, pasteboard: pasteboard, loginItems: loginItems)
+        controller = AppController(store: store, settings: settings, pasteboard: pasteboard,
+                                   clipboardAccess: clipboardAccess, loginItems: loginItems)
         controller.clipboard.stop()
         store.clearNotice()
     }

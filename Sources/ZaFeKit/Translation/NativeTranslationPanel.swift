@@ -132,15 +132,6 @@ final class NativeTranslationPanelController: NSObject {
         }
     }
 
-    func engineTag(_ entry: TranslationEnginePreference) -> String {
-        switch entry.engine {
-        case .apple: "A"
-        case .online: "AI"
-        case .youdao: "有"
-        case .deepL: "D"
-        }
-    }
-
     func engineStatus(_ entry: TranslationEnginePreference) -> String {
         guard let translation else { return "" }
         if !translation.settings.isTranslationEngineAvailable(entry) { return "去配置" }
@@ -547,16 +538,17 @@ struct NativeTranslationPanel: View {
             .padding(22)
             .frame(minHeight: 140)
         } else {
-            VStack(spacing: 7) {
+            VStack(spacing: 0) {
                 ForEach(entries) { entry in
-                    NativeTranslationEngineCard(translation: translation, entry: entry, host: host, style: style)
+                    WorkspaceDivider()
+                    NativeTranslationEngineRow(translation: translation, entry: entry, host: host, style: style)
                 }
             }
         }
     }
 }
 
-private struct NativeTranslationEngineCard: View {
+private struct NativeTranslationEngineRow: View {
     let translation: TranslationController
     let entry: TranslationEnginePreference
     let host: NativeTranslationPanelController
@@ -568,14 +560,11 @@ private struct NativeTranslationEngineCard: View {
     private var run: TranslationRun? { model.run(for: entry.id) }
     private var expanded: Bool { run.map(translation.isExpanded) == true }
 
-    private var cardRadius: CGFloat { 12 }
-    private var cardFill: Color { style.canvas }
-    private var dividerColor: Color { style.line }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var disabled: Bool { !model.canTranslate && translation.settings.isTranslationEngineAvailable(entry) }
     private var headFill: Color { hovered && !disabled ? style.control : .clear }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cardRadius)
         VStack(spacing: 0) {
             Button {
                 translation.toggleEngine(entry)
@@ -591,23 +580,23 @@ private struct NativeTranslationEngineCard: View {
             .accessibilityAddTraits(expanded ? .isSelected : [])
             if expanded, let run {
                 result(run)
+                    .transition(reduceMotion ? .identity : .offset(y: -8).combined(with: .opacity))
             }
         }
-        .background(cardFill)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(style.line, lineWidth: 1) }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
     }
 
     private var headerLabel: some View {
         HStack(spacing: 8) {
-            engineIcon
-            Text(entry.title).font(.system(size: 13, weight: .semibold)).lineLimit(2).help(entry.title)
+            Text(entry.title).font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(expanded ? style.accent : style.ink).lineLimit(2).help(entry.title)
             Spacer(minLength: 0)
             Text(host.engineStatus(entry))
-                .font(.system(size: 10, design: statusFontDesign))
+                .font(.system(size: 12))
                 .foregroundStyle(style.muted)
                 .lineLimit(1)
-            FoldIcon(expanded ? "chevron.down" : "arrow.up.right")
+            FoldIcon("chevron.right")
+                .rotationEffect(.degrees(expanded ? 90 : 0))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(style.ink)
                 .accessibilityHidden(true)
@@ -615,20 +604,9 @@ private struct NativeTranslationEngineCard: View {
         .padding(.horizontal, 9)
         .frame(minHeight: 40)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(headFill)
+        .background(headFill, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
     }
-
-    private var statusFontDesign: Font.Design { .default }
-
-    private var engineIcon: some View {
-        let fill = theme.selection
-        return Text(host.engineTag(entry))
-            .foregroundStyle(style.accent)
-            .font(.system(size: 12, weight: .bold, design: .monospaced)).accessibilityHidden(true)
-            .frame(width: 23, height: 23)
-            .background(fill, in: FoldShape(radius: 7))
-    }
-
 
     @ViewBuilder private func result(_ run: TranslationRun) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -695,13 +673,9 @@ private struct NativeTranslationEngineCard: View {
                 }
             }
         }
-        .padding(.top, 9)
-        .padding(.horizontal, 11)
+        .padding(.horizontal, 9)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) {
-            Rectangle().fill(dividerColor).frame(height: 1)
-        }
     }
 
     private func dictionaryView(_ dictionary: TranslationDictionaryEntry) -> some View {

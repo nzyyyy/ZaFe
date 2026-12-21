@@ -309,6 +309,10 @@ private struct DesktopNoteView: View {
     let controller: AppController
     weak var panel: DesktopNotePanel?
     @State private var editor = NoteEditorController()
+    @State private var hovering = false
+    @Environment(\.controlActiveState) private var activeState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         if let panel { note(panel) }
@@ -317,6 +321,7 @@ private struct DesktopNoteView: View {
     private func note(_ panel: DesktopNotePanel) -> some View {
         let collapsed = panel.state.collapsed
         let pinned = panel.state.pinned
+        let quiet = !hovering && activeState == .inactive && contrast != .increased
         let tint = panel.state.tint
         let theme = controller.settings.workspaceTheme
         return VStack(spacing: 0) {
@@ -325,33 +330,38 @@ private struct DesktopNoteView: View {
                     .font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: DesktopNotePanel.headerHeight)
                     .overlay(NoteDragArea())
-                if panel.state.dockEdge != nil {
-                    Button { controller.desktopNotes.undock(panel) } label: { FoldIcon("arrow.up.left.and.arrow.down.right") }
-                        .help("解除边缘停靠").accessibilityLabel("解除边缘停靠")
+                HStack(spacing: 9) {
+                    if panel.state.dockEdge != nil {
+                        Button { controller.desktopNotes.undock(panel) } label: { FoldIcon("arrow.up.left.and.arrow.down.right") }
+                            .help("解除边缘停靠").accessibilityLabel("解除边缘停靠")
+                    }
+                    Button { editor.insertImage() } label: { FoldIcon("photo.badge.plus") }
+                        .disabled(collapsed).help("插入图片").accessibilityLabel("插入图片")
+                    Menu {
+                        Picker("便签颜色", selection: Binding(get: { tint }, set: { panel.setTint($0) })) {
+                            ForEach(DesktopNoteState.Tint.allCases, id: \.self) { color in
+                                Text(color.rawValue).tag(color)
+                            }
+                        }.pickerStyle(.inline)
+                    } label: { FoldIcon("paintpalette") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("便签颜色").accessibilityLabel("便签颜色")
+                    Button { panel.togglePin() } label: {
+                        FoldIcon(pinned ? "pin.fill" : "pin")
+                    }.help(pinned ? "取消置顶" : "置顶").accessibilityLabel(pinned ? "取消置顶" : "置顶")
+                    Button { panel.toggleCollapse() } label: {
+                        FoldIcon(collapsed ? "chevron.down" : "chevron.up")
+                    }.help(collapsed ? "展开" : "折叠").accessibilityLabel(collapsed ? "展开" : "折叠")
+                    Button { panel.performClose(nil) } label: { FoldIcon("xmark") }
+                        .help("关闭桌面便签，保留内容库记录").accessibilityLabel("关闭桌面便签")
                 }
-                Button { editor.insertImage() } label: { FoldIcon("photo.badge.plus") }
-                    .disabled(collapsed).help("插入图片").accessibilityLabel("插入图片")
-                Menu {
-                    Picker("便签颜色", selection: Binding(get: { tint }, set: { panel.setTint($0) })) {
-                        ForEach(DesktopNoteState.Tint.allCases, id: \.self) { color in
-                            Text(color.rawValue).tag(color)
-                        }
-                    }.pickerStyle(.inline)
-                } label: { FoldIcon("paintpalette") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("便签颜色").accessibilityLabel("便签颜色")
-                Button { panel.togglePin() } label: {
-                    FoldIcon(pinned ? "pin.fill" : "pin")
-                }.help(pinned ? "取消置顶" : "置顶").accessibilityLabel(pinned ? "取消置顶" : "置顶")
-                Button { panel.toggleCollapse() } label: {
-                    FoldIcon(collapsed ? "chevron.down" : "chevron.up")
-                }.help(collapsed ? "展开" : "折叠").accessibilityLabel(collapsed ? "展开" : "折叠")
-                Button { panel.performClose(nil) } label: { FoldIcon("xmark") }
-                    .help("关闭桌面便签，保留内容库记录").accessibilityLabel("关闭桌面便签")
+                .opacity(quiet ? 0.68 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: quiet)
             }
             .buttonStyle(.plain).padding(.horizontal, 14)
             .frame(height: DesktopNotePanel.headerHeight)
             .background(tint.color.opacity(0.16))
+            .onHover { hovering = $0 }
             if !collapsed {
                 if let notice = controller.store.notice(for: .desktop(record.id)) {
                     WorkspaceFeedback(controller: controller, notice: notice).padding(5)

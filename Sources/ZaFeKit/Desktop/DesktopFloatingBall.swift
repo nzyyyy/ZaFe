@@ -28,6 +28,7 @@ final class DesktopFloatingBall: NSPanel {
     private var expanded = false
     private var dropTargeted = false
     private var idle = false
+    private var revealTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
     private var secondsRemaining = 0
@@ -128,6 +129,7 @@ final class DesktopFloatingBall: NSPanel {
 
     func hide() {
         orderOut(nil)
+        endReveal()
         idleTask?.cancel()
         cancelCountdown()
         idle = false
@@ -180,6 +182,7 @@ final class DesktopFloatingBall: NSPanel {
 
     private func updateLayout(on screen: NSScreen, animated: Bool = false) {
         guard let center else { return }
+        endReveal()
         let visible = screen.visibleFrame
         let anchor = Self.fittedCenter(center, in: visible)
         self.center = anchor
@@ -210,7 +213,9 @@ final class DesktopFloatingBall: NSPanel {
             }
         }
         handle.frame = CGRect(x: handleOrigin, y: 0, width: diameter, height: diameter)
-        handle.setAccessibilityLabel(expanded ? "收起桌面工具" : "展开桌面工具")
+        let label = secondsRemaining > 0 ? "取消延时截图" : expanded ? "收起桌面工具" : "展开桌面工具"
+        handle.setAccessibilityLabel(label)
+        handle.toolTip = secondsRemaining > 0 ? label : "\(label) · 双击截图"
         let toolOrigin = opensLeft ? 4.0 : diameter + 4
         for (index, button) in tools.enumerated() {
             button.frame = CGRect(x: toolOrigin + CGFloat(index) * 34, y: 4, width: 34, height: 34)
@@ -228,7 +233,9 @@ final class DesktopFloatingBall: NSPanel {
         idleTask?.cancel()
         let wasIdle = idle
         idle = false
-        updateLayout(on: screen, animated: wasIdle)
+        if wasIdle || revealTask == nil || secondsRemaining > 0 || dropTargeted {
+            updateLayout(on: screen, animated: wasIdle)
+        }
         if wasIdle { fade(to: 1) }
     }
 
@@ -239,7 +246,13 @@ final class DesktopFloatingBall: NSPanel {
             do { try await Task.sleep(for: .seconds(3)) }
             catch { return }
             guard let self, isVisible, !frame.contains(NSEvent.mouseLocation), let screen = anchorScreen else { return }
-            expanded = false
+            if expanded {
+                expanded = false
+                revealTools(on: screen)
+                if let revealTask { await revealTask.value }
+                guard !Task.isCancelled, isVisible, !expanded, press == nil, !dropTargeted, secondsRemaining == 0,
+                      !frame.contains(NSEvent.mouseLocation) else { return }
+            }
             idle = true
             updateLayout(on: screen, animated: true)
             fade(to: Self.idleAlpha)
@@ -303,10 +316,56 @@ final class DesktopFloatingBall: NSPanel {
         super.sendEvent(event)
     }
 
+    private func endReveal() {
+        revealTask?.cancel()
+        revealTask = nil
+        surface.layer?.mask = nil
+        for button in tools { button.isEnabled = true }
+    }
+
+    // Only reveal the toolbar. The handle stays at its screen position on either edge.
+    private func revealTools(on screen: NSScreen) {
+        let previous = (surface.layer?.mask as? CAShapeLayer)?.presentation()?.path
+        endReveal()
+        if expanded { updateLayout(on: screen) }
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = surface.layer else {
+            updateLayout(on: screen)
+            return
+        }
+        func outline(_ rect: CGRect) -> CGPath {
+            CGPath(roundedRect: rect, cornerWidth: Self.diameter / 2, cornerHeight: Self.diameter / 2, transform: nil)
+        }
+        let mask = CAShapeLayer()
+        mask.frame = layer.bounds
+        mask.path = outline(expanded ? surface.bounds : handle.frame)
+        layer.mask = mask
+        let animation = CABasicAnimation(keyPath: "path")
+        animation.fromValue = previous ?? outline(expanded ? handle.frame : surface.bounds)
+        animation.toValue = mask.path
+        animation.duration = Self.slideDuration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        mask.add(animation, forKey: "reveal")
+        if !expanded {
+            handle.setAccessibilityLabel("展开桌面工具")
+            for button in tools { button.isEnabled = false }
+        }
+        revealTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(Self.slideDuration)) } catch { return }
+            guard let self else { return }
+            endReveal()
+            if !expanded { updateLayout(on: screen) }
+        }
+    }
+
     @objc private func toggleTools() {
-        if secondsRemaining > 0 { cancelCountdown() }
-        else { expanded.toggle() }
-        if let screen = anchorScreen { wake(on: screen) }
+        guard let screen = anchorScreen else { return }
+        if secondsRemaining > 0 {
+            cancelCountdown()
+            updateLayout(on: screen)
+        } else {
+            expanded.toggle()
+            revealTools(on: screen)
+        }
         scheduleIdle()
     }
 
@@ -348,6 +407,7 @@ final class DesktopFloatingBall: NSPanel {
 
     private func perform(_ action: HotKeyAction) {
         expanded = false
+        endReveal()
         if let screen = anchorScreen { wake(on: screen) }
         scheduleIdle()
         onAction?(action)
