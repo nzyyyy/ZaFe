@@ -165,7 +165,7 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
         nextResponder = NSApp
         NotificationCenter.default.addObserver(self, selector: #selector(configureFieldEditor(_:)),
             name: NSTextView.didChangeSelectionNotification, object: nil)
-        translation.onManageEngines = { [weak self] in self?.openTranslationSettings() }
+        translation.onManageEngines = { [weak self] engine in self?.openTranslationSettings(engine: engine) }
         captureTools.onCaptureActivityChanged = { [weak self] in
             guard let self else { return }
             if self.captureTools.isSelecting { self.onSelectionStart?() }
@@ -561,9 +561,9 @@ final class AppController: NSResponder, NSWindowDelegate, @preconcurrency QLPrev
     }
 
     /// 翻译引擎管理页面；模型和凭据编辑仍打开原生安全表单。
-    func openTranslationSettings() {
+    func openTranslationSettings(engine: TranslationEngineID? = nil) {
         guard closeQuickPanel(returnFocus: false) else { return }
-        windows.showSettings(page: .engines)
+        windows.showSettings(page: .engines, engine: engine)
     }
 
     func newNote(origin: OperationOrigin = .quickPanel) {

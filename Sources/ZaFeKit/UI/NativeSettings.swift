@@ -94,8 +94,9 @@ final class NativeSettingsController: NSObject, SettingsWindowHost, NSWindowDele
 
     // MARK: - SettingsWindowHost
 
-    func show(page target: SettingsPage? = nil) {
-        if let target, target != page { navigate(target) }
+    func show(page target: SettingsPage? = nil, engine: TranslationEngineID? = nil) {
+        if let engine { openEngine(engine) }
+        else if let target, target != page { navigate(target) }
         controller.loginItems.refresh()
         if page == .history, !window.isVisible {
             syncHistoryDrafts()

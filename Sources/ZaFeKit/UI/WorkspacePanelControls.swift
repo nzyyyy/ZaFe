@@ -84,6 +84,20 @@ extension WorkspacePanelStyle {
         }
     }
 
+    func emptySearch(scoped: Bool, searchAll: @escaping () -> Void, clear: @escaping () -> Void) -> some View {
+        VStack(spacing: 8) {
+            FoldIcon("magnifyingglass").font(.system(size: 26)).foregroundStyle(muted).accessibilityHidden(true)
+            Text("没有匹配的记录").font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 6) {
+                if scoped { Button("在全部记录中搜索", action: searchAll) }
+                Button("清除搜索", action: clear)
+            }
+            .buttonStyle(WorkspaceControlStyle()).font(.system(size: 12)).padding(.top, 4)
+        }
+        .padding(12).frame(maxWidth: .infinity)
+        .background(control, in: RoundedRectangle(cornerRadius: theme.buttonRadius))
+    }
+
     func message(_ text: String, symbol: String, loading: Bool = false) -> some View {
         HStack {
             if loading { ProgressView().controlSize(.small) }

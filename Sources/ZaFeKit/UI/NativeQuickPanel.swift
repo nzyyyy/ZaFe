@@ -136,6 +136,12 @@ final class NativeQuickPanelController: QuickPanelHost, NoteDetailHost, QuickSea
     var currentQuery: String { controller.quickQuery }
     func performSearch(_ query: String) { search(query) }
 
+    func setFilter(_ filter: LibraryFilter) {
+        controller.quickFilter = filter
+        keyboardID = nil
+        controller.quickSelection = nil
+    }
+
     func search(_ query: String) {
         searchTooLong = query.utf8.count > 2_000
         guard !searchTooLong else { return }
@@ -211,12 +217,8 @@ struct NativeQuickPanel: View {
     private var list: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                style.search("搜索全部记录", query: Binding(get: { controller.quickQuery }, set: model.search), host: model)
-                style.categories(LibraryFilter.quickFilters, selection: Binding(get: { controller.quickFilter }, set: {
-                    controller.quickFilter = $0
-                    model.keyboardID = nil
-                    controller.quickSelection = nil
-                }))
+                style.search(controller.quickFilter.searchPrompt, query: Binding(get: { controller.quickQuery }, set: model.search), host: model)
+                style.categories(LibraryFilter.quickFilters, selection: Binding(get: { controller.quickFilter }, set: model.setFilter))
             }
             .padding(.horizontal, PanelScrollStyling.columnInset).padding(.top, 11)
             .frame(height: style.metrics.top - 52 - 2 * style.edge, alignment: .top)
@@ -224,8 +226,13 @@ struct NativeQuickPanel: View {
                 PanelScrollView {
                     LazyVStack(spacing: style.metrics.gap) {
                         if model.rows.isEmpty {
-                            style.message(controller.quickQuery.isEmpty ? "暂无记录" : "没有匹配的记录", symbol: "magnifyingglass")
-                                .padding(.top, 28)
+                            if controller.quickQuery.isEmpty {
+                                style.message("暂无记录", symbol: "square.stack.3d.up").padding(.top, 28)
+                            } else {
+                                style.emptySearch(scoped: controller.quickFilter != .all, searchAll: {
+                                    model.setFilter(.all)
+                                }, clear: { model.search("") }).padding(.top, 28)
+                            }
                         }
                         ForEach(model.rows, id: \.id) { record in
                             NativeQuickRow(model: model, record: record, style: style)
@@ -256,8 +263,8 @@ struct NativeQuickPanel: View {
                     Text("↑ ↓  选择　 ↵  查看详情　 ⌘ C  复制")
                     Text("\(model.rows.count) 条记录")
                 }.font(.system(size: 12)).foregroundStyle(style.muted)
-                if controller.store.imageOCR.pending > 0 {
-                    Button("识别中 \(controller.store.imageOCR.pending)") { controller.showSettings(imageOCR: true) }
+                if let progress = controller.store.imageOCR.progressLabel {
+                    Button(progress) { controller.showSettings(imageOCR: true) }
                         .font(.caption).buttonStyle(.plain)
                 }
             }

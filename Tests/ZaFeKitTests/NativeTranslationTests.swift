@@ -410,10 +410,19 @@ struct NativeTranslationTests {
         #expect(translation.model.text == "Keep this text")
 
         translation.open(.input, from: nil, menuAnchor: nil)
-        translation.onManageEngines?()
+        translation.onManageEngines?(nil)
         let settings = try #require(controller.windows.settingsHost as? NativeSettingsController)
         #expect(settings.page == .engines)
         #expect(controller.windows.settingsWindow?.isVisible == true)
+        controller.settings.deepLUsesOfficialAPI = true
+        controller.settings.deepLTranslationConfigured = false
+        let entry = try #require(controller.settings.translationEnginePreferences.first { $0.engine == .deepL })
+        translation.model.text = ""
+        #expect(translation.nativeHost?.engineStatus(entry) == "去配置")
+        translation.toggleEngine(entry)
+        #expect(settings.page == .engineDetail)
+        #expect(settings.selectedEngine == entry.id)
+        #expect(translation.model.runs.isEmpty)
         translation.dismiss(returnFocus: false)
         #expect(!panel.isVisible)
         controller.windows.settingsHost?.close()

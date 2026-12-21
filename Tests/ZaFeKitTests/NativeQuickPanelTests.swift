@@ -5,6 +5,33 @@ import Testing
 
 @MainActor
 struct NativeQuickPanelTests {
+    @Test func scopedSearchCanExpandOrClearWithoutChangingLibrary() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let c = env.controller
+        let record = try env.store.capture(.text("搜索范围"))
+        c.mainFilter = .notes
+        c.performShortcut(.quickPanel)
+        let host = try #require(c.quickHost as? NativeQuickPanelController)
+        host.panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        host.setFilter(.files)
+        host.search("范围")
+        try await Task.sleep(for: .milliseconds(150))
+        let field = try #require(host.searchField)
+        #expect(field.placeholderAttributedString?.string == "搜索文件名或路径")
+        #expect(field.accessibilityLabel() == "搜索文件名或路径")
+        #expect(host.rows.isEmpty)
+        host.setFilter(.all)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(field.placeholderAttributedString?.string == "搜索全部记录")
+        #expect(c.quickQuery == "范围")
+        #expect(host.rows.map(\.id) == [record.id])
+        host.setFilter(.images)
+        host.search("")
+        #expect(c.quickFilter == .images && c.quickQuery.isEmpty)
+        #expect(c.mainFilter == .notes)
+    }
+
     @Test func copyingDoesNotDismissAnotherWindowsSaveError() throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }

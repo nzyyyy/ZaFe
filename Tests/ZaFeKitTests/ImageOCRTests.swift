@@ -131,7 +131,9 @@ struct ImageOCRTests {
         queue.setPaused(true)
         let image = try store.capture(.image(samplePNG()), favorite: true)
         #expect(queue.pending == 1 && image.ocrText == nil)
+        #expect(queue.progressLabel == "自动识别已暂停")
         queue.setPaused(false)
+        #expect(queue.progressLabel == "待识别 1 张")
         #expect(store.delete(image))
         store.restore(image)
         try await wait(store)
@@ -139,6 +141,7 @@ struct ImageOCRTests {
         queue.enqueue(image.id, source: .manual)
         store.clearOCR()
         try await wait(store)
+        #expect(queue.progressLabel == nil)
         #expect(image.ocrText == nil)
         queue.recognize = { _ in throw LibraryError.missingImage }
         queue.enqueue(image.id, source: .manual)

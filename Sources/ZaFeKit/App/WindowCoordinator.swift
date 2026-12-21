@@ -14,7 +14,7 @@ protocol LibraryWindowHost: AnyObject {
 @MainActor
 protocol SettingsWindowHost: AnyObject {
     var window: NSWindow { get }
-    func show(page: SettingsPage?)
+    func show(page: SettingsPage?, engine: TranslationEngineID?)
     func cancelFrontRequest()
     func close()
     func applyTheme(_ theme: WorkspaceTheme)
@@ -110,14 +110,14 @@ final class WindowCoordinator {
         libraryHost?.show(onPresented: onPresented)
     }
 
-    func showSettings(page: SettingsPage? = nil) {
+    func showSettings(page: SettingsPage? = nil, engine: TranslationEngineID? = nil) {
         guard let controller else { return }
         if settingsHost == nil {
             let host: any SettingsWindowHost = NativeSettingsController(controller: controller)
             settingsHost = host
             settingsWindow = host.window
         }
-        settingsHost?.show(page: page)
+        settingsHost?.show(page: page, engine: engine)
     }
 
     static func bringForward(_ window: NSWindow, focus: NSView? = nil) {

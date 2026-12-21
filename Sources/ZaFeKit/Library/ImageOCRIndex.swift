@@ -77,6 +77,11 @@ final class ImageOCRIndex {
 
     var pending: Int { manual.count + automatic.count + history.count + (active == nil ? 0 : 1) }
 
+    var progressLabel: String? {
+        guard pending > 0 else { return nil }
+        return paused ? "自动识别已暂停" : "待识别 \(pending) 张"
+    }
+
     struct Stats: Encodable, Equatable {
         var ready = 0, empty = 0, failed = 0, missing = 0, pending = 0
         var paused = false

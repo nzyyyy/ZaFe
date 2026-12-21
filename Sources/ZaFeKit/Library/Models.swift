@@ -56,6 +56,18 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
         case .trash: "trash"
         }
     }
+    var searchPrompt: String {
+        switch self {
+        case .all: "搜索全部记录"
+        case .favorites: "搜索收藏"
+        case .text: "搜索文本"
+        case .images: "搜索图片名称、大小或图中文字"
+        case .files: "搜索文件名或路径"
+        case .notes: "搜索便签"
+        case .trash: "搜索最近删除"
+        }
+    }
+
     static var quickFilters: [Self] { [.all, .text, .images, .files, .notes, .favorites] }
 }
 

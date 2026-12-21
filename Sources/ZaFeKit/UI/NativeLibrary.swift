@@ -208,15 +208,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     }
 
     var searchPrompt: String {
-        switch currentFilter {
-        case .all: "搜索全部记录"
-        case .favorites: "搜索收藏"
-        case .text: "搜索文本"
-        case .images: "搜索图片名称、大小或图中文字"
-        case .files: "搜索文件名或路径"
-        case .notes: "搜索便签"
-        case .trash: "搜索最近删除"
-        }
+        currentFilter == .all && hasScope ? "搜索筛选结果" : currentFilter.searchPrompt
     }
 
     func count(for filter: LibraryFilter) -> Int { counts[filter] ?? 0 }
@@ -654,8 +646,7 @@ struct NativeLibraryView: View {
 
     private func listPane(collapsed: Bool) -> some View {
         let filter = model.currentFilter
-        let progress = !controller.mainQuery.isEmpty && controller.store.imageOCR.pending > 0
-            ? " · 待识别 \(controller.store.imageOCR.pending) 张" : ""
+        let progress = controller.mainQuery.isEmpty ? "" : (controller.store.imageOCR.progressLabel.map { " · " + $0 } ?? "")
         return VStack(spacing: 0) {
             header
             if collapsed {
@@ -711,7 +702,13 @@ struct NativeLibraryView: View {
                     ScrollView {
                         LazyVStack(spacing: style.metrics.gap) {
                             if model.rows.isEmpty {
-                                emptyView.padding(.top, 28)
+                                if controller.mainQuery.isEmpty {
+                                    emptyView.padding(.top, 28)
+                                } else {
+                                    style.emptySearch(scoped: filter != .all || model.hasScope, searchAll: {
+                                        model.setFilter(.all, source: .all, favoritesOnly: false)
+                                    }, clear: { model.search("") }).padding(.top, 28)
+                                }
                             } else {
                                 ForEach(model.rows, id: \.id) { record in
                                     LibraryRowView(model: model, record: record, style: style)
@@ -790,20 +787,10 @@ struct NativeLibraryView: View {
 
     private var emptyView: some View {
         let filter = model.currentFilter
-        let query = controller.mainQuery
-        let options = controller.mainOptions
-        let scoped = options.source != .all || options.favoritesOnly
         let title: String
         let body: String
         let buttons: [(String, () -> Void)]
-        if !query.isEmpty && (filter != .all || scoped) {
-            title = "无匹配记录"; body = ""
-            buttons = [("在全部记录中搜索", { model.setFilter(.all, source: .all, favoritesOnly: false) }),
-                       ("清除搜索", { model.search("") })]
-        } else if !query.isEmpty {
-            title = "无匹配记录"; body = ""
-            buttons = [("清除搜索", { model.search("") })]
-        } else if scoped {
+        if model.hasScope {
             title = "没有符合筛选条件的记录"; body = ""
             buttons = [("清除筛选", { model.applyScope(.init()) })]
         } else if filter == .images {
@@ -823,7 +810,7 @@ struct NativeLibraryView: View {
             }
         }
         return VStack(spacing: 8) {
-            FoldIcon(query.isEmpty ? "square.stack.3d.up" : "magnifyingglass").font(.system(size: 26)).foregroundStyle(style.muted)
+            FoldIcon("square.stack.3d.up").font(.system(size: 26)).foregroundStyle(style.muted)
                 .accessibilityHidden(true)
             Text(title).font(.system(size: 13, weight: .semibold))
             if !body.isEmpty { Text(body).font(.system(size: 11)).foregroundStyle(style.muted).multilineTextAlignment(.center) }

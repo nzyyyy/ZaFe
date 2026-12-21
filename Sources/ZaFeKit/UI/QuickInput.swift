@@ -80,7 +80,6 @@ struct QuickInput: NSViewRepresentable {
         field.contentType = note == nil ? .zafeSearch : .zafeNoteTitle
         field.lineBreakMode = .byTruncatingTail
         field.placeholderString = prompt
-        field.setAccessibilityLabel(prompt)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.font = note == nil ? .systemFont(ofSize: 14) : titleFont
         onField(field)
@@ -100,6 +99,7 @@ struct QuickInput: NSViewRepresentable {
         var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor(theme.muted)]
         // The field editor otherwise uses its own default placeholder font.
         if note == nil { attributes[.font] = field.font }
+        field.setAccessibilityLabel(prompt)
         field.placeholderAttributedString = NSAttributedString(string: prompt, attributes: attributes)
         let value = note?.title ?? getSearchValue()
         guard !field.dirty, !field.composing, field.base != value else { return }

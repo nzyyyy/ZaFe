@@ -143,6 +143,7 @@ final class NativeTranslationPanelController: NSObject {
 
     func engineStatus(_ entry: TranslationEnginePreference) -> String {
         guard let translation else { return "" }
+        if !translation.settings.isTranslationEngineAvailable(entry) { return "去配置" }
         let run = translation.model.run(for: entry.id)
         if run.map(translation.isExpanded) == true { return "" }
         if let run {
@@ -152,7 +153,6 @@ final class NativeTranslationPanelController: NSObject {
             case .failure: return "可重试"
             }
         }
-        if !translation.settings.isTranslationEngineAvailable(entry) { return "未配置" }
         return translation.model.canTranslate ? "点击翻译" : ""
     }
 
@@ -404,7 +404,7 @@ struct NativeTranslationPanel: View {
                 .contentShape(Rectangle())
                 .gesture(WindowDragGesture())
             style.tool("slider.horizontal.3", label: "管理引擎") {
-                translation.onManageEngines?()
+                translation.onManageEngines?(nil)
             }
             style.tool(translation.isPinned ? "pin.fill" : "pin",
                        label: translation.isPinned ? "取消置顶" : "置于前台",
@@ -514,7 +514,7 @@ struct NativeTranslationPanel: View {
             Text("⌘↩")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(style.ink)
-                .help("优先使用排序靠前的可用引擎")
+                .help("按 Command + Return 翻译")
                 .accessibilityLabel("快捷键 Command Return")
             Button {
                 translation.submit()
@@ -522,7 +522,8 @@ struct NativeTranslationPanel: View {
                 HStack { FoldIcon("character.bubble"); Text("翻译") }
             }
             .buttonStyle(TranslationControlButtonStyle(prominent: true))
-            .disabled(!model.canTranslate || settings.enabledTranslationEntries.isEmpty)
+            .disabled(!model.canTranslate || settings.firstAvailableTranslationEntry == nil)
+            .help(settings.firstAvailableTranslationEntry.map { "使用 \($0.title) 翻译" } ?? "请先启用并配置翻译引擎")
         }
     }
 
@@ -536,7 +537,7 @@ struct NativeTranslationPanel: View {
                 Text("没有启用的翻译引擎")
                     .font(.system(size: 14, weight: .semibold))
                 Button {
-                    translation.onManageEngines?()
+                    translation.onManageEngines?(nil)
                 } label: {
                     HStack { FoldIcon("gearshape"); Text("管理引擎") }
                 }
@@ -570,7 +571,8 @@ private struct NativeTranslationEngineCard: View {
     private var cardRadius: CGFloat { 12 }
     private var cardFill: Color { style.canvas }
     private var dividerColor: Color { style.line }
-    private var headFill: Color { hovered ? style.control : .clear }
+    private var disabled: Bool { !model.canTranslate && translation.settings.isTranslationEngineAvailable(entry) }
+    private var headFill: Color { hovered && !disabled ? style.control : .clear }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cardRadius)
@@ -581,6 +583,8 @@ private struct NativeTranslationEngineCard: View {
                 headerLabel
             }
             .buttonStyle(.plain)
+            .disabled(disabled)
+            .opacity(disabled ? 0.65 : 1)
             .onHover { hovered = $0 }
             .accessibilityLabel(entry.title)
             .accessibilityValue(host.engineStatus(entry).isEmpty ? (expanded ? "已展开" : "已收起") : host.engineStatus(entry))

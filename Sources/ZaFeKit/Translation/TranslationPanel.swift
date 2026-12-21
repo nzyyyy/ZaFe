@@ -19,7 +19,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
         }
     }
     var isPinned = false
-    @ObservationIgnored var onManageEngines: (() -> Void)?
+    @ObservationIgnored var onManageEngines: ((TranslationEngineID?) -> Void)?
     @ObservationIgnored private let clipboard: ClipboardMonitor
     @ObservationIgnored private var panel: QuickPanel?
     @ObservationIgnored private var native: NativeTranslationPanelController?
@@ -119,7 +119,11 @@ final class TranslationController: NSObject, NSWindowDelegate {
     func isExpanded(_ run: TranslationRun) -> Bool { collapsedRuns[run.id] != run.job.id }
 
     func toggleEngine(_ entry: TranslationEnginePreference) {
-        guard model.canTranslate, settings.isTranslationEngineAvailable(entry) else { return }
+        guard settings.isTranslationEngineAvailable(entry) else {
+            onManageEngines?(entry.id)
+            return
+        }
+        guard model.canTranslate else { return }
         if let run = model.run(for: entry.id) {
             collapsedRuns[run.id] = isExpanded(run) ? run.job.id : nil
         } else {
