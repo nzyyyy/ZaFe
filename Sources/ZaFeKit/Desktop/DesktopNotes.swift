@@ -357,7 +357,7 @@ private struct DesktopNoteView: View {
                     WorkspaceFeedback(controller: controller, notice: notice).padding(5)
                 }
                 WorkspaceDivider()
-                ScrollView {
+                PanelScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         QuickInput(controller: controller, note: record, prompt: "便签标题", origin: .manager,
                                    titleFont: .systemFont(ofSize: 19, weight: .semibold), focusWhenEmpty: false,
@@ -366,7 +366,7 @@ private struct DesktopNoteView: View {
                         RichNoteEditor(record: record, controller: controller, origin: .manager, editor: editor,
                                        onEditor: { [weak panel] in panel?.inputHost.editor = $0 })
                             .accessibilityLabel("便签正文")
-                    }.padding(16)
+                    }.padding(.vertical, 16)
                 }
             }
         }

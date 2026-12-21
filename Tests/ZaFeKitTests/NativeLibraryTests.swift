@@ -376,6 +376,10 @@ struct NativeLibraryTests {
         try await Task.sleep(for: .milliseconds(120))
 
         let title = try #require(host.titleField)
+        let detail = try #require(title.enclosingScrollView)
+        let titleRect = title.convert(title.alignmentRect(forFrame: title.bounds), to: detail)
+        #expect(abs(titleRect.minX - 24) <= 0.5)
+        #expect(abs(detail.bounds.width - titleRect.maxX - 24) <= 0.5)
         #expect(title.contentType == .zafeNoteTitle)
         title.selectText(nil)
         let original = try #require(title.currentEditor() as? NSTextView)
@@ -455,6 +459,10 @@ struct NativeLibraryTests {
             }
         }
         let first = try #require(all.first)
+        let list = try #require(first.enclosingScrollView)
+        let rowRect = first.convert(first.bounds, to: list)
+        #expect(abs(rowRect.minX - PanelScrollStyling.columnInset) <= 0.5)
+        #expect(abs(list.bounds.width - rowRect.maxX - PanelScrollStyling.columnInset) <= 0.5)
         try click(first)
         #expect(controller.mainSelection == first.row.id)
         let second = try #require(targets(root).first { $0.row.id != first.row.id })

@@ -183,7 +183,7 @@ private struct WindowPinGrid: View {
                 Button { model.dismiss?() } label: { FoldIcon("xmark") }
                     .help("关闭").accessibilityLabel("关闭")
             }
-            .buttonStyle(.plain).padding(.horizontal, 16).foregroundStyle(theme.chromeInk).background(theme.chrome)
+            .buttonStyle(.plain).padding(.horizontal, PanelScrollStyling.columnInset).foregroundStyle(theme.chromeInk).background(theme.chrome)
             HStack(spacing: 12) {
                 HStack {
                     FoldIcon("magnifyingglass").foregroundStyle(theme.muted)
@@ -198,16 +198,16 @@ private struct WindowPinGrid: View {
                 Toggle("显示其他桌面窗口", isOn: $model.showOtherDesktops)
                     .toggleStyle(.switch).controlSize(.small).fixedSize()
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, PanelScrollStyling.columnInset).padding(.vertical, 10)
             ScrollViewReader { proxy in
-                ScrollView {
+                PanelScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: model.columns), spacing: 12) {
                         ForEach(Array(results.enumerated()), id: \.element.id) { index, source in
                             WindowPinCard(source: source, theme: theme, selected: model.index == index) {
                                 model.choose?(source)
                             }.id(source.id)
                         }
-                    }.padding(.horizontal, 16).padding(.vertical, 3)
+                    }.padding(.vertical, 3)
                 }
                 .overlay {
                     if results.isEmpty {
@@ -225,7 +225,7 @@ private struct WindowPinGrid: View {
                 Text("\(results.count) 个可用窗口")
                 Spacer()
                 Text("方向键选择    ↩ 打开    Esc 关闭")
-            }.font(.caption).foregroundStyle(theme.muted).padding(.horizontal, 16).padding(.vertical, 10)
+            }.font(.caption).foregroundStyle(theme.muted).padding(.horizontal, PanelScrollStyling.columnInset).padding(.vertical, 10)
         }
         .foregroundStyle(theme.ink).background(theme.canvas)
         .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius))

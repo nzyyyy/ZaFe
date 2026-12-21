@@ -218,10 +218,10 @@ struct NativeQuickPanel: View {
                     controller.quickSelection = nil
                 }))
             }
-            .padding(.horizontal, 12).padding(.top, 11)
+            .padding(.horizontal, PanelScrollStyling.columnInset).padding(.top, 11)
             .frame(height: style.metrics.top - 52 - 2 * style.edge, alignment: .top)
             ScrollViewReader { proxy in
-                ScrollView {
+                PanelScrollView {
                     LazyVStack(spacing: style.metrics.gap) {
                         if model.rows.isEmpty {
                             style.message(controller.quickQuery.isEmpty ? "暂无记录" : "没有匹配的记录", symbol: "magnifyingglass")
@@ -230,7 +230,7 @@ struct NativeQuickPanel: View {
                         ForEach(model.rows, id: \.id) { record in
                             NativeQuickRow(model: model, record: record, style: style)
                         }
-                    }.padding(.horizontal, 7)
+                    }
                 }
                 .onChange(of: model.keyboardID) { _, id in
                     if let id { proxy.scrollTo(id) }

@@ -1,9 +1,33 @@
 import AppKit
 import SwiftUI
 
+/// 从滚动容器外框计算内容宽度，让右边距容纳滚动条，短列表也保留同一边界。
+struct PanelScrollView<Content: View>: View {
+    var margin: CGFloat = PanelScrollStyling.columnInset
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        GeometryReader { viewport in
+            ScrollView {
+                content().panelColumn(width: viewport.size.width, margin: margin)
+            }
+        }
+    }
+}
+
+extension View {
+    func panelColumn(width: CGFloat, margin: CGFloat = PanelScrollStyling.columnInset) -> some View {
+        frame(width: max(0, width - 2 * margin))
+            .padding(.leading, margin)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// 把 SwiftUI 内部创建的滚动视图换成面板专用的滚动条。
 @MainActor
 enum PanelScrollStyling {
+    static let columnInset: CGFloat = 17
+
     static func apply(in root: NSView, theme: WorkspaceTheme = .native) {
         for view in root.subviews {
             guard let scrollView = view as? NSScrollView else {

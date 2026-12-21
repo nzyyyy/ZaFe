@@ -153,7 +153,7 @@ struct NativeSettingsView: View {
     }
 
     private var pageScroll: some View {
-        ScrollView {
+        PanelScrollView(margin: 21) {
             VStack(alignment: .leading, spacing: 0) {
                 if model.page.parent == nil {
                     Text(model.title(for: model.page))
@@ -164,7 +164,6 @@ struct NativeSettingsView: View {
                 pageContent
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 21)
             .padding(.top, model.page.parent == nil ? 19 : 10)
             .padding(.bottom, 19)
         }
@@ -606,7 +605,6 @@ struct NativeSettingsView: View {
                 cancelNew: { model.finishEditing() },
                 changed: { model.editorChanged($0) }
             )
-            .padding(.horizontal, 20)
             .padding(.top, 10)
             .padding(.bottom, 20)
         case .editModel(let id):
@@ -619,7 +617,6 @@ struct NativeSettingsView: View {
                     cancelNew: { model.finishEditing() },
                     changed: { model.editorChanged($0) }
                 )
-                .padding(.horizontal, 20)
                 .padding(.top, 10)
                 .padding(.bottom, 20)
             } else {
@@ -632,7 +629,6 @@ struct NativeSettingsView: View {
             TranslationEngineDetail(engine: engine, settings: controller.settings) {
                 model.editorChanged($0)
             }
-            .padding(.horizontal, 20)
             .padding(.top, 10)
             .padding(.bottom, 20)
         }

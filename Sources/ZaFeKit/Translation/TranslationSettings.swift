@@ -146,7 +146,7 @@ struct TranslationModelEditor: View {
     }
 
     var body: some View {
-        ScrollView {
+        PanelScrollView(margin: 21) {
             VStack(alignment: .leading, spacing: 10) {
                 Label { Text(TranslationEngine.online.title) } icon: { FoldIcon(TranslationEngine.online.symbol) }.font(.headline)
                 LabeledContent("显示名称") {
@@ -245,7 +245,7 @@ struct TranslationEngineDetail: View {
     }
 
     var body: some View {
-        ScrollView {
+        PanelScrollView(margin: 21) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
                     Label { Text(engine.title) } icon: { FoldIcon(engine.symbol) }.font(.headline)

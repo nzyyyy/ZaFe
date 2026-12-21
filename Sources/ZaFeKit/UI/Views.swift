@@ -113,7 +113,7 @@ struct RecordDetailView: View {
     @ViewBuilder private var detailContent: some View {
         switch record.kind {
         case .note:
-            ScrollView {
+            PanelScrollView(margin: 24) {
                 VStack(alignment: .leading, spacing: 16) {
                     Group {
                         if let inputHost {
@@ -131,17 +131,17 @@ struct RecordDetailView: View {
                         .accessibilityLabel("便签正文")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(24)
+                .padding(.vertical, 24)
             }
         case .text:
-            ScrollView {
+            PanelScrollView(margin: 24) {
                 Text(record.body).font(.system(size: 16)).lineSpacing(6).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(24)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 24)
             }
         case .image:
             ImageDetailView(record: record, controller: controller, origin: origin).padding(.horizontal, origin == .manager ? 26 : 12)
         case .files:
-            ScrollView {
+            PanelScrollView(margin: 28) {
                 VStack(alignment: .leading, spacing: 24) {
                     ForEach(record.references) { reference in fileCard(reference) }
                     if record.deletedAt == nil {
@@ -156,7 +156,7 @@ struct RecordDetailView: View {
                             Button("复制路径") { _ = controller.copy(record, pathsOnly: true, origin: origin) }
                         }.buttonStyle(.link).font(.caption)
                     }
-                }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(.vertical, 28).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

@@ -588,8 +588,8 @@ struct NativeLibraryView: View {
             }
         }
         // When collapsed the first list control must clear the zoom button.
-        .padding(.leading, controller.settings.sidebarVisible ? 16 : 92)
-        .padding(.trailing, model.multiIDs.isEmpty ? 16 : 9).frame(height: 61)
+        .padding(.leading, controller.settings.sidebarVisible ? PanelScrollStyling.columnInset : 92)
+        .padding(.trailing, PanelScrollStyling.columnInset).frame(height: 61)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: model.multiIDs.isEmpty)
         .alert("彻底删除 \(model.pendingPurge?.count ?? 0) 条记录？", isPresented: Binding(
             get: { model.pendingPurge != nil },
@@ -607,7 +607,7 @@ struct NativeLibraryView: View {
             FoldBrand().padding(.leading, 19).padding(.top, FoldBrand.topInset)
                 .padding(.bottom, 18)
                 .gesture(WindowDragGesture())
-            ScrollView {
+            PanelScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(NativeLibraryController.railGroups.enumerated()), id: \.offset) { _, group in
                         if let label = group.label {
@@ -637,7 +637,7 @@ struct NativeLibraryView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 13).padding(.bottom, 10)
+                .padding(.bottom, 10)
             }
             HStack(spacing: 4) {
                 Button { controller.showSettings() } label: {
@@ -647,7 +647,7 @@ struct NativeLibraryView: View {
                 Spacer(minLength: 0)
                 style.tool("bolt", label: "快捷面板") { controller.toggleQuickPanel() }
                 style.tool("folder", label: "添加文件") { controller.chooseFiles(origin: .manager) }
-            }.padding(.horizontal, 13).padding(.bottom, 16)
+            }.padding(.horizontal, PanelScrollStyling.columnInset).padding(.bottom, 16)
         }
     }
 
@@ -660,7 +660,7 @@ struct NativeLibraryView: View {
             if collapsed {
                 style.categories(NativeLibraryController.railGroups.flatMap(\.filters),
                     selection: Binding(get: { model.currentFilter }, set: { model.setFilter($0) }))
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, PanelScrollStyling.columnInset)
             }
             HStack(spacing: 8) {
                 style.search(model.searchPrompt, query: Binding(get: { controller.mainQuery }, set: { model.search($0) }),
@@ -703,7 +703,7 @@ struct NativeLibraryView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16).padding(.top, collapsed ? 10 : 0).padding(.bottom, 12)
+            .padding(.horizontal, PanelScrollStyling.columnInset).padding(.top, collapsed ? 10 : 0).padding(.bottom, 12)
             if filter != .trash && model.hasScope { scopeTags }
             GeometryReader { viewport in
                 ScrollViewReader { proxy in
@@ -717,7 +717,7 @@ struct NativeLibraryView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 9).padding(.bottom, 7)
+                        .panelColumn(width: viewport.size.width).padding(.bottom, 7)
                         .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
                         .background(LibraryBlankArea(model: model))
                     }
@@ -738,7 +738,7 @@ struct NativeLibraryView: View {
                         .toggleStyle(.checkbox)
                 } else if controller.store.toast(for: .library) == nil { Text("按时间排序") }
             }.font(.system(size: 12)).foregroundStyle(style.muted)
-                .padding(.horizontal, 18).frame(height: 40)
+                .padding(.horizontal, PanelScrollStyling.columnInset).frame(height: 40)
                 .overlay(alignment: .top) { divider.frame(height: 1) }
         }
         .background(theme.surface)
@@ -761,7 +761,7 @@ struct NativeLibraryView: View {
                 scopeTag("清除筛选") { model.applyScope(.init()) }
             }
         }
-        .padding(.horizontal, 13).padding(.bottom, 8)
+        .padding(.horizontal, PanelScrollStyling.columnInset).padding(.bottom, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

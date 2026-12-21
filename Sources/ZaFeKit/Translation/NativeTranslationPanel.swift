@@ -302,8 +302,12 @@ private struct LanguagePickerContent: View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("搜索语言或代码", text: $query).literalInput(.zafeSearch)
                 .onSubmit { if let item = items.first { host.chooseLanguage(item, side: side) } }
-            if items.isEmpty { Text("没有匹配的语言").foregroundStyle(.secondary) }
-            ScrollView {
+                .padding(.horizontal, PanelScrollStyling.columnInset)
+            if items.isEmpty {
+                Text("没有匹配的语言").foregroundStyle(.secondary)
+                    .padding(.horizontal, PanelScrollStyling.columnInset)
+            }
+            PanelScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(items, id: \.title) { item in
                         Button { host.chooseLanguage(item, side: side) } label: {
@@ -317,7 +321,7 @@ private struct LanguagePickerContent: View {
                     }
                 }
             }
-        }.padding(14).frame(width: 264, height: 320)
+        }.padding(.vertical, 14).frame(width: 264, height: 320)
     }
 }
 

@@ -78,6 +78,8 @@ extension WorkspacePanelStyle {
             Spacer(minLength: 0)
             if tabs.count <= 6 {
                 Text(selection.wrappedValue.label).font(captionFont).foregroundStyle(muted)
+                    .frame(width: isQuickPanel ? QuickRowTarget.copySize.width : nil)
+                    .padding(.trailing, isQuickPanel ? QuickRowTarget.horizontalInset : 0)
             }
         }
     }

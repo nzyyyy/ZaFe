@@ -55,6 +55,21 @@ struct NativeQuickPanelTests {
             return nil
         }
         let list = try #require(scroll(in: panel.contentView))
+        func checkColumn() throws {
+            let point = list.contentView.convert(NSPoint(x: 60, y: 24), to: nil)
+            let row = try #require(panel.contentView?.hitTest(point) as? QuickRowTarget.Target)
+            let rect = row.convert(row.bounds, to: list)
+            #expect(rect.minX == PanelScrollStyling.columnInset)
+            #expect(list.bounds.width - rect.maxX == PanelScrollStyling.columnInset)
+            #expect(rect.maxX <= list.contentView.frame.maxX)
+        }
+        try checkColumn()
+        host.search("内容库")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(host.rows.count == 1)
+        try checkColumn()
+        host.search("滚动")
+        try await Task.sleep(for: .milliseconds(150))
         let rowHeight: CGFloat = 48
         let stride = rowHeight + 3
         #expect(list.contentView.bounds.height >= 4 * stride + rowHeight)
