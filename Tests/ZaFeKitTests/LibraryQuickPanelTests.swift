@@ -83,7 +83,6 @@ struct LibraryQuickPanelTests {
         controller.performShortcut(.translateClipboard)
         // Keep the panel visible when other tests running in parallel take key status.
         controller.translation.isPinned = true
-        #expect(controller.translation.model.origin == .clipboard)
         #expect(controller.translation.model.text == "Original text")
         #expect(controller.translation.model.runs.isEmpty)
         let panel = try #require(application.windows.first {
@@ -97,10 +96,12 @@ struct LibraryQuickPanelTests {
             try await Task.sleep(for: .milliseconds(25))
         }
         let editor = try #require(host.editor)
-        #expect(panel.firstResponder !== editor)
+        for _ in 0..<120 where panel.firstResponder !== editor {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(panel.firstResponder === editor)
 
         controller.performShortcut(.translateInput)
-        #expect(controller.translation.model.origin == .input)
         #expect(controller.translation.model.text == "Original text")
         #expect(pasteboard.string(forType: .string) == "Original text")
         for _ in 0..<120 where panel.firstResponder !== editor {
@@ -115,7 +116,6 @@ struct LibraryQuickPanelTests {
         #expect(requested)
         #expect(panel.isVisible)
         #expect(controller.translation.issue == .selectionDenied)
-        #expect(controller.translation.model.origin == .input)
         #expect(pasteboard.string(forType: .string) == "Original text")
         #expect(controller.translation.model.text == "Original text")
     }

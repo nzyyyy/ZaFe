@@ -79,6 +79,10 @@ struct NativeTranslationEvidence {
             try await capture(theme: theme, label: "results")
         }
 
+        try await setText("Strength through adversity.")
+        try #require(model.needsUpdate(.builtIn(.apple)))
+        try await capture(theme: .native, label: "edited")
+
         // Dictionary output.
         translation.model.target = .language(target)
         model.invalidate(.builtIn(.apple))
@@ -123,14 +127,13 @@ struct NativeTranslationEvidence {
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         let root = try #require(window.contentView)
         let host = try #require(c.translation.nativeHost)
-        func ready(mode: String = "input", text: String = "", focused: Bool = true) async throws {
+        func ready(text: String = "", focused: Bool = true) async throws {
             let deadline = CACurrentMediaTime() + 10
             while CACurrentMediaTime() < deadline {
                 root.layoutSubtreeIfNeeded()
                 root.displayIfNeeded()
                 if let editor = host.editor, editor.string == text,
-                   (!focused || window.firstResponder === editor),
-                   c.translation.model.origin == (mode == "input" ? .input : .clipboard) { return }
+                   (!focused || window.firstResponder === editor) { return }
                 try await Task.sleep(for: .milliseconds(1))
             }
             throw LibraryError.invalidRequest
@@ -158,7 +161,7 @@ struct NativeTranslationEvidence {
             window.makeFirstResponder(nil)
             let t = CACurrentMediaTime()
             c.translation.open(.clipboard, from: nil, menuAnchor: nil)
-            try await ready(mode: "clipboard", text: text, focused: false)
+            try await ready(text: text)
             sample("clipboard_ms", (CACurrentMediaTime() - t) * 1000)
             let inputStart = CACurrentMediaTime()
             c.translation.open(.input, from: nil, menuAnchor: nil)

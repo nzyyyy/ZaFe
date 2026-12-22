@@ -71,22 +71,22 @@ final class TranslationController: NSObject, NSWindowDelegate {
         let pointer = NSEvent.mouseLocation
         switch origin {
         case .input:
-            present(origin, menuAnchor: menuAnchor, pointer: pointer)
+            present(menuAnchor: menuAnchor, pointer: pointer)
         case .clipboard:
             do {
                 let text = try clipboard.readTranslationText() ?? ""
                 let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                present(origin, text: empty ? "" : text, issue: empty ? .clipboardEmpty : nil, menuAnchor: menuAnchor, pointer: pointer)
+                present(text: empty ? "" : text, issue: empty ? .clipboardEmpty : nil, menuAnchor: menuAnchor, pointer: pointer)
             } catch {
-                present(origin, issue: .clipboardDenied, menuAnchor: menuAnchor, pointer: pointer)
+                present(issue: .clipboardDenied, menuAnchor: menuAnchor, pointer: pointer)
             }
         case .selection:
             guard requestSelectionAccess() else {
-                present(.input, issue: .selectionDenied, menuAnchor: menuAnchor, pointer: pointer)
+                present(issue: .selectionDenied, menuAnchor: menuAnchor, pointer: pointer)
                 return
             }
             guard let application, !application.isTerminated else {
-                present(.input, menuAnchor: menuAnchor, pointer: pointer)
+                present(menuAnchor: menuAnchor, pointer: pointer)
                 return
             }
             let pid = application.processIdentifier
@@ -105,26 +105,46 @@ final class TranslationController: NSObject, NSWindowDelegate {
         selectionTask = nil
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
         guard let selection else {
-            present(.input, menuAnchor: menuAnchor, pointer: pointer)
+            present(menuAnchor: menuAnchor, pointer: pointer)
             return
         }
-        present(.selection, text: selection.text, menuAnchor: menuAnchor, pointer: pointer)
+        present(text: selection.text, menuAnchor: menuAnchor, pointer: pointer)
+    }
+
+    func dismissInputIssue() { issue = nil }
+
+    var outdatedEntries: [TranslationEnginePreference] {
+        settings.enabledTranslationEntries.filter {
+            model.needsUpdate($0.id) && !model.isRunning($0.id) && settings.isTranslationEngineAvailable($0)
+        }
+    }
+
+    func updateOutdated() {
+        for entry in outdatedEntries { translate(entry.id) }
     }
 
     func translate(_ id: TranslationEngineID) {
         guard let entry = settings.enabledTranslationEntries.first(where: { $0.id == id }) else { return }
+        guard model.canTranslate else {
+            native?.focusSource()
+            return
+        }
         model.translate(id, service: settings.remoteTranslationService(for: entry))
     }
 
     func isExpanded(_ run: TranslationRun) -> Bool { collapsedRuns[run.id] != run.job.id }
+
+    func shouldRefreshOnExpansion(_ run: TranslationRun) -> Bool {
+        guard case .success = run.state else { return false }
+        return !isExpanded(run) && model.needsUpdate(run.id)
+    }
 
     func toggleEngine(_ entry: TranslationEnginePreference) {
         guard settings.isTranslationEngineAvailable(entry) else {
             onManageEngines?(entry.id)
             return
         }
-        guard model.canTranslate else { return }
-        if let run = model.run(for: entry.id) {
+        if let run = model.run(for: entry.id), !shouldRefreshOnExpansion(run) {
             collapsedRuns[run.id] = isExpanded(run) ? run.job.id : nil
         } else {
             translate(entry.id)
@@ -152,7 +172,10 @@ final class TranslationController: NSObject, NSWindowDelegate {
         model.invalidate(.model(id))
     }
 
-    func copy(_ engine: TranslationEngineID) { model.copy(engine, using: clipboard.copyTextWithoutHistory) }
+    func copy(_ engine: TranslationEngineID) {
+        model.copy(engine, using: clipboard.copyTextWithoutHistory)
+        if model.copyErrors[engine] != nil { collapsedRuns[engine] = nil }
+    }
 
     func lookUp(_ word: String, engine: TranslationEngineID) {
         model.text = word
@@ -241,16 +264,16 @@ final class TranslationController: NSObject, NSWindowDelegate {
         dismiss(returnFocus: false)
     }
 
-    private func present(_ origin: TranslationOrigin, text: String = "", issue: Issue? = nil,
+    private func present(text: String = "", issue: Issue? = nil,
                          menuAnchor: CGRect? = nil, pointer: CGPoint) {
         resizeTask?.cancel()
         resizeTask = nil
         self.issue = issue
-        if origin == .input, hasPresented {
+        if hasPresented && (text.isEmpty || text == model.text) {
             model.resume(preferences: settings.translationLanguagePreferences)
         } else {
             collapsedRuns.removeAll()
-            model.begin(origin, text: text, target: .init(storageValue: settings.translationTarget),
+            model.begin(text: text, target: .init(storageValue: settings.translationTarget),
                         preferences: settings.translationLanguagePreferences)
         }
         hasPresented = true
@@ -284,7 +307,7 @@ final class TranslationController: NSObject, NSWindowDelegate {
                                           pointer: point), display: true)
             } else { panel.center() }
         }
-        native?.prepare()
+        native?.focusSource()
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         panel.makeFirstResponder(nil)

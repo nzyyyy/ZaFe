@@ -16,12 +16,9 @@ struct TranslationTests {
         let model = TranslationModel { job, _ in await probe.translate(job) }
         let service = try #require(OnlineTranslationService(baseURL: "https://example.test/v1", model: "test-model"))
 
-        for origin in [TranslationOrigin.clipboard, .selection] {
-            model.begin(origin, text: "Private draft", target: .language(target), preferences: preferences)
-            #expect(model.runs.isEmpty)
-            #expect(model.text == "Private draft")
-            #expect(model.origin == (origin == .selection ? .input : .clipboard))
-        }
+        model.begin(text: "Private draft", target: .language(target), preferences: preferences)
+        #expect(model.runs.isEmpty)
+        #expect(model.text == "Private draft")
         #expect(await probe.texts.isEmpty)
 
         let modelID = TranslationEngineID.model(UUID())
@@ -61,9 +58,9 @@ struct TranslationTests {
 
     @Test func editsCancelPendingJobsAndLanguageChangesClearResults() throws {
         let model = TranslationModel()
-        model.begin(.input, text: "", target: .language(target), preferences: preferences)
+        model.begin(text: "", target: .language(target), preferences: preferences)
         #expect(!model.canTranslate)
-        model.begin(.clipboard, text: "First", target: .language(target), preferences: preferences)
+        model.begin(text: "First", target: .language(target), preferences: preferences)
         model.translate(.builtIn(.apple), service: nil)
         let first = try #require(model.run(for: .builtIn(.apple))?.job)
         model.text = "Second"
@@ -89,17 +86,15 @@ struct TranslationTests {
 
     @Test func reopeningThePanelKeepsThePreviousTextAndResults() throws {
         let model = TranslationModel()
-        model.begin(.clipboard, text: "Kept text", target: .language(target), preferences: preferences)
+        model.begin(text: "Kept text", target: .language(target), preferences: preferences)
         model.translate(.builtIn(.apple), service: nil)
         let job = try #require(model.run(for: .builtIn(.apple))?.job)
         model.complete(job, output: TranslationOutput(text: "保留的译文"))
 
         model.resume(preferences: preferences)
 
-        #expect(model.origin == .input)
         #expect(model.text == "Kept text")
         #expect(model.output(for: .builtIn(.apple)) == TranslationOutput(text: "保留的译文"))
-        #expect(model.focusOnOpen)
     }
 
     @Test func enginesTranslateIndependentlyAndKeepTheirOwnResults() async throws {
@@ -107,7 +102,7 @@ struct TranslationTests {
             if job.engineID.engine == .youdao { throw OnlineTranslationError.server }
             return TranslationOutput(text: "译文-\(job.engineID.engine.rawValue)")
         }
-        model.begin(.input, text: "Parallel text", target: .language(target), preferences: preferences)
+        model.begin(text: "Parallel text", target: .language(target), preferences: preferences)
         let modelID = TranslationEngineID.model(UUID())
         model.translate(modelID, service: .model(try #require(OnlineTranslationService(baseURL: "https://example.test/v1", model: "test"))))
         model.translate(.builtIn(.youdao), service: .youdao(useOfficialAPI: false))
@@ -133,7 +128,7 @@ struct TranslationTests {
         let service = Service()
         let model = TranslationModel { _, _ in try await service.request() }
         let id = TranslationEngineID.builtIn(.deepL)
-        model.begin(.input, text: "Retry", target: .language(target), preferences: preferences)
+        model.begin(text: "Retry", target: .language(target), preferences: preferences)
         for attempt in 1...2 {
             model.translate(id, service: .deepL(useOfficialAPI: false))
             for _ in 0..<100 where model.run(for: id)?.isRunning == true {

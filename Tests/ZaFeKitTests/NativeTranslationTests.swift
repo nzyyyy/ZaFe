@@ -4,7 +4,7 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeTranslationTests {
-    @Test func shortcutsReuseNativePanelAndKeepModeFocusAndFrame() async throws {
+    @Test func shortcutsReuseNativePanelAndKeepFocusAndFrame() async throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }
         let controller = env.controller
@@ -14,7 +14,6 @@ struct NativeTranslationTests {
 
         controller.performShortcut(.translateClipboard)
         translation.isPinned = true
-        #expect(translation.model.origin == .clipboard)
         #expect(translation.model.text == "Original text")
         #expect(translation.model.runs.isEmpty)
 
@@ -27,12 +26,10 @@ struct NativeTranslationTests {
         let editor = try await waitForEditor(in: panel)
         #expect(editor.string == "Original text")
         #expect(editor.accessibilityLabel() == "原文")
-        try await Task.sleep(for: .milliseconds(120))
-        #expect(panel.firstResponder !== editor)
+        try await waitUntil { panel.firstResponder === editor }
 
         let frame = panel.frame
         controller.performShortcut(.translateInput)
-        #expect(translation.model.origin == .input)
         #expect(translation.model.text == "Original text")
         #expect(env.pasteboard.string(forType: .string) == "Original text")
         try await waitUntil { panel.firstResponder === editor }
@@ -61,12 +58,19 @@ struct NativeTranslationTests {
         try await waitUntil { editor.string == "Clipboard replacement" }
         #expect(panel.frame == frame)
 
+        let id = TranslationEngineID.builtIn(.apple)
+        translation.model.translate(id, service: nil)
+        let job = try #require(translation.model.run(for: id)?.job)
+        translation.model.complete(job, output: TranslationOutput(text: "译文"))
+        translation.open(.clipboard, from: nil, menuAnchor: nil)
+        #expect(translation.model.output(for: id)?.text == "译文")
         env.pasteboard.clearContents()
         translation.open(.clipboard, from: nil, menuAnchor: nil)
-        #expect(translation.model.text.isEmpty)
+        #expect(translation.model.text == "Clipboard replacement")
+        #expect(translation.model.output(for: id)?.text == "译文")
         #expect(host.clipboardHint == "剪贴板中没有文本")
-        try await waitUntil { editor.string.isEmpty }
-        editor.insertText("New text", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(editor.string == "Clipboard replacement")
+        editor.insertText("New text", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
         try await waitUntil { translation.model.text == "New text" }
         #expect(host.clipboardHint == nil)
 
@@ -76,7 +80,6 @@ struct NativeTranslationTests {
         #expect(requested)
         #expect(panel.isVisible)
         #expect(translation.issue == .selectionDenied)
-        #expect(translation.model.origin == .input)
         #expect(translation.model.text == "New text")
         #expect(controller.mainSelection == nil)
     }
@@ -188,18 +191,23 @@ struct NativeTranslationTests {
             $0.title == "ZaFe 翻译" && !existingWindows.contains(ObjectIdentifier($0))
         })
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        let host = try #require(translation.nativeHost)
-        _ = try await waitForEditor(in: panel)
+        let editor = try await waitForEditor(in: panel)
+        try await waitUntil { panel.firstResponder === editor }
 
         let deepL = TranslationEngineID.builtIn(.deepL)
         let youdao = TranslationEngineID.builtIn(.youdao)
         let deepLEntry = try #require(settings.enabledTranslationEntries.first { $0.id == deepL })
-        #expect(host.engineStatus(deepLEntry) == "")
-        model.text = "  \n"
-        translation.toggleEngine(deepLEntry)
-        #expect(model.runs.isEmpty)
+        #expect(model.run(for: deepL) == nil)
+        for blank in ["", "  \n"] {
+            model.text = blank
+            #expect(panel.makeFirstResponder(nil))
+            #expect(panel.firstResponder !== editor)
+            translation.toggleEngine(deepLEntry)
+            try await waitUntil { panel.firstResponder === editor }
+            #expect(model.runs.isEmpty)
+        }
         model.text = "parallel"
-        #expect(host.engineStatus(deepLEntry) == "点击翻译")
+        #expect(model.canTranslate)
 
         // Out-of-order responses: the faster engine finishes first, each keeps its own result.
         translation.translate(deepL)
@@ -208,17 +216,51 @@ struct NativeTranslationTests {
         #expect(model.output(for: deepL) == TranslationOutput(text: "DeepL 译文"))
         #expect(model.output(for: youdao) == TranslationOutput(text: "有道译文"))
         #expect(model.runs.count == 2)
-        #expect(host.engineStatus(deepLEntry) == "")
+        let original = try #require(model.run(for: deepL))
+        #expect(translation.isExpanded(original))
         translation.toggleEngine(deepLEntry)
-        #expect(host.engineStatus(deepLEntry) == "译文就绪")
+        #expect(!translation.isExpanded(original))
         translation.toggleEngine(deepLEntry)
-        #expect(host.engineStatus(deepLEntry) == "")
+        #expect(translation.isExpanded(original))
 
-        model.text = ""
+        model.text = "edited"
+        #expect(Set(translation.outdatedEntries.map(\.id)) == [deepL, youdao])
+        model.text = "parallel"
+        #expect(translation.outdatedEntries.isEmpty)
         translation.toggleEngine(deepLEntry)
-        let retained = try #require(model.run(for: deepL))
-        #expect(translation.isExpanded(retained))
-        #expect(model.output(for: deepL)?.text == "DeepL 译文")
+        model.text = "edited"
+        translation.toggleEngine(deepLEntry)
+        #expect(model.run(for: deepL)?.job.text == "edited")
+        #expect(model.run(for: youdao)?.job.text == "parallel")
+        #expect(translation.outdatedEntries.map(\.id) == [youdao])
+        try await waitUntil { !model.isRunning(deepL) }
+        let refreshed = try #require(model.run(for: deepL))
+        #expect(translation.isExpanded(refreshed))
+        translation.updateOutdated()
+        #expect(model.run(for: deepL)?.job == refreshed.job)
+        #expect(model.run(for: youdao)?.job.text == "edited")
+        try await waitUntil { !model.isRunning(youdao) }
+        #expect(translation.outdatedEntries.isEmpty)
+
+        let completed = model.runs
+        for blank in ["", "  \n\t"] {
+            model.text = blank
+            translation.toggleEngine(deepLEntry)
+            #expect(!translation.isExpanded(refreshed))
+            #expect(!translation.shouldRefreshOnExpansion(refreshed))
+            #expect(translation.outdatedEntries.isEmpty)
+            #expect(panel.makeFirstResponder(nil))
+            #expect(panel.firstResponder !== editor)
+            translation.translate(deepL)
+            try await waitUntil { panel.firstResponder === editor }
+            #expect(!translation.isExpanded(refreshed))
+            translation.copy(deepL)
+            #expect(env.pasteboard.string(forType: .string) == "DeepL 译文")
+            translation.toggleEngine(deepLEntry)
+            #expect(translation.isExpanded(refreshed))
+            translation.updateOutdated()
+            #expect(model.runs == completed)
+        }
 
         // Simulated timeout fails once and the same input can be retried.
         model.text = "timeout"
@@ -227,7 +269,7 @@ struct NativeTranslationTests {
         #expect(model.run(for: deepL)?.failure == "在线翻译超时，请重试。")
         #expect(model.output(for: deepL)?.text == "DeepL 译文")
         translation.toggleEngine(deepLEntry)
-        #expect(host.engineStatus(deepLEntry) == "可重试")
+        #expect(model.needsUpdate(deepL))
         translation.toggleEngine(deepLEntry)
         translation.translate(deepL)
         try await waitUntil { model.output(for: deepL) == TranslationOutput(text: "超时已恢复") }
@@ -418,7 +460,7 @@ struct NativeTranslationTests {
         controller.settings.deepLTranslationConfigured = false
         let entry = try #require(controller.settings.translationEnginePreferences.first { $0.engine == .deepL })
         translation.model.text = ""
-        #expect(translation.nativeHost?.engineStatus(entry) == "去配置")
+        #expect(!translation.settings.isTranslationEngineAvailable(entry))
         translation.toggleEngine(entry)
         #expect(settings.page == .engineDetail)
         #expect(settings.selectedEngine == entry.id)

@@ -49,14 +49,6 @@ enum TranslationEngineID: Hashable, Sendable {
 
 enum TranslationOrigin {
     case input, clipboard, selection
-
-    var label: String {
-        switch self {
-        case .input: "原文"
-        case .clipboard: "原文 · 剪贴板"
-        case .selection: "原文 · 划词"
-        }
-    }
 }
 
 enum TranslationTarget: Equatable, Sendable {
@@ -208,9 +200,7 @@ final class TranslationModel {
     var target: TranslationTarget = .language(Locale.Language(identifier: "zh-Hans")) {
         didSet { if target != oldValue { invalidate() } }
     }
-    private(set) var origin = TranslationOrigin.input
     private(set) var entryID = UUID()
-    private(set) var focusOnOpen = false
     private(set) var detectedSource: Locale.Language?
     private(set) var runs: [TranslationRun] = []
     @ObservationIgnored private var copyTimers: [TranslationEngineID: Task<Void, Never>] = [:]
@@ -238,16 +228,14 @@ final class TranslationModel {
         }
     }
 
-    func begin(_ origin: TranslationOrigin, text: String, target: TranslationTarget,
+    func begin(text: String, target: TranslationTarget,
                preferences: TranslationLanguagePreferences) {
         invalidate()
         self.preferences = preferences
-        self.origin = origin == .selection ? .input : origin
         self.text = text
         self.target = target
         source = nil
         detectedSource = nil
-        focusOnOpen = text.isEmpty || origin == .selection
         entryID = UUID()
         scheduleDetection()
     }
@@ -255,8 +243,6 @@ final class TranslationModel {
     /// Reopen an existing panel without discarding the text or results.
     func resume(preferences: TranslationLanguagePreferences) {
         self.preferences = preferences
-        origin = .input
-        focusOnOpen = true
         entryID = UUID()
     }
 
@@ -312,7 +298,6 @@ final class TranslationModel {
         detectionTask = nil
         text = ""
         detectedSource = nil
-        focusOnOpen = false
         entryID = UUID()
     }
 
@@ -322,6 +307,13 @@ final class TranslationModel {
 
     func output(for engine: TranslationEngineID) -> TranslationOutput? {
         run(for: engine)?.output
+    }
+
+    func needsUpdate(_ engine: TranslationEngineID) -> Bool {
+        guard let run = run(for: engine), canTranslate else { return false }
+        if case .success = run.state { return run.job.text != text }
+        guard let previous = run.previousSuccess else { return false }
+        return previous.job.text != text
     }
 
     func isRunning(_ engine: TranslationEngineID) -> Bool {

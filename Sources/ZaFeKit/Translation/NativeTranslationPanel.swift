@@ -49,10 +49,6 @@ final class NativeTranslationPanelController: NSObject {
         }
     }
 
-    func prepare() {
-        focusSource()
-    }
-
     func refreshTheme() {
         hosting?.needsLayout = true
         hosting?.layoutSubtreeIfNeeded()
@@ -69,14 +65,12 @@ final class NativeTranslationPanelController: NSObject {
         panel.contentView = nil
     }
 
-    private func focusSource() {
-        guard let translation, translation.model.focusOnOpen else { return }
+    func focusSource() {
         focusTask?.cancel()
         focusTask = Task { [weak self] in
             await Task.yield()
             for _ in 0..<12 {
-                guard !Task.isCancelled, let self, self.panel.isVisible,
-                      self.translation?.model.focusOnOpen == true else { return }
+                guard !Task.isCancelled, let self, self.panel.isVisible else { return }
                 if let editor = self.editor, editor.window != nil {
                     self.panel.makeFirstResponder(editor)
                     let length = (editor.string as NSString).length
@@ -100,12 +94,15 @@ final class NativeTranslationPanelController: NSObject {
     func setText(_ text: String) -> Bool {
         guard let translation else { return false }
         guard text.utf8.count <= HistoryLimits.maximumItemBytes else { return false }
-        if translation.model.text != text { translation.model.text = text }
+        if translation.model.text != text {
+            translation.dismissInputIssue()
+            translation.model.text = text
+        }
         return true
     }
 
     var clipboardHint: String? {
-        guard let translation, translation.model.text.isEmpty else { return nil }
+        guard let translation else { return nil }
         switch translation.issue {
         case .selectionDenied: return nil
         case .clipboardDenied: return "无法读取剪贴板，可按 ⌘V 粘贴"
@@ -130,21 +127,6 @@ final class NativeTranslationPanelController: NSObject {
         case .language(let language):
             return TranslationLanguages.label(language)
         }
-    }
-
-    func engineStatus(_ entry: TranslationEnginePreference) -> String {
-        guard let translation else { return "" }
-        if !translation.settings.isTranslationEngineAvailable(entry) { return "去配置" }
-        let run = translation.model.run(for: entry.id)
-        if run.map(translation.isExpanded) == true { return "" }
-        if let run {
-            switch run.state {
-            case .running: return "翻译中"
-            case .success: return "译文就绪"
-            case .failure: return "可重试"
-            }
-        }
-        return translation.model.canTranslate ? "点击翻译" : ""
     }
 
     // MARK: - Language menus
@@ -330,11 +312,6 @@ struct NativeTranslationPanel: View {
     }
 
     private var headerHeight: CGFloat { 56 }
-    private let modes: [(id: TranslationOrigin, title: String)] = [
-        (.input, "输入翻译"),
-        (.clipboard, "剪贴板翻译"),
-    ]
-
     private var fieldShape: RoundedRectangle { RoundedRectangle(cornerRadius: fieldRadius) }
     private var fieldRadius: CGFloat { 11 }
     private var fieldFill: Color { style.canvas }
@@ -345,7 +322,6 @@ struct NativeTranslationPanel: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    modeBar
                     sourceEditor
                     languageRow
                         .padding(.top, 6)
@@ -413,21 +389,6 @@ struct NativeTranslationPanel: View {
             Rectangle()
                 .fill(style.line).frame(height: 1)
         }
-    }
-
-    private var modeBar: some View {
-        HStack(spacing: 7) {
-            ForEach(modes, id: \.id) { item in
-                Button {
-                    translation.open(item.id, from: nil, menuAnchor: nil)
-                } label: {
-                    Text(item.title)
-                }
-                .buttonStyle(TranslationControlButtonStyle(selected: model.origin == item.id))
-                .accessibilityAddTraits(model.origin == item.id ? .isSelected : [])
-            }
-        }
-        .padding(.bottom, 9)
     }
 
     private var sourceEditor: some View {
@@ -501,19 +462,42 @@ struct NativeTranslationPanel: View {
             .accessibilityValue(host.targetLabel())
 
             Spacer(minLength: 0)
-            Text("⌘↩")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(style.ink)
-                .help("按 Command + Return 翻译")
-                .accessibilityLabel("快捷键 Command Return")
-            Button {
-                translation.submit()
-            } label: {
-                HStack { FoldIcon("character.bubble"); Text("翻译") }
+            let entries = settings.enabledTranslationEntries.filter(settings.isTranslationEngineAvailable)
+            HStack(spacing: 0) {
+                Button {
+                    translation.submit()
+                } label: {
+                    Text("翻译").frame(minWidth: 56, minHeight: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(entries.first.map { "使用 \($0.title) 翻译 · ⌘↩" } ?? "请先启用并配置翻译引擎")
+                Rectangle().fill(theme.onBrand.opacity(0.35)).frame(width: 1, height: 16)
+                Menu {
+                    ForEach(entries) { entry in
+                        Button(entry.title) { translation.translate(entry.id) }
+                            .disabled(model.isRunning(entry.id))
+                    }
+                    Divider()
+                    Button("更新已有译文") { translation.updateOutdated() }
+                        .disabled(translation.outdatedEntries.isEmpty)
+                } label: {
+                    Color.clear.frame(width: 30, height: 32).contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 30, height: 32)
+                .overlay {
+                    // AppKit renders template menu images in system ink regardless of the button background.
+                    FoldIcon("chevron.down", size: 13).foregroundStyle(theme.onBrand).allowsHitTesting(false)
+                }
+                .accessibilityLabel("选择翻译引擎")
+                .help("选择翻译引擎")
             }
-            .buttonStyle(TranslationControlButtonStyle(prominent: true))
-            .disabled(!model.canTranslate || settings.firstAvailableTranslationEntry == nil)
-            .help(settings.firstAvailableTranslationEntry.map { "使用 \($0.title) 翻译" } ?? "请先启用并配置翻译引擎")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(theme.onBrand)
+            .background(theme.brand, in: FoldShape())
+            .disabled(!model.canTranslate || entries.isEmpty)
+            .opacity(model.canTranslate && !entries.isEmpty ? 1 : 0.54)
         }
     }
 
@@ -540,7 +524,7 @@ struct NativeTranslationPanel: View {
             VStack(spacing: 0) {
                 ForEach(entries) { entry in
                     WorkspaceDivider()
-                    NativeTranslationEngineRow(translation: translation, entry: entry, host: host, style: style)
+                    NativeTranslationEngineRow(translation: translation, entry: entry, style: style)
                 }
             }
         }
@@ -550,7 +534,6 @@ struct NativeTranslationPanel: View {
 private struct NativeTranslationEngineRow: View {
     let translation: TranslationController
     let entry: TranslationEnginePreference
-    let host: NativeTranslationPanelController
     let style: WorkspacePanelStyle
     @State private var hovered = false
 
@@ -560,23 +543,46 @@ private struct NativeTranslationEngineRow: View {
     private var expanded: Bool { run.map(translation.isExpanded) == true }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var disabled: Bool { !model.canTranslate && translation.settings.isTranslationEngineAvailable(entry) }
-    private var headFill: Color { hovered && !disabled ? style.control : .clear }
+    private var available: Bool { translation.settings.isTranslationEngineAvailable(entry) }
+    private var stale: Bool { model.needsUpdate(entry.id) }
+    private var toggleLabel: String {
+        guard available else { return "去配置" }
+        guard let run else { return model.canTranslate ? "翻译" : "输入原文" }
+        if translation.shouldRefreshOnExpansion(run) { return "更新并展开" }
+        return expanded ? "收起" : "展开"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            Button {
-                translation.toggleEngine(entry)
-            } label: {
-                headerLabel
+            HStack(spacing: 0) {
+                Button {
+                    translation.toggleEngine(entry)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(entry.title).font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(expanded ? style.accent : style.ink).lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 9)
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("\(entry.title) · \(toggleLabel)")
+                .accessibilityHint(toggleLabel)
+                .accessibilityAddTraits(expanded ? .isSelected : [])
+                if run?.output != nil {
+                    let copied = model.copiedEngines.contains(entry.id)
+                    tool(copied ? "checkmark" : "doc.on.doc", copied ? "已复制" : stale ? "复制上次译文" : "复制译文",
+                         color: copied ? .green : style.muted) { translation.copy(entry.id) }
+                }
+                action
+                tool("chevron.right", toggleLabel, color: style.ink, rotated: expanded) {
+                    translation.toggleEngine(entry)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(disabled)
-            .opacity(disabled ? 0.65 : 1)
+            .background(hovered ? style.control : .clear, in: RoundedRectangle(cornerRadius: 7))
             .onHover { hovered = $0 }
-            .accessibilityLabel(entry.title)
-            .accessibilityValue(host.engineStatus(entry).isEmpty ? (expanded ? "已展开" : "已收起") : host.engineStatus(entry))
-            .accessibilityAddTraits(expanded ? .isSelected : [])
             if expanded, let run {
                 result(run)
                     .transition(reduceMotion ? .identity : .offset(y: -8).combined(with: .opacity))
@@ -585,49 +591,45 @@ private struct NativeTranslationEngineRow: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
     }
 
-    private var headerLabel: some View {
-        HStack(spacing: 8) {
-            Text(entry.title).font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(expanded ? style.accent : style.ink).lineLimit(2).help(entry.title)
-            Spacer(minLength: 0)
-            Text(host.engineStatus(entry))
-                .font(.system(size: 12))
-                .foregroundStyle(style.muted)
-                .lineLimit(1)
-            FoldIcon("chevron.right")
-                .rotationEffect(.degrees(expanded ? 90 : 0))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(style.ink)
-                .accessibilityHidden(true)
+    @ViewBuilder private var action: some View {
+        if !available {
+            tool("gearshape", "去配置", color: style.muted) { translation.onManageEngines?(entry.id) }
+        } else if run?.isRunning == true {
+            ProgressView().controlSize(.small).frame(width: 32, height: 32)
+                .help("正在翻译")
+                .accessibilityLabel("\(entry.title)，正在翻译")
+        } else {
+            let failed = run?.failure != nil
+            let icon = failed ? "exclamationmark.circle" : run == nil ? "play.fill" : "arrow.clockwise"
+            let label = failed ? "重试" : run == nil ? "翻译" : stale ? "原文已修改，更新译文" : "重新翻译"
+            tool(icon, model.canTranslate ? label : "输入原文", color: failed ? theme.dangerColor : stale ? style.accent : style.muted,
+                 dot: stale) { translation.translate(entry.id) }
         }
-        .padding(.horizontal, 9)
-        .frame(minHeight: 40)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(headFill, in: RoundedRectangle(cornerRadius: 7))
-        .contentShape(Rectangle())
+    }
+
+    private func tool(_ icon: String, _ label: String, color: Color, rotated: Bool = false,
+                      dot: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            FoldIcon(icon, size: 15)
+                .rotationEffect(.degrees(rotated ? 90 : 0))
+                .foregroundStyle(color)
+                .overlay(alignment: .topTrailing) {
+                    if dot { Circle().fill(style.accent).frame(width: 5, height: 5).offset(x: 3, y: -2) }
+                }
+        }
+        .buttonStyle(WorkspaceControlStyle())
+        .help(label)
+        .accessibilityLabel("\(entry.title)，\(label)")
     }
 
     @ViewBuilder private func result(_ run: TranslationRun) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if run.isRunning {
-                Text(entry.engine == .youdao ? "正在查询…" : "正在翻译…")
-                    .font(.system(size: 13))
-                    .padding(.bottom, 8)
-                    .accessibilityLabel(entry.engine == .youdao ? "正在查询" : "正在翻译")
-            } else if let message = run.failure {
+            if let message = run.failure {
                 Text(message)
                     .font(.system(size: 13))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .padding(.bottom, 8)
-                if run.output == nil {
-                    Button {
-                        translation.translate(entry.id)
-                    } label: {
-                        Label { Text("重试") } icon: { FoldIcon("arrow.clockwise") }
-                    }
-                    .buttonStyle(TranslationControlButtonStyle())
-                }
             }
             if let output = run.output {
                 if let dictionary = output.dictionary {
@@ -647,28 +649,6 @@ private struct NativeTranslationEngineRow: View {
                         .padding(.top, 6)
                         .padding(.bottom, 8)
                         .accessibilityAddTraits(.updatesFrequently)
-                }
-                HStack(spacing: 7) {
-                    Button {
-                        translation.copy(entry.id)
-                    } label: {
-                        let copied = model.copiedEngines.contains(entry.id)
-                        HStack(spacing: 4) {
-                            FoldIcon(copied ? "checkmark" : "doc.on.doc", size: 14)
-                            Text(copied ? "已复制" : "复制译文")
-                        }
-                    }
-                    .buttonStyle(TranslationControlButtonStyle(kind: .result, prominent: true))
-                    Button {
-                        translation.translate(entry.id)
-                    } label: {
-                        HStack(spacing: 4) {
-                            FoldIcon("arrow.clockwise", size: 14)
-                            Text("重新翻译")
-                        }
-                    }
-                    .buttonStyle(TranslationControlButtonStyle(kind: .result))
-                    .disabled(!model.canTranslate || run.isRunning)
                 }
             }
         }
@@ -740,37 +720,30 @@ private struct NativeTranslationEngineRow: View {
 }
 
 private struct TranslationControlButtonStyle: ButtonStyle {
-    enum Kind { case mini, select, result }
+    enum Kind { case mini, select }
     var kind: Kind = .mini
-    var prominent = false
-    var selected = false
     var mono = false
     @Environment(\.workspaceTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
 
-    private var active: Bool { prominent || selected }
-    private var onAccent: Color { theme.palette.map { Color(nsColor: $0.onAccent) } ?? .white }
     private var shape: FoldShape { FoldShape() }
-    private var borderColor: Color { active ? theme.brand : theme.line }
-
 
     func makeBody(configuration: Configuration) -> some View {
-        let background: Color = active ? theme.brand : (hovered || configuration.isPressed ? theme.selection : theme.canvas)
+        let background: Color = hovered || configuration.isPressed ? theme.selection : theme.canvas
         return configuration.label
             .font(.system(size: 12,
-                          weight: active ? .semibold : .medium,
+                          weight: .medium,
                           design: mono ? .monospaced : .default))
             .lineLimit(mono ? nil : 1)
-            .foregroundStyle(active ? onAccent : theme.ink)
+            .foregroundStyle(theme.ink)
             .padding(.horizontal, kind == .select ? 9 : 8)
-            .frame(width: kind == .result ? 84 : nil)
             .frame(minWidth: kind == .select ? 94 : nil,
-                   minHeight: kind == .select ? 32 : kind == .result ? 26 : 28,
+                   minHeight: kind == .select ? 32 : 28,
                    alignment: kind == .select ? .leading : .center)
             .background(background, in: shape)
             .overlay {
-                shape.strokeBorder(borderColor, lineWidth: 1)
+                shape.strokeBorder(theme.line, lineWidth: 1)
             }
             .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.54)

@@ -259,7 +259,7 @@ struct SettingsPreferenceTests {
         controller.toggleEngine(firstEntry)
         #expect(model.runs.isEmpty)
 
-        model.begin(.input, text: "Compare this", target: .language(.init(identifier: "zh-Hans")),
+        model.begin(text: "Compare this", target: .language(.init(identifier: "zh-Hans")),
                     preferences: settings.translationLanguagePreferences)
         #expect(model.runs.isEmpty)
         controller.submit()
