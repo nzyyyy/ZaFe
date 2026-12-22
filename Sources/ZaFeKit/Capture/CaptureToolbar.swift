@@ -338,7 +338,12 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
 
     private func buildMainRow() {
         // Button tint depends on the surface ancestor, available only after insertion.
-        defer { updateButtonThemes(in: mainRow, force: true) }
+        defer {
+            for case let button as CaptureToolbarButton in mainRow.arrangedSubviews where !button.isProminent {
+                button.usesSoftHover = true
+            }
+            updateButtonThemes(in: mainRow, force: true)
+        }
         mainRow.alignment = .centerY
         mainRow.spacing = 3
         mainRow.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
@@ -436,7 +441,8 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
 
     private func addTool(_ tool: MarkupTool, alternatives: [MarkupTool] = []) {
         let index = toolButtons.count
-        let main = CaptureToolbarButton(tool.title, symbol: tool.icon, iconSize: tool == .arrow ? 21 : 19) { [weak self] _ in
+        let main = CaptureToolbarButton(tool.title, symbol: tool.icon, iconSize: tool == .arrow ? 21 : 19,
+                                        width: alternatives.isEmpty ? 38 : 32) { [weak self] _ in
             guard let self else { return }
             choose(toolButtons[index].tool)
         }
@@ -445,7 +451,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
             mainRow.addArrangedSubview(main)
             return
         }
-        let dropdown = CaptureToolbarButton("\(tool.title)选项", symbol: "chevron.down", iconSize: 10, width: 18) { [weak self] button in
+        let dropdown = CaptureToolbarButton("\(tool.title)选项", symbol: "chevron.down", iconSize: 11, width: 18) { [weak self] button in
             guard let self else { return }
             let tools = [tool] + alternatives
             let selected = tools.firstIndex(of: toolButtons[index].tool)
@@ -461,10 +467,9 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
                 }
             }
         }
-        let group = NSStackView(views: [main, dropdown])
-        group.alignment = .centerY
-        group.spacing = 0
+        let group = CaptureToolGroup(main: main, dropdown: dropdown)
         mainRow.addArrangedSubview(group)
+        mainRow.setCustomSpacing(9, after: group)
     }
 
     private func choose(_ tool: MarkupTool) {
@@ -722,6 +727,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.captureKey = { [weak self] event in event.keyCode == 53 && self?.closeOptions() == true }
         optionsAnchor = button
+        (button.superview as? CaptureToolGroup)?.isExpanded = true
         optionsPanel = panel
         options.onSizeChange = { [weak self] in self?.positionOptions() }
         panel.contentViewController = options
@@ -783,6 +789,7 @@ final class CaptureToolbar: NSView, NSWindowDelegate {
     func closeOptions() -> Bool {
         guard let panel = optionsPanel else { return false }
         optionsPanel = nil
+        (optionsAnchor?.superview as? CaptureToolGroup)?.isExpanded = false
         optionsAnchor = nil
         if let outsideClick { NSEvent.removeMonitor(outsideClick) }
         outsideClick = nil

@@ -291,17 +291,17 @@ struct CaptureSelectionTests {
         let brushOptions = try button("画笔选项")
         let arrow = try button("箭头")
         let text = try button("文字")
-        #expect(rect(brush).width == 38)
+        #expect(rect(brush).width == 32)
         #expect(rect(brushOptions).width == 18)
         #expect(rect(brushOptions).minX == rect(brush).maxX)
-        #expect(rect(arrow).minX - rect(brushOptions).maxX == 3)
+        #expect(rect(arrow).minX - rect(brushOptions).maxX == 9)
         let arrowOptions = try button("箭头选项")
-        #expect(rect(text).minX - rect(arrowOptions).maxX == 3)
+        #expect(rect(text).minX - rect(arrowOptions).maxX == 9)
         let save = try button("保存到本地 (⌘S)")
         let cancel = try button("退出截图 (Esc)")
         let copy = try button("复制 (⌘C)")
         #expect(rect(save).midX < rect(cancel).midX && rect(cancel).midX < rect(copy).midX)
-        func paintedBounds(_ button: NSButton) throws -> CGRect {
+        func paintedBounds(_ button: NSView, hoverSamples: [Int] = []) throws -> CGRect {
             let bitmap = try #require(CGContext(data: nil, width: Int(button.bounds.width), height: Int(button.bounds.height),
                                                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
@@ -311,6 +311,10 @@ struct CaptureSelectionTests {
             button.draw(button.bounds)
             NSGraphicsContext.restoreGraphicsState()
             let pixels = try #require(bitmap.data).assumingMemoryBound(to: UInt8.self)
+            for x in hoverSamples {
+                let alpha = pixels[(bitmap.height / 2) * bitmap.bytesPerRow + x * 4 + 3]
+                #expect((14...16).contains(Int(alpha)), "Expected 6% hover opacity at x=\(x), got \(alpha)/255")
+            }
             var painted = CGRect.null
             for y in 0..<bitmap.height {
                 for x in 0..<bitmap.width where pixels[y * bitmap.bytesPerRow + x * 4 + 3] > 0 {
@@ -325,9 +329,22 @@ struct CaptureSelectionTests {
         let enter = try #require(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
                                                         timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
                                                         trackingNumber: 0, userData: nil))
-        for control in [brush, arrow, text, save, cancel] {
+        let brushGlyph = try paintedBounds(brush)
+        let dropdownGlyph = try paintedBounds(brushOptions)
+        let distance = rect(brushOptions).minX + dropdownGlyph.midX - rect(brush).minX - brushGlyph.midX
+        #expect(abs(distance - 21) <= 1)
+        for control in [brush, brushOptions, arrow, text] {
+            let group = try #require(control.superview as? CaptureToolGroup)
             control.mouseEntered(with: enter)
-            let paint = try paintedBounds(control)
+            let paint = try paintedBounds(group, hoverSamples: [16, 41])
+            #expect(paint == CGRect(x: 0, y: 4, width: 50, height: 30))
+            #expect(rect(control).midY == rect(copy).midY)
+            control.mouseExited(with: enter)
+            #expect(try paintedBounds(group).isNull)
+        }
+        for control in [save, cancel] {
+            control.mouseEntered(with: enter)
+            let paint = try paintedBounds(control, hoverSamples: [6])
             #expect(paint == square, "\(control.toolTip ?? "") bounds: \(control.bounds)")
             #expect(rect(control).midY == rect(copy).midY)
             control.mouseExited(with: enter)
@@ -460,18 +477,23 @@ struct CaptureSelectionTests {
             view.subviews.compactMap { $0 as? NSButton } + view.subviews.flatMap(buttons)
         }
         let dropdown = try #require(buttons(toolbar).first { $0.accessibilityLabel() == "画笔选项" })
+        let group = try #require(dropdown.superview as? CaptureToolGroup)
+        #expect(!group.isExpanded)
         dropdown.performClick(nil)
+        #expect(group.isExpanded)
         let panel = try #require(host.childWindows?.first as? CapturePanel)
         #expect(panel.frame.width > 200 && panel.frame.height > 60)
         let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
             isARepeat: false, keyCode: 53))
         panel.sendEvent(escape)
+        #expect(!group.isExpanded)
         #expect(panel.parent == nil && !panel.isVisible)
         dropdown.performClick(nil)
         let menu = try #require(host.childWindows?.first?.contentView)
         try #require(buttons(menu).first { $0.accessibilityLabel() == "荧光笔" }).performClick(nil)
         #expect(canvas.tool == .highlight)
+        #expect(!group.isExpanded)
         #expect(host.childWindows?.isEmpty != false)
     }
 

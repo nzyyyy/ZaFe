@@ -619,6 +619,29 @@ struct NativeCaptureControlsTests {
         #expect(!pin.canDragWindow(at: CGPoint(x: 310, y: 100)))
     }
 
+    @Test func screenshotHoverFadesAcrossBothTargets() async throws {
+        let main = CaptureToolbarButton("画笔", width: 32) { _ in }
+        let dropdown = CaptureToolbarButton("画笔选项", width: 18) { _ in }
+        let group = CaptureToolGroup(main: main, dropdown: dropdown)
+        let host = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: 50, height: 38),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { host.orderOut(nil); host.contentView = nil }
+        host.contentView = group
+        host.orderFrontRegardless()
+        let event = try #require(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        main.mouseEntered(with: event)
+        try await waitUntil { abs(main.hoverOpacity - 0.06) < 0.001 }
+        let tint = dropdown.contentTintColor
+        main.mouseExited(with: event)
+        dropdown.mouseEntered(with: event)
+        #expect(dropdown.contentTintColor != tint)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(abs(main.hoverOpacity - 0.06) < 0.001)
+        dropdown.mouseExited(with: event)
+        try await waitUntil { main.hoverOpacity == 0 }
+    }
+
     @Test func screenshotToolbarKeepsNativeBackgroundAcrossThemes() throws {
         let frame = CGRect(x: 0, y: 0, width: 800, height: 460)
         let pixels = try #require(MarkupDocument.bitmap(width: 800, height: 460)?.makeImage())
