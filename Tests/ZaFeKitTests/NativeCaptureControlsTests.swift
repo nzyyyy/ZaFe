@@ -47,6 +47,18 @@ struct NativeCaptureControlsTests {
         #expect(FoldBrand.image.size.width == 96)
     }
 
+    @Test func selectionAndArrowArtworkKeepsNegativeSpace() throws {
+        // Sample inside the check cutout and between open strokes on the 24-unit canvas.
+        for (name, x, y) in [("checkmark.square.fill", 11, 15), ("checkmark", 10, 12),
+                             ("chevron.down", 12, 11), ("arrow.up.right", 13, 6),
+                             ("arrow.clockwise", 12, 12)] {
+            let data = try #require(FoldIcon.image(name).tiffRepresentation)
+            let bitmap = try #require(NSBitmapImageRep(data: data))
+            let color = try #require(bitmap.colorAt(x: x * bitmap.pixelsWide / 24, y: y * bitmap.pixelsHigh / 24))
+            #expect(color.alphaComponent < 0.05, "Unexpected fill in \(name)")
+        }
+    }
+
     @Test func captureToolsUseNativeControlsByDefault() throws {
         let env = try TestEnvironment()
         defer { env.cleanUp() }

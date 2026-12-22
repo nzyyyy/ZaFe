@@ -23,10 +23,23 @@ struct FoldIcon: View {
         guard !path(name).isEmpty else {
             return NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage()
         }
-        let fill = name.hasSuffix(".fill") ? "0.85" : "0.1"
+        let paint: String
+        switch name {
+        case "checkmark.square.fill":
+            paint = #"fill="black" fill-rule="evenodd""#
+        case "checkmark", "checkmark.circle", "square",
+             "chevron.left", "chevron.right", "chevron.up", "chevron.down",
+             "arrow.uturn.backward", "arrow.uturn.forward", "arrow.clockwise",
+             "arrow.up.right", "arrow.up.forward.app", "arrow.up.left.and.arrow.down.right",
+             "tray.and.arrow.down", "arrow.down.to.line", "square.and.arrow.down", "square.and.arrow.up":
+            paint = #"fill="none" stroke="black""#
+        default:
+            let fill = name.hasSuffix(".fill") ? "0.85" : "0.1"
+            paint = #"fill="black" fill-opacity="\#(fill)" stroke="black""#
+        }
         let svg = """
         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-        <path d="\(path(name))" fill="black" fill-opacity="\(fill)" stroke="black"
+        <path d="\(path(name))" \(paint)
         stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>
         """
         let image = NSImage(data: Data(svg.utf8)) ?? NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage()
@@ -58,9 +71,11 @@ struct FoldIcon: View {
         case "doc.on.doc", "document.on.document": "M8 8h12v13H8zM4 16V3h11"
         case "desktop.pin": "M8 5H2v13h20v-4M12 18v3m-4 0h8M11 3h11v8H11z"
         case "pin", "pin.fill": "M10 3h10v10l-3-1-5 5 1 4L3 11l4 1 5-5zM8 16l-5 5"
-        case "eye", "rectangle.split.3x1", "arrow.up.left.and.arrow.down.right", "macwindow": "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"
+        case "eye", "rectangle.split.3x1", "macwindow": "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"
         case "bolt", "list.bullet.rectangle": "M13 2L4 14h7l-1 8 10-13h-8z"
-        case "chevron.left", "arrow.uturn.backward": "M20 12H4m7-7-7 7 7 7"
+        case "chevron.left": "M15 5l-7 7 7 7"
+        case "arrow.uturn.backward": "M21 18v-4q0-6-6-6H3m6-5-6 5 6 5"
+        case "arrow.up.left.and.arrow.down.right": "M4 11V4h7M4 4l6 6m4 4 6 6M13 20h7v-7"
         case "crop", "viewfinder": "M6 2v16h16M2 6h16v16M13 11l8-8"
         case "text.viewfinder": "M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M7 9h10m-10 4h10m-10 4h6"
         case "record.circle", "video": "M3 5h13v14H3zM16 10l5-3v10l-5-3"
@@ -71,7 +86,8 @@ struct FoldIcon: View {
         case "line.3.horizontal": "M3 5h18M3 12h12M3 19h18"
         case "tray.and.arrow.down", "arrow.down.to.line", "square.and.arrow.down": "M12 2v13m-5-5 5 5 5-5M3 14v7h18v-7"
         case "square.and.pencil", "pencil": "M3 21l1-6L17 2l5 5L9 20zM14 5l5 5"
-        case "checkmark", "checkmark.circle": "M3 12l6 6L21 5"
+        case "checkmark": "M5 12l5 5L19 6"
+        case "checkmark.circle": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3.5 3.5L17 8.5"
         case "arrow.up.right", "arrow.up.forward.app": "M4 20L20 4H7m13 0v13"
         case "xmark", "xmark.circle.fill": "M5 5l14 14M5 19L19 5"
         case "chevron.down": "M5 9l7 7 7-7"
@@ -80,10 +96,10 @@ struct FoldIcon: View {
         case "clock", "timer": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 6v6l4 2"
         case "plus.magnifyingglass": "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M16 16l5 5M6 10h9m-4.5-4.5v9"
         case "minus.magnifyingglass": "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M16 16l5 5M6 10h9"
-        case "arrow.clockwise": "M4 11a8 8 0 1 1 2 7M4 4v7h7"
+        case "arrow.clockwise": "M19 16a8 8 0 1 1 0-8l2 2M21 4v6h-6"
         case "shield": "M12 2l9 4-1 9-8 7-8-7-1-9z"
-        case "square": "M3 3h18v18H3z"
-        case "checkmark.square.fill": "M3 3h18v18H3zM7 12l4 4 6-8"
+        case "square": "M7 3h10q4 0 4 4v10q0 4-4 4H7q-4 0-4-4V7q0-4 4-4z"
+        case "checkmark.square.fill": "M7 2h10q5 0 5 5v10q0 5-5 5H7q-5 0-5-5V7q0-5 5-5z M5 12l2-2 4 4 6-8 2 2-8 10z"
         case "sparkles": "M11 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2zM19 2v5m-2-2h5"
         case "paintpalette": "M12 2a10 10 0 1 0 0 20v-6h6q4 0 4-5a10 10 0 0 0-10-9M7 9h1m4-3h1m3 4h1"
         case "rectangle": "M2 5h20v14H2z"

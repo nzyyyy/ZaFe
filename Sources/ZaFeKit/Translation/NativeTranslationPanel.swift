@@ -423,7 +423,7 @@ struct NativeTranslationPanel: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(host.sourceLabel()).lineLimit(1)
-                    FoldIcon("chevron.down").font(.system(size: 9)).accessibilityHidden(true)
+                    FoldIcon("chevron.down", size: 13).accessibilityHidden(true)
                 }
             }
             .buttonStyle(TranslationControlButtonStyle(kind: .select))
@@ -437,8 +437,7 @@ struct NativeTranslationPanel: View {
             .accessibilityLabel("源语言")
             .accessibilityValue(host.sourceLabel())
 
-            FoldIcon("arrow.up.right")
-                .font(.system(size: 12))
+            FoldIcon("arrow.up.right", size: 15)
                 .foregroundStyle(style.ink)
                 .accessibilityHidden(true)
 
@@ -447,7 +446,7 @@ struct NativeTranslationPanel: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(host.targetLabel()).lineLimit(1)
-                    FoldIcon("chevron.down").font(.system(size: 9)).accessibilityHidden(true)
+                    FoldIcon("chevron.down", size: 13).accessibilityHidden(true)
                 }
             }
             .buttonStyle(TranslationControlButtonStyle(kind: .select))

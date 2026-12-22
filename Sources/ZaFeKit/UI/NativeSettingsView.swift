@@ -576,7 +576,7 @@ struct NativeSettingsView: View {
                 Text(stateLabel)
                     .font(.system(size: 11, weight: entry.enabled && available ? .semibold : .regular))
                     .foregroundStyle(entry.enabled ? (available ? style.accent : dangerColor) : style.muted)
-                FoldIcon("chevron.right").font(.system(size: 11)).foregroundStyle(style.muted)
+                FoldIcon("chevron.right", size: 14).foregroundStyle(style.muted)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -765,7 +765,7 @@ struct NativeSettingsView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                FoldIcon("chevron.right").font(.system(size: 11)).foregroundStyle(style.muted)
+                FoldIcon("chevron.right", size: 14).foregroundStyle(style.muted)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -883,22 +883,21 @@ private struct ThemedMenu: View {
 
     var body: some View {
         Menu {
-            ForEach(options, id: \.id) { option in
-                Button {
-                    onChange(option.id)
-                } label: {
-                    if option.id == selected {
-                        Label { Text(option.title) } icon: { FoldIcon("checkmark") }
-                    } else {
-                        Text(option.title)
-                    }
+            Picker(label, selection: Binding(get: { selected }, set: { onChange($0) })) {
+                ForEach(options, id: \.id) { option in
+                    Text(option.title).tag(option.id)
                 }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
             HStack(spacing: 6) {
                 Text(selectedTitle).lineLimit(1)
                 Spacer(minLength: 0)
-                FoldIcon("chevron.down").font(.system(size: 9))
+                // The borderless menu uses the NSImage's intrinsic size, ignoring SwiftUI frames.
+                if let arrow = FoldIcon.image("chevron.down", size: 13) {
+                    Image(nsImage: arrow).accessibilityHidden(true)
+                }
             }
             .font(.system(size: 12))
             .foregroundStyle(theme.ink)

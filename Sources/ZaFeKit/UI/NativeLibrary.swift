@@ -1016,8 +1016,8 @@ private struct LibraryRowView: View {
             if isTrash {
                 let checked = model.checkedTrashIDs.contains(record.id)
                 Button { model.toggleTrashCheck(record.id, checked: !checked) } label: {
-                    FoldIcon(checked ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 13)).foregroundStyle(checked ? style.accent : style.muted)
+                    FoldIcon(checked ? "checkmark.square.fill" : "square", size: 19)
+                        .foregroundStyle(checked ? style.accent : style.muted)
                         .frame(width: 22, height: 30).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
