@@ -203,6 +203,34 @@ final class CaptureRecording {
         case ready, starting, recording, paused, finishing
     }
 
+    private let windowTarget: RecordingWindow?
+    private(set) var recordsWindow: Bool
+    enum WindowVisibility {
+        case visible, hiddenWhileRecording, hiddenWhilePaused
+
+        mutating func update(visible: Bool, paused: Bool) -> Bool {
+            guard visible != (self == .visible) else { return paused }
+            if visible {
+                let stayPaused = self == .hiddenWhilePaused
+                self = .visible
+                return stayPaused
+            }
+            self = paused ? .hiddenWhilePaused : .hiddenWhileRecording
+            return true
+        }
+
+        var hint: String? {
+            switch self {
+            case .visible: nil
+            case .hiddenWhileRecording: "窗口不可见，恢复后将继续录制"
+            case .hiddenWhilePaused: "请先恢复窗口"
+            }
+        }
+    }
+
+    private var visibility = WindowVisibility.visible
+    @ObservationIgnored private var windowMonitor: Task<Void, Never>?
+    @ObservationIgnored private var pointerMonitor: Task<Void, Never>?
     private let displayID: CGDirectDisplayID
     private let sourceRect: CGRect
     private let pixelSize: CGSize
@@ -216,6 +244,7 @@ final class CaptureRecording {
     var hasUnsavedWork: Bool { phase == .recording || phase == .paused || phase == .finishing }
     var systemAudio = true { didSet { updateRecorderAppearance() } }
     var microphone = false { didSet { updateRecorderAppearance() } }
+    var showsCursor = true { didSet { updateRecorderAppearance() } }
     var showMouseClicks = false { didSet { updateRecorderAppearance() } }
     var workspaceTheme: WorkspaceTheme = .native {
         didSet {
@@ -236,7 +265,9 @@ final class CaptureRecording {
     @ObservationIgnored private var elapsedBeforeResume: TimeInterval = 0
     @ObservationIgnored private var resumedAt: Date?
 
-    init(displayID: CGDirectDisplayID, rect: CGRect, pixelSize: CGSize, directory: URL) {
+    init(displayID: CGDirectDisplayID, rect: CGRect, pixelSize: CGSize, directory: URL, windowTarget: RecordingWindow? = nil) {
+        self.windowTarget = windowTarget
+        recordsWindow = windowTarget != nil
         self.displayID = displayID
         sourceRect = rect
         self.pixelSize = pixelSize
@@ -258,9 +289,16 @@ final class CaptureRecording {
         border.layer?.borderColor = NSColor.systemRed.withAlphaComponent(0.85).cgColor
         outline.contentView = border
         self.outline = outline
-        outline.orderFrontRegardless()
+        if !recordsWindow { outline.orderFrontRegardless() }
 
         let bar = NativeRecordingBar(frame: .zero)
+        bar.onWindowMode = { [weak self] enabled in
+            guard let self, phase == .ready, windowTarget != nil else { return }
+            recordsWindow = enabled
+            if enabled { self.outline?.orderOut(nil) } else { self.outline?.orderFrontRegardless() }
+            message = nil
+        }
+        bar.setWindowTarget(windowTarget)
         let size = bar.intrinsicContentSize
         let windowFrame = CGRect(x: frame.minX, y: frame.minY - size.height - 5, width: size.width, height: size.height)
         let panel = CapturePanel(contentRect: PinShelf.visibleFrame(windowFrame, minimumHeight: 0), styleMask: [.borderless, .nonactivatingPanel],
@@ -277,6 +315,10 @@ final class CaptureRecording {
             guard let self, phase == .ready else { return }
             microphone = value
             if !value && AVCaptureDevice.authorizationStatus(for: .audio) == .denied { message = nil }
+        }
+        bar.onShowsCursor = { [weak self] value in
+            guard let self, phase == .ready else { return }
+            showsCursor = value
         }
         bar.onShowMouseClicks = { [weak self] value in
             guard let self, phase == .ready else { return }
@@ -313,8 +355,9 @@ final class CaptureRecording {
         let clock = String(format: "%02d:%02d", seconds / 60, seconds % 60)
         guard let nativeBar, let panel else { return }
         nativeBar.update(theme: workspaceTheme, phase: phase, systemAudio: systemAudio,
-                         microphone: microphone, showMouseClicks: showMouseClicks,
-                         clock: clock, message: message ?? "")
+                         microphone: microphone, showsCursor: showsCursor, showMouseClicks: showMouseClicks,
+                         clock: clock, message: visibility.hint ?? message ?? "",
+                         recordsWindow: recordsWindow, windowUnavailable: visibility != .visible)
         let size = nativeBar.intrinsicContentSize
         guard size != panel.frame.size else { return }
         let frame = CGRect(x: panel.frame.minX, y: panel.frame.maxY - size.height, width: size.width, height: size.height)
@@ -367,20 +410,38 @@ final class CaptureRecording {
                 try Task.checkCancellation()
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 try Task.checkCancellation()
-                guard let display = content.displays.first(where: { $0.displayID == displayID }) else { throw CaptureFailure.displayUnavailable }
-                let excluded = excludedWindowNumbers
-                let filter = SCContentFilter(display: display, excludingWindows: content.windows.filter {
-                    excluded.contains(Int($0.windowID))
-                })
                 let configuration = SCStreamConfiguration()
-                configuration.sourceRect = sourceRect
-                configuration.width = max(2, Int(pixelSize.width) / 2 * 2)
-                configuration.height = max(2, Int(pixelSize.height) / 2 * 2)
+                let filter: SCContentFilter
+                let size: CGSize
+                if recordsWindow {
+                    guard let windowTarget, let window = content.windows.first(where: {
+                        $0.windowID == windowTarget.id && $0.owningApplication?.processID == windowTarget.processID
+                    }), window.isOnScreen, !window.frame.isEmpty else {
+                        throw CaptureFailure.recording("目标窗口不可用，请恢复窗口或重新选择。")
+                    }
+                    filter = SCContentFilter(desktopIndependentWindow: window)
+                    configuration.ignoreShadowsSingleWindow = true
+                    configuration.scalesToFit = true
+                    configuration.preservesAspectRatio = true
+                    let scale = CGFloat(filter.pointPixelScale)
+                    size = CGSize(width: window.frame.width * scale, height: window.frame.height * scale)
+                } else {
+                    guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                        throw CaptureFailure.displayUnavailable
+                    }
+                    let excluded = excludedWindowNumbers
+                    filter = SCContentFilter(display: display, excludingWindows: content.windows.filter {
+                        excluded.contains(Int($0.windowID))
+                    })
+                    configuration.sourceRect = sourceRect
+                    size = pixelSize
+                }
+                configuration.width = max(2, Int(size.width) / 2 * 2)
+                configuration.height = max(2, Int(size.height) / 2 * 2)
                 configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
                 configuration.queueDepth = 5
                 configuration.pixelFormat = kCVPixelFormatType_32BGRA
-                configuration.showsCursor = true
-                configuration.showMouseClicks = showMouseClicks
+                applyPointerOptions(to: configuration, hitWindow: nil)
                 configuration.capturesAudio = systemAudio
                 configuration.excludesCurrentProcessAudio = true
                 configuration.sampleRate = 48_000
@@ -407,6 +468,10 @@ final class CaptureRecording {
                 self.writer = writer
                 resumedAt = .now
                 phase = .recording
+                if recordsWindow, let windowTarget {
+                    monitor(windowTarget)
+                    if showsCursor || showMouseClicks { monitorPointer(stream, configuration: configuration) }
+                }
             } catch {
                 try? FileManager.default.removeItem(at: destination)
                 if !Task.isCancelled {
@@ -417,18 +482,74 @@ final class CaptureRecording {
         }
     }
 
+    @discardableResult
+    func applyPointerOptions(to configuration: SCStreamConfiguration, hitWindow: Int?) -> Bool {
+        let allowed = !recordsWindow || (hitWindow != nil && hitWindow == windowTarget.map { Int($0.id) })
+        let cursor = allowed && showsCursor
+        let clicks = allowed && showMouseClicks
+        guard configuration.showsCursor != cursor || configuration.showMouseClicks != clicks else { return false }
+        configuration.showsCursor = cursor
+        configuration.showMouseClicks = clicks
+        return true
+    }
+
+    private func monitorPointer(_ stream: SCStream, configuration: SCStreamConfiguration) {
+        pointerMonitor = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                // A stationary pointer can be covered when another window moves in front.
+                let hit = phase == .recording
+                    ? NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) : nil
+                if applyPointerOptions(to: configuration, hitWindow: hit) {
+                    do { try await stream.updateConfiguration(configuration) }
+                    catch {
+                        if !Task.isCancelled { interrupted(error) }
+                        return
+                    }
+                    continue
+                }
+                do { try await Task.sleep(for: .milliseconds(33)) }
+                catch { return }
+            }
+        }
+    }
+
+    private func monitor(_ target: RecordingWindow) {
+        windowMonitor = Task { [weak self] in
+            while !Task.isCancelled, self != nil {
+                do { try await Task.sleep(for: .milliseconds(400)) }
+                catch { return }
+                guard let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, target.id) as? [[String: Any]] else { continue }
+                guard let window = info.first, window[kCGWindowOwnerPID as String] as? pid_t == target.processID else {
+                    self?.finish()
+                    return
+                }
+                self?.updateWindowVisibility(window[kCGWindowIsOnscreen as String] as? Bool == true)
+            }
+        }
+    }
+
+    private func updateWindowVisibility(_ visible: Bool) {
+        guard visible != (visibility == .visible) else { return }
+        let paused = visibility.update(visible: visible, paused: phase == .paused)
+        if paused != (phase == .paused) { setPaused(paused) }
+        else { updateRecorderAppearance() }
+    }
+
     func togglePause() {
-        switch phase {
-        case .recording:
+        guard visibility == .visible, phase == .recording || phase == .paused else { return }
+        setPaused(phase == .recording)
+    }
+
+    private func setPaused(_ paused: Bool) {
+        if paused {
             elapsedBeforeResume = elapsed(at: .now)
             resumedAt = nil
             writer?.setPaused(true)
             phase = .paused
-        case .paused:
+        } else {
             resumedAt = .now
             writer?.setPaused(false)
             phase = .recording
-        default: break
         }
     }
 
@@ -437,6 +558,11 @@ final class CaptureRecording {
         elapsedBeforeResume = elapsed(at: .now)
         resumedAt = nil
         panel?.makeFirstResponder(nil)
+        pointerMonitor?.cancel()
+        pointerMonitor = nil
+        windowMonitor?.cancel()
+        windowMonitor = nil
+        visibility = .visible
         phase = .finishing
         work = Task { [self] in
             try? await stream?.stopCapture()
@@ -493,14 +619,20 @@ final class NativeRecordingBar: NSView {
     var onStart: (() -> Void)?
     var onPause: (() -> Void)?
     var onStop: (() -> Void)?
+    var onWindowMode: ((Bool) -> Void)?
     var onSystemAudio: ((Bool) -> Void)?
     var onMicrophone: ((Bool) -> Void)?
+    var onShowsCursor: ((Bool) -> Void)?
     var onShowMouseClicks: ((Bool) -> Void)?
 
+    private let mode = NSSegmentedControl(labels: ["仅此窗口", "固定区域"], trackingMode: .selectOne, target: nil, action: nil)
+    private let sourceIcon = NSImageView()
+    private let sourceName = NSTextField(labelWithString: "")
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let systemAudioToggle = NSButton(checkboxWithTitle: "系统声音", target: nil, action: nil)
     private let microphoneToggle = NSButton(checkboxWithTitle: "麦克风", target: nil, action: nil)
+    private let cursorToggle = NSButton(checkboxWithTitle: "显示指针", target: nil, action: nil)
     private let showMouseClicksToggle = NSButton(checkboxWithTitle: "显示点击", target: nil, action: nil)
     private let dot = NSView()
     private let clockLabel = NSTextField(labelWithString: "00:00")
@@ -514,12 +646,22 @@ final class NativeRecordingBar: NSView {
         [weak self] in self?.onStop?()
     }
     private var theme: WorkspaceTheme = .native
-    private let toggleTitles = ["系统声音", "麦克风", "显示点击"]
+    private let toggleTitles = ["系统声音", "麦克风", "显示指针", "显示点击"]
+    private var toggles: [NSButton] { [systemAudioToggle, microphoneToggle, cursorToggle, showMouseClicksToggle] }
 
     override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        mode.target = self
+        mode.action = #selector(changeRecordingMode)
+        mode.setAccessibilityLabel("录制范围")
+        mode.controlSize = .small
+        sourceName.font = .systemFont(ofSize: 12)
+        sourceName.lineBreakMode = .byTruncatingMiddle
+        sourceName.maximumNumberOfLines = 1
+        sourceIcon.imageScaling = .scaleProportionallyUpOrDown
+        sourceIcon.setAccessibilityElement(false)
         iconView.image = FoldIcon.image("record.circle", size: 16)
         iconView.image?.isTemplate = true
         iconView.imageScaling = .scaleProportionallyUpOrDown
@@ -536,15 +678,15 @@ final class NativeRecordingBar: NSView {
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 4
         dot.layer?.backgroundColor = NSColor(srgbRed: 0xd3 / 255, green: 0x4c / 255, blue: 0x62 / 255, alpha: 1).cgColor
-        let toggles = [systemAudioToggle, microphoneToggle, showMouseClicksToggle]
         for (index, toggle) in toggles.enumerated() {
+            addSubview(toggle)
             toggle.tag = index
             toggle.target = self
             toggle.action = #selector(toggleOption(_:))
             toggle.controlSize = .small
             toggle.setAccessibilityLabel(toggleTitles[index])
         }
-        for view in [iconView, titleLabel, systemAudioToggle, microphoneToggle, showMouseClicksToggle,
+        for view in [mode, sourceIcon, sourceName, iconView, titleLabel,
                      dot, clockLabel, cancelButton, startButton, pauseButton, stopButton, messageLabel] as [NSView] {
             addSubview(view)
         }
@@ -555,12 +697,25 @@ final class NativeRecordingBar: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    func setWindowTarget(_ target: RecordingWindow?) {
+        guard let target else { return }
+        sourceIcon.image = NSRunningApplication(processIdentifier: target.processID)?.icon
+        sourceName.stringValue = target.name
+        sourceName.toolTip = target.name
+    }
+
+    @objc private func changeRecordingMode() {
+        onWindowMode?(mode.selectedSegment == 0)
+    }
+
     func update(theme: WorkspaceTheme, phase: CaptureRecording.Phase, systemAudio: Bool, microphone: Bool,
-                showMouseClicks: Bool, clock: String, message: String) {
+                showsCursor: Bool = true, showMouseClicks: Bool, clock: String, message: String,
+                recordsWindow: Bool = false, windowUnavailable: Bool = false) {
         let themeChanged = self.theme != theme
         self.theme = theme
         systemAudioToggle.state = systemAudio ? .on : .off
         microphoneToggle.state = microphone ? .on : .off
+        cursorToggle.state = showsCursor ? .on : .off
         showMouseClicksToggle.state = showMouseClicks ? .on : .off
         clockLabel.stringValue = clock
         messageLabel.stringValue = message
@@ -568,9 +723,14 @@ final class NativeRecordingBar: NSView {
         messageLabel.isHidden = message.isEmpty
         let preparing = phase == .ready || phase == .starting
         let busy = phase == .starting || phase == .finishing
-        let toggles = [systemAudioToggle, microphoneToggle, showMouseClicksToggle]
+        mode.isHidden = !preparing || sourceName.stringValue.isEmpty
+        mode.selectedSegment = recordsWindow ? 0 : 1
+        mode.isEnabled = !busy
+        sourceName.isHidden = !recordsWindow
+        sourceIcon.isHidden = !recordsWindow || sourceIcon.image == nil
+        titleLabel.isHidden = phase == .ready
         if preparing {
-            titleLabel.stringValue = phase == .starting ? "正在启动…" : "录屏选项"
+            titleLabel.stringValue = "正在启动…"
             cancelButton.setTitle("取消")
             startButton.setTitle("开始录屏", symbol: "record.circle")
             cancelButton.isEnabled = !busy
@@ -592,7 +752,7 @@ final class NativeRecordingBar: NSView {
             let paused = phase == .paused
             pauseButton.setTitle(paused ? "继续" : "暂停", symbol: paused ? "play.fill" : "pause.fill")
             stopButton.setTitle("停止", symbol: "stop.fill")
-            pauseButton.isEnabled = !busy
+            pauseButton.isEnabled = !busy && !windowUnavailable
             stopButton.isEnabled = !busy
             for toggle in toggles { toggle.isHidden = true }
             iconView.isHidden = true
@@ -609,11 +769,11 @@ final class NativeRecordingBar: NSView {
     }
 
     private func applyTheme() {
+        sourceName.textColor = theme.nsInk
         titleLabel.textColor = theme.nsInk
         clockLabel.textColor = theme.nsInk
         messageLabel.textColor = theme.nsDanger
         iconView.contentTintColor = theme.nsAccent
-        let toggles = [systemAudioToggle, microphoneToggle, showMouseClicksToggle]
         for (index, toggle) in toggles.enumerated() {
             toggle.attributedTitle = NSAttributedString(
                 string: toggleTitles[index],
@@ -632,6 +792,7 @@ final class NativeRecordingBar: NSView {
         switch sender.tag {
         case 0: onSystemAudio?(value)
         case 1: onMicrophone?(value)
+        case 2: onShowsCursor?(value)
         default: onShowMouseClicks?(value)
         }
     }
@@ -650,7 +811,7 @@ final class NativeRecordingBar: NSView {
 
     private var leadingViews: [NSView] {
         iconView.isHidden ? [dot, titleLabel, clockLabel]
-            : [iconView, titleLabel, systemAudioToggle, microphoneToggle, showMouseClicksToggle]
+            : [iconView, titleLabel].filter { !$0.isHidden } + toggles
     }
 
     private var actions: [CaptureBarButton] {
@@ -664,11 +825,13 @@ final class NativeRecordingBar: NSView {
         return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 
+    private var sourceRowHeight: CGFloat { mode.isHidden && sourceName.isHidden ? 0 : 32 }
+
     override var intrinsicContentSize: NSSize {
         let leading = leadingViews.reduce(CGFloat(0)) { $0 + size(of: $1).width + 8 }
         let actionWidth = actions.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width }
         let width = 12 + leading + 12 + actionWidth + 8 + 10
-        var height: CGFloat = 48
+        var height: CGFloat = 48 + sourceRowHeight
         if !messageLabel.isHidden {
             let rect = CGRect(x: 0, y: 0, width: width - 24, height: 36)
             height += 5 + ceil(messageLabel.cell?.cellSize(forBounds: rect).height ?? 16)
@@ -690,6 +853,18 @@ final class NativeRecordingBar: NSView {
             button.frame = CGRect(x: right - size.width, y: 10, width: size.width, height: size.height)
             right = button.frame.minX - 8
         }
-        messageLabel.frame = CGRect(x: 12, y: 43, width: max(0, bounds.width - 24), height: max(0, bounds.height - 53))
+        var sourceX: CGFloat = 12
+        if !mode.isHidden {
+            let size = mode.fittingSize
+            mode.frame = CGRect(x: sourceX, y: floor(58 - size.height / 2), width: size.width, height: size.height)
+            sourceX = mode.frame.maxX + 12
+        }
+        if !sourceIcon.isHidden {
+            sourceIcon.frame = CGRect(x: sourceX, y: 50, width: 16, height: 16)
+            sourceX += 22
+        }
+        sourceName.frame = CGRect(x: sourceX, y: 50, width: max(0, bounds.width - sourceX - 12), height: 18)
+        messageLabel.frame = CGRect(x: 12, y: 43 + sourceRowHeight, width: max(0, bounds.width - 24),
+                                    height: max(0, bounds.height - 53 - sourceRowHeight))
     }
 }

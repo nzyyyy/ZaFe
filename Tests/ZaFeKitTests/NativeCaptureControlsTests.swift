@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import Testing
 @testable import ZaFeKit
 
@@ -178,6 +179,70 @@ struct NativeCaptureControlsTests {
         #expect(ball.frame.width == 42 && tools.allSatisfy { $0.isHidden })
     }
 
+    @Test func windowPointerEffectsFollowTheWindowUnderTheMouse() {
+        let target = RecordingWindow(id: 42, processID: 2, name: "测试窗口")
+        let recorder = CaptureRecording(displayID: 0, rect: .zero, pixelSize: .zero,
+                                        directory: FileManager.default.temporaryDirectory, windowTarget: target)
+        let config = SCStreamConfiguration()
+        for cursor in [true, false] {
+            for clicks in [true, false] {
+                recorder.showsCursor = cursor
+                recorder.showMouseClicks = clicks
+                for hit: Int? in [nil, 42, 43, 0, 42] {
+                    recorder.applyPointerOptions(to: config, hitWindow: hit)
+                    #expect(config.showsCursor == (cursor && hit == 42))
+                    #expect(config.showMouseClicks == (clicks && hit == 42))
+                    let changed = recorder.applyPointerOptions(to: config, hitWindow: hit)
+                    #expect(!changed)
+                }
+            }
+        }
+        let area = CaptureRecording(displayID: 0, rect: .zero, pixelSize: .zero,
+                                    directory: FileManager.default.temporaryDirectory)
+        area.showMouseClicks = true
+        area.applyPointerOptions(to: config, hitWindow: nil)
+        #expect(config.showsCursor && config.showMouseClicks)
+    }
+
+    @Test func restoringWindowResumesOnlyAutomaticPauses() {
+        for manuallyPaused in [false, true] {
+            var visibility = CaptureRecording.WindowVisibility.visible
+            let paused = visibility.update(visible: false, paused: manuallyPaused)
+            #expect(paused && visibility.hint != nil)
+            let stillPaused = visibility.update(visible: false, paused: paused)
+            #expect(stillPaused)
+            let restored = visibility.update(visible: true, paused: stillPaused)
+            #expect(restored == manuallyPaused)
+            #expect(visibility.hint == nil)
+        }
+    }
+
+    @Test func windowRecordingDefaultsToWindowAndCanSwitchBackToArea() throws {
+        let frame = CGRect(x: -20_000, y: -19_800, width: 200, height: 100)
+        let target = RecordingWindow(id: 42, processID: ProcessInfo.processInfo.processIdentifier, name: "应用 · 标题")
+        let recorder = CaptureRecording(displayID: 0, rect: frame, pixelSize: frame.size,
+                                        directory: FileManager.default.temporaryDirectory, windowTarget: target)
+        recorder.show(near: frame)
+        defer { recorder.cancel() }
+        let bar = try #require(recorder.panel?.contentView as? NativeRecordingBar)
+        let mode = try #require(bar.subviews.compactMap { $0 as? NSSegmentedControl }.first)
+        let name = try #require(bar.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == target.name })
+        bar.layoutSubtreeIfNeeded()
+        #expect(recorder.recordsWindow && mode.selectedSegment == 0 && !mode.isHidden)
+        #expect(!name.isHidden && name.frame.minX > mode.frame.maxX && bar.bounds.contains(name.frame))
+        mode.selectedSegment = 1
+        mode.sendAction(mode.action, to: mode.target)
+        #expect(!recorder.recordsWindow && name.isHidden)
+        mode.selectedSegment = 0
+        mode.sendAction(mode.action, to: mode.target)
+        #expect(recorder.recordsWindow && !name.isHidden)
+        bar.update(theme: .native, phase: .paused, systemAudio: true, microphone: false, showMouseClicks: false,
+                   clock: "00:05", message: "请先恢复窗口", recordsWindow: true, windowUnavailable: true)
+        #expect(mode.isHidden && !name.isHidden)
+        let resume = try #require(bar.subviews.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "继续" })
+        #expect(!resume.isEnabled)
+    }
+
     @Test func nativeRecordingBarDrivesRecorderAndCancelsOnce() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -214,6 +279,16 @@ struct NativeCaptureControlsTests {
         systemAudio.state = .off
         systemAudio.sendAction(systemAudio.action, to: systemAudio.target)
         #expect(!recorder.systemAudio)
+        let cursor = try #require(bar.subviews.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "显示指针" })
+        let clicks = try #require(bar.subviews.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "显示点击" })
+        #expect(cursor.state == .on && clicks.state == .off)
+        #expect(cursor.frame.maxX < clicks.frame.minX)
+        cursor.state = .off
+        cursor.sendAction(cursor.action, to: cursor.target)
+        #expect(!recorder.showsCursor && !recorder.showMouseClicks)
+        clicks.state = .on
+        clicks.sendAction(clicks.action, to: clicks.target)
+        #expect(!recorder.showsCursor && recorder.showMouseClicks && cursor.state == .off)
         #expect(recorder.phase == .ready)
         let cancel = try #require(descendants(bar).compactMap { $0 as? NSButton }
             .first { $0.accessibilityLabel() == "取消" })

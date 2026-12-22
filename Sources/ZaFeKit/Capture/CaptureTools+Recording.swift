@@ -47,7 +47,7 @@ extension CaptureTools {
         guard recorder == nil, let rect = selection.sourceRect, let pixels = selection.pixelSize else { return }
         let frame = host.convertToScreen(selection.convert(rect, to: nil))
         let recorder = CaptureRecording(displayID: selection.displayID, rect: rect, pixelSize: pixels,
-                                        directory: recordingDirectory)
+                                        directory: recordingDirectory, windowTarget: selection.recordingWindow)
         recorder.workspaceTheme = store.settings.workspaceTheme
         recorder.canceled = { [weak self] in
             self?.recorder = nil

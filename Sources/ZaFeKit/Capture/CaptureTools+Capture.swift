@@ -40,7 +40,16 @@ extension CaptureTools {
                     layer == NSWindow.Level.popUpMenu.rawValue ||
                     (processID == ProcessInfo.processInfo.processIdentifier && layer == NSWindow.Level.floating.rawValue)
             else { return nil }
-            return CaptureWindow(processID: processID, frame: rect, isMenuBar: isMenuBar)
+            var target = CaptureWindow(processID: processID, frame: rect, isMenuBar: isMenuBar)
+            if (layer == NSWindow.Level.normal.rawValue || layer == NSWindow.Level.floating.rawValue),
+               let number = window[kCGWindowNumber as String] as? NSNumber,
+               let id = CGWindowID(exactly: number), id != kCGNullWindowID {
+                let app = window[kCGWindowOwnerName as String] as? String ?? "窗口"
+                let title = window[kCGWindowName as String] as? String ?? ""
+                let name = title.isEmpty || title == app ? app : "\(app) · \(title)"
+                target.recordingWindow = RecordingWindow(id: id, processID: processID, name: name)
+            }
+            return target
         }
     }
 }

@@ -4,6 +4,9 @@ import AppKit
 final class CaptureCanvas: NSView, NSTextViewDelegate {
     let document: MarkupDocument
     let directEditing: Bool
+    var fullScreenOutline: NSColor? {
+        didSet { needsDisplay = true }
+    }
     var tool: MarkupTool? {
         didSet {
             if tool != oldValue {
@@ -190,6 +193,10 @@ final class CaptureCanvas: NSView, NSTextViewDelegate {
         }
         if textEdit == nil, let selectedMark, marks.indices.contains(selectedMark) {
             drawHandles(for: CaptureMarkLayout(marks[selectedMark], in: bounds))
+        }
+        if let fullScreenOutline {
+            fullScreenOutline.setFill()
+            bounds.frame(withWidth: 3)
         }
     }
 

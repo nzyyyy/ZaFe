@@ -39,10 +39,17 @@ enum CaptureCommand {
     case copy, save, pin, ocr, favorite, record, fullScreen
 }
 
+struct RecordingWindow: Sendable {
+    let id: CGWindowID
+    let processID: pid_t
+    let name: String
+}
+
 struct CaptureWindow: Sendable {
     let processID: pid_t
     let frame: CGRect
     var isMenuBar = false
+    var recordingWindow: RecordingWindow?
 }
 
 @MainActor
@@ -106,6 +113,14 @@ final class CaptureSelection: NSView {
     private let windowRects: [CaptureWindow]
     private var geometry: CaptureGeometry?
     private var hover: CGRect?
+    private var hoveredWindow: CaptureWindow?
+    private(set) var recordingWindow: RecordingWindow?
+
+    private var hoveredRecordingWindow: RecordingWindow? {
+        guard let hoveredWindow, !hoveredWindow.isMenuBar,
+              hover == hoveredWindow.frame.offsetBy(dx: -globalFrame.minX, dy: -globalFrame.minY) else { return nil }
+        return hoveredWindow.recordingWindow
+    }
     private var elementRects: [CGRect] = []
     private var elementIndex = 0
     private let smartSelectionEnabled: Bool
@@ -115,7 +130,9 @@ final class CaptureSelection: NSView {
     private var dragStart: CGPoint?
     private var dragRect: CGRect?
     private var selectionDrag: (rect: CGRect, edges: CGPoint)?
-    private var selection: CGRect?
+    private var selection: CGRect? {
+        didSet { updateCanvasOutline() }
+    }
     private var pendingSelection: CGRect?
     private var copyAfterSnapshot = false
     private var tracking: NSTrackingArea?
@@ -124,7 +141,17 @@ final class CaptureSelection: NSView {
     }
     private var toolbar: CaptureToolbar?
     var workspaceTheme: WorkspaceTheme = .native {
-        didSet { toolbar?.workspaceTheme = workspaceTheme; needsDisplay = true }
+        didSet {
+            toolbar?.workspaceTheme = workspaceTheme
+            updateCanvasOutline()
+            needsDisplay = true
+        }
+    }
+
+    private var outlineColor: NSColor { workspaceTheme.palette?.accent ?? .controlAccentColor }
+
+    private func updateCanvasOutline() {
+        canvas?.fullScreenOutline = selection == bounds ? outlineColor : nil
     }
     private let captureDate = Date()
     var isCurrentDisplay = false { didSet { needsDisplay = true } }
@@ -190,7 +217,7 @@ final class CaptureSelection: NSView {
         geometry = CaptureGeometry(size: bounds.size, pixelWidth: image.width, pixelHeight: image.height)
         if let pendingSelection {
             self.pendingSelection = nil
-            select(pendingSelection)
+            select(pendingSelection, windowTarget: recordingWindow)
             if copyAfterSnapshot, isSelected { onCommand?(.copy) }
             copyAfterSnapshot = false
         }
@@ -229,8 +256,7 @@ final class CaptureSelection: NSView {
         mask.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.37).setFill()
         mask.fill()
-        if let active {
-            let outlineColor = workspaceTheme.palette?.accent ?? .controlAccentColor
+        if let active, selection != bounds {
             outlineColor.setStroke()
             let lineWidth: CGFloat = 3
             let frame = active.insetBy(dx: -0.5, dy: -0.5)
@@ -274,6 +300,7 @@ final class CaptureSelection: NSView {
         guard selection == nil else { return }
         hitTestTask?.cancel()
         hover = nil
+        hoveredWindow = nil
         elementRects = []
         needsDisplay = true
     }
@@ -282,6 +309,7 @@ final class CaptureSelection: NSView {
         hitTestTask?.cancel()
         let global = CGPoint(x: point.x + globalFrame.minX, y: point.y + globalFrame.minY)
         let window = windowRects.first { $0.frame.contains(global) }
+        hoveredWindow = window
         hover = window.map { localRect($0.frame) } ?? bounds
         elementRects = []
         elementIndex = 0
@@ -353,9 +381,10 @@ final class CaptureSelection: NSView {
             return
         }
         dragStart = nil
+        let target = dragRect == nil ? hoveredRecordingWindow : nil
         let rect = dragRect ?? hover
         dragRect = nil
-        if let rect { select(rect) }
+        if let rect { select(rect, windowTarget: target) }
         else { updateHover(at: location(event)) }
     }
 
@@ -374,7 +403,7 @@ final class CaptureSelection: NSView {
             toolbar?.closeOptions()
             toolbar?.isHidden.toggle()
         case 36, 76:
-            if selection == nil, pendingSelection == nil, let hover { select(hover) }
+            if selection == nil, pendingSelection == nil, let hover { select(hover, windowTarget: hoveredRecordingWindow) }
             if selection != nil { onCommand?(.copy) }
             else if pendingSelection != nil { copyAfterSnapshot = true }
         default:
@@ -404,15 +433,20 @@ final class CaptureSelection: NSView {
         return true
     }
 
-    func select(_ rect: CGRect) {
-        guard selection != rect else { return }
+    func select(_ rect: CGRect, windowTarget: RecordingWindow? = nil) {
+        guard selection != rect else {
+            if rect == bounds { recordingWindow = windowTarget }
+            return
+        }
         guard let snapshot, let geometry else {
+            recordingWindow = windowTarget
             pendingSelection = rect
             needsDisplay = true
             return
         }
         let pixels = geometry.pixels(for: rect)
         guard pixels.width >= 1, pixels.height >= 1, let image = snapshot.cropping(to: pixels) else { return }
+        recordingWindow = windowTarget
         if let canvas, let selection {
             canvas.updateCrop(image, from: selection, to: rect)
             self.selection = rect

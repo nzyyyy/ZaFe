@@ -8,6 +8,31 @@ import Vision
 
 @Suite(.serialized)
 struct CaptureSelectionTests {
+    @Test @MainActor func fullScreenOutlineOnlyAppearsInPreview() throws {
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame,
+                                         snapshot: try CaptureTestSupport.image(width: 200, height: 100), windowRects: [])
+        selection.select(frame)
+        let canvas = try #require(selection.canvas)
+        #expect(canvas.fullScreenOutline != nil)
+        let preview = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 200, pixelsHigh: 100,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: preview)
+        canvas.draw(frame)
+        let output = try canvas.document.renderedImage()
+        for (x, y) in [(1, 50), (198, 50), (100, 1), (100, 98)] {
+            let color = try #require(preview.colorAt(x: x, y: y))
+            #expect(min(color.redComponent, color.greenComponent, color.blueComponent) < 0.99)
+            let pixel = try #require(output.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+            #expect(try CaptureTestSupport.averageRGB(pixel) == [255, 255, 255])
+        }
+        selection.select(frame.insetBy(dx: 10, dy: 10))
+        #expect(canvas.fullScreenOutline == nil)
+    }
+
     @Test @MainActor func screenshotReservesPlainEscapeAndPassesSystemEscapeShortcutThrough() throws {
         let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: CGRect(x: 0, y: 0, width: 100, height: 60),
                                          snapshot: try CaptureTestSupport.image(width: 100, height: 60), windowRects: [])
@@ -55,7 +80,11 @@ struct CaptureSelectionTests {
             selection.mouseUp(with: try mouse(.leftMouseUp, to))
         }
 
-        let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame, windowRects: [])
+        let origin = CGDisplayBounds(CGMainDisplayID()).origin
+        let window = CaptureWindow(processID: 2, frame: CGRect(x: origin.x + 20, y: origin.y + 15, width: 50, height: 25),
+                                   recordingWindow: RecordingWindow(id: 42, processID: 2, name: "测试"))
+        let selection = CaptureSelection(displayID: CGMainDisplayID(), frame: frame, windowRects: [window],
+                                         smartSelectionEnabled: false)
         #expect(!selection.showsEntryHint)
         selection.isCurrentDisplay = true
         #expect(selection.showsEntryHint)
@@ -76,6 +105,7 @@ struct CaptureSelectionTests {
         #expect(!selection.showsEntryHint)
         #expect(selection.sourceRect == CGRect(x: 20, y: 15, width: 50, height: 25))
         #expect(selection.pixelSize == CGSize(width: 100, height: 50))
+        #expect(selection.recordingWindow == nil)
         #expect(copies == 1)
 
         let cancelled = CaptureSelection(displayID: CGMainDisplayID(), frame: frame, windowRects: [])
@@ -150,7 +180,8 @@ struct CaptureSelectionTests {
         let pid = ProcessInfo.processInfo.processIdentifier
         func window(_ level: NSWindow.Level, alpha: Double = 1) -> [String: Any] {
             [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: level.rawValue,
-             kCGWindowAlpha as String: alpha,
+             kCGWindowAlpha as String: alpha, kCGWindowNumber as String: 42,
+             kCGWindowName as String: "标题", kCGWindowOwnerName as String: "应用",
              kCGWindowBounds as String: CGRect(x: 5, y: 5, width: 200 + CGFloat(level.rawValue), height: 90).dictionaryRepresentation]
         }
         let targets = CaptureTools.selectionWindows(from: [
@@ -158,6 +189,9 @@ struct CaptureSelectionTests {
         ])
         #expect(targets.map { $0.frame.width } == [NSWindow.Level.popUpMenu, .floating, .normal].map { 200 + CGFloat($0.rawValue) })
         #expect(targets.allSatisfy { $0.processID == pid })
+        #expect(targets.first?.recordingWindow == nil)
+        #expect(targets.last?.recordingWindow?.id == 42)
+        #expect(targets.last?.recordingWindow?.name == "应用 · 标题")
     }
 
     @Test @MainActor func screenshotPreselectsWindowsMenuBarAndDesktopWithSmartSelectionOff() throws {
@@ -168,7 +202,8 @@ struct CaptureSelectionTests {
         let window = CGRect(x: 140, y: 50, width: 720, height: 550)
         let targets = [
             CaptureWindow(processID: 1, frame: menu.offsetBy(dx: origin.x, dy: origin.y), isMenuBar: true),
-            CaptureWindow(processID: 2, frame: window.offsetBy(dx: origin.x, dy: origin.y)),
+            CaptureWindow(processID: 2, frame: window.offsetBy(dx: origin.x, dy: origin.y),
+                          recordingWindow: RecordingWindow(id: 42, processID: 2, name: "测试窗口")),
         ]
         let image = try CaptureTestSupport.image(width: 1000, height: 700)
         let tab = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -190,6 +225,9 @@ struct CaptureSelectionTests {
             selection.mouseDown(with: down)
             selection.mouseUp(with: up)
             #expect(selection.sourceRect == expected)
+            #expect(selection.recordingWindow?.id == (expected == window ? 42 : nil))
+            selection.select(expected.insetBy(dx: 5, dy: 5))
+            #expect(selection.recordingWindow == nil)
             let quickRegion = try #require(selection.canvas?.quickRegion)
             #expect(quickRegion(.zero) == nil)
         }
