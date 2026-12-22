@@ -93,6 +93,14 @@ struct NativeTranslationEvidence {
         for theme in WorkspaceTheme.allCases {
             try await capture(theme: theme, label: "dictionary")
         }
+        if full {
+            translation.translate(.builtIn(.apple))
+            let job = try #require(model.run(for: .builtIn(.apple))?.job)
+            model.complete(job, output: TranslationOutput(text: "苹果"))
+            for theme in WorkspaceTheme.allCases {
+                try await capture(theme: theme, label: "comparison")
+            }
+        }
 
         // Clipboard hint and empty engine state.
         env.pasteboard.clearContents()

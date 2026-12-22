@@ -521,10 +521,16 @@ struct NativeTranslationPanel: View {
             .padding(22)
             .frame(minHeight: 140)
         } else {
+            let expanded = Set(model.runs.filter { translation.isExpanded($0) }.map(\.id))
             VStack(spacing: 0) {
-                ForEach(entries) { entry in
-                    WorkspaceDivider()
-                    NativeTranslationEngineRow(translation: translation, entry: entry, style: style)
+                ForEach(entries.enumerated(), id: \.element.id) { index, entry in
+                    let isCard = expanded.contains(entry.id)
+                    if !isCard && (index == 0 || !expanded.contains(entries[index - 1].id)) {
+                        WorkspaceDivider()
+                    } else if index > 0 {
+                        Color.clear.frame(height: 8)
+                    }
+                    NativeTranslationEngineRow(translation: translation, entry: entry, style: style, expanded: isCard)
                 }
             }
         }
@@ -535,12 +541,12 @@ private struct NativeTranslationEngineRow: View {
     let translation: TranslationController
     let entry: TranslationEnginePreference
     let style: WorkspacePanelStyle
+    let expanded: Bool
     @State private var hovered = false
 
     private var theme: WorkspaceTheme { translation.settings.workspaceTheme }
     private var model: TranslationModel { translation.model }
     private var run: TranslationRun? { model.run(for: entry.id) }
-    private var expanded: Bool { run.map(translation.isExpanded) == true }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var available: Bool { translation.settings.isTranslationEngineAvailable(entry) }
@@ -553,6 +559,7 @@ private struct NativeTranslationEngineRow: View {
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: expanded ? 11 : 7)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Button {
@@ -563,7 +570,7 @@ private struct NativeTranslationEngineRow: View {
                             .foregroundStyle(expanded ? style.accent : style.ink).lineLimit(2)
                         Spacer(minLength: 0)
                     }
-                    .padding(.leading, 9)
+                    .padding(.leading, 10)
                     .frame(minHeight: 40)
                     .contentShape(Rectangle())
                 }
@@ -581,12 +588,17 @@ private struct NativeTranslationEngineRow: View {
                     translation.toggleEngine(entry)
                 }
             }
-            .background(hovered ? style.control : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .padding(.trailing, 2)
+            .background(expanded ? style.accent.opacity(hovered ? 0.09 : 0.055) : (hovered ? style.control : .clear))
             .onHover { hovered = $0 }
-            if expanded, let run {
+            if expanded, let run, run.output != nil || run.failure != nil {
                 result(run)
                     .transition(reduceMotion ? .identity : .offset(y: -8).combined(with: .opacity))
             }
+        }
+        .clipShape(shape)
+        .overlay {
+            if expanded { shape.strokeBorder(style.line, lineWidth: 1).allowsHitTesting(false) }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
     }
@@ -623,37 +635,33 @@ private struct NativeTranslationEngineRow: View {
     }
 
     @ViewBuilder private func result(_ run: TranslationRun) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
             if let message = run.failure {
                 Text(message)
                     .font(.system(size: 13))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                    .padding(.bottom, 8)
             }
             if let output = run.output {
                 if let dictionary = output.dictionary {
                     dictionaryView(dictionary)
-                        .padding(.bottom, 8)
                 } else {
                     Text(output.text)
                         .font(.system(size: 16)).lineSpacing(6)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                        .padding(.bottom, 8)
                 }
                 if let copyError = model.copyErrors[entry.id] {
                     Text(copyError)
                         .font(.system(size: 11))
                         .foregroundStyle(style.muted)
-                        .padding(.top, 6)
-                        .padding(.bottom, 8)
                         .accessibilityAddTraits(.updatesFrequently)
                 }
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 10)
+        .padding(.top, 9)
+        .padding(.bottom, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -663,18 +671,17 @@ private struct NativeTranslationEngineRow: View {
                 dictionaryHeader(dictionary, stacked: false).fixedSize(horizontal: true, vertical: false)
                 dictionaryHeader(dictionary, stacked: true)
             }
-            ForEach(Array(dictionary.definitions.enumerated()), id: \.offset) { _, definition in
+            ForEach(dictionary.definitions.enumerated(), id: \.offset) { index, definition in
                 Text(definition)
                     .font(.system(size: 13))
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                    .padding(.top, index == 0 ? 4 : 0)
             }
-            ForEach(Array(dictionary.forms.enumerated()), id: \.offset) { _, item in
+            ForEach((dictionary.forms + dictionary.phrases).enumerated(), id: \.offset) { index, item in
                 dictionaryDetail(item)
-            }
-            ForEach(Array(dictionary.phrases.enumerated()), id: \.offset) { _, item in
-                dictionaryDetail(item)
+                    .padding(.top, index == 0 ? 4 : 0)
             }
         }
     }
