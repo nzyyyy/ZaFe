@@ -187,6 +187,69 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         panel.setTargeted(false)
     }
 
+    private func addShortcut(_ action: HotKeyAction, to menu: NSMenu) {
+        let selector = HotKeyAction.translationActions.contains(action)
+            ? #selector(translationCommand(_:)) : #selector(captureCommand(_:))
+        let item = menu.addItem(withTitle: action.title, action: selector, keyEquivalent: "")
+        item.tag = Int(action.rawValue)
+        item.target = self
+    }
+
+    func withStatusMenu<Result>(in menu: NSMenu, pins: PinShelf, perform: (NSMenu) throws -> Result) rethrows -> Result {
+        // Keep the application menu attached while AppKit tracks the context menu.
+        let original = menu.items
+        menu.removeAllItems()
+        defer {
+            menu.removeAllItems()
+            for item in original { menu.addItem(item) }
+        }
+        populateStatusMenu(menu, pins: pins)
+        return try perform(menu)
+    }
+
+    private func populateStatusMenu(_ menu: NSMenu, pins: PinShelf) {
+        func add(_ title: String, _ selector: Selector, key: String = "", to parent: NSMenu? = nil) {
+            (parent ?? menu).addItem(withTitle: title, action: selector, keyEquivalent: key).target = self
+        }
+        func attach(_ submenu: NSMenu) {
+            guard submenu.numberOfItems > 0 else { return }
+            menu.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
+        }
+
+        add("打开管理窗口", #selector(showManager), key: "0")
+        add("新建桌面便签", #selector(newDesktopNote))
+        menu.addItem(.separator())
+        addShortcut(.screenshot, to: menu)
+        addShortcut(.pinClipboard, to: menu)
+
+        let management = NSMenu(title: "贴图管理")
+        if pins.canRestoreLast { addShortcut(.restorePin, to: management) }
+        let tile = pins.canTileMultiple
+        let restore = pins.canRestoreLayout
+        if tile || restore {
+            if management.numberOfItems > 0 { management.addItem(.separator()) }
+            if tile { add("平铺贴图", #selector(tilePins), to: management) }
+            if restore { add("恢复上次排列", #selector(restorePinLayout), to: management) }
+        }
+        let visibility = pins.pinVisibility
+        let passThrough = pins.hasPassThrough
+        if visibility.hidden || visibility.visible || passThrough {
+            if management.numberOfItems > 0 { management.addItem(.separator()) }
+            if visibility.hidden { add("显示全部贴图", #selector(showPins), to: management) }
+            if visibility.visible { add("隐藏全部贴图", #selector(hidePins), to: management) }
+            if passThrough { add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough), to: management) }
+        }
+        attach(management)
+        add("窗口画中画…", #selector(chooseWindowPin))
+        if pins.hasMinimizedPreview { add("恢复画中画", #selector(restorePreview)) }
+        let translation = NSMenu(title: "翻译")
+        for action in HotKeyAction.translationActions { addShortcut(action, to: translation) }
+        attach(translation)
+        menu.addItem(.separator())
+        add("设置…", #selector(showSettings), key: ",")
+        add("退出 ZaFe", #selector(quit), key: "q")
+    }
+
     private func installMenu() {
         let menu = NSMenu()
         let app = NSMenu()
@@ -199,11 +262,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("新建桌面便签", #selector(newDesktopNote))
         add("添加文件…", #selector(addFiles), key: "o")
         app.addItem(.separator())
-        for action in HotKeyAction.captureActions {
-            let item = app.addItem(withTitle: action.title, action: #selector(captureCommand(_:)), keyEquivalent: "")
-            item.tag = Int(action.rawValue)
-            item.target = self
-        }
+        for action in HotKeyAction.captureActions { addShortcut(action, to: app) }
         add("窗口画中画…", #selector(chooseWindowPin))
         add("恢复画中画", #selector(restorePreview))
         add("桌面悬浮球", #selector(toggleDesktopFloatingBall))
@@ -214,11 +273,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("解除所有贴图的鼠标穿透", #selector(disablePinPassThrough))
         app.addItem(.separator())
         app.addItem(.sectionHeader(title: "翻译"))
-        for action in HotKeyAction.translationActions {
-            let item = app.addItem(withTitle: action.title, action: #selector(translationCommand(_:)), keyEquivalent: "")
-            item.tag = Int(action.rawValue)
-            item.target = self
-        }
+        for action in HotKeyAction.translationActions { addShortcut(action, to: app) }
         app.addItem(.separator())
         let dockMenu = NSMenu(title: "Dock 图标")
         for mode in DockMode.allCases {
@@ -266,8 +321,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc private func statusClicked() {
-        if NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem?.button,
-           let menu = NSApp.mainMenu?.items.first?.submenu {
+        if let event = NSApp.currentEvent, event.type == .rightMouseUp, let button = statusItem?.button,
+           let pins = controller?.captureTools.pins, let menu = NSApp.mainMenu?.items.first?.submenu {
             statusMenuState = .tracking
             statusMenuSource = NSWorkspace.shared.frontmostApplication
             controller?.captureTools.trackingMenu = menu
@@ -279,7 +334,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 if statusMenuState == .openSettings { enqueueSettings() }
                 statusMenuState = .idle
             }
-            NSMenu.popUpContextMenu(menu, with: NSApp.currentEvent!, for: button)
+            withStatusMenu(in: menu, pins: pins) { attachedMenu in
+                NSMenu.popUpContextMenu(attachedMenu, with: event, for: button)
+            }
         } else { controller?.toggleQuickPanel() }
     }
     @objc private func chooseWindowPin() {

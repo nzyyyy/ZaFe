@@ -169,7 +169,11 @@ final class PinShelf: NSObject, NSWindowDelegate {
     }
     private var previousLayout: [UUID: Position] = [:]
     private var peek: [UUID: Position]?
-    var canRestoreLayout: Bool { !previousLayout.isEmpty }
+    private func canRestorePosition(_ id: UUID) -> Bool {
+        guard let panel = windows[id] else { return false }
+        return !panel.locked && !panel.busy
+    }
+    var canRestoreLayout: Bool { drag.id == nil && previousLayout.keys.contains { canRestorePosition($0) } }
 
     private func snapshot() -> [UUID: Position] {
         var result: [UUID: Position] = [:]
@@ -195,16 +199,38 @@ final class PinShelf: NSObject, NSWindowDelegate {
         return result
     }
 
+    var canRestoreLast: Bool { records.contains { $0.closedAt != nil } }
+    var hasPassThrough: Bool { windows.values.contains { $0.passesMouse } }
+
+    var pinVisibility: (visible: Bool, hidden: Bool) {
+        var visible = false
+        var hidden = false
+        for (id, panel) in windows where panel.preview == nil {
+            let shown: Bool
+            if let saved = peek?[id] {
+                shown = saved.visible || saved.tabVisible
+            } else {
+                shown = panel.isVisible || tabs[id]?.isVisible == true
+            }
+            if shown { visible = true } else { hidden = true }
+        }
+        return (visible, hidden)
+    }
+
+    private func canTile(_ id: UUID) -> Bool {
+        guard let panel = windows[id], panel.preview == nil, !panel.locked, !panel.busy else { return false }
+        guard let tab = tabs[id] else { return true }
+        return !members(of: tab).contains { windows[$0]?.locked == true || windows[$0]?.busy == true }
+    }
+
+    var canTileMultiple: Bool {
+        drag.id == nil && windows.keys.lazy.filter { self.canTile($0) }.prefix(2).count == 2
+    }
+
     func tile() {
         endPeek()
         guard drag.id == nil else { return }
-        let targets = snapshot().filter { id, _ in
-            guard let panel = windows[id], !panel.locked, !panel.busy else { return false }
-            if let tab = tabs[id] {
-                return !members(of: tab).contains { windows[$0]?.locked == true || windows[$0]?.busy == true }
-            }
-            return true
-        }
+        let targets = snapshot().filter { canTile($0.key) }
         guard !targets.isEmpty else { return }
         let grid = grid(for: Set(targets.keys))
         guard grid.count == targets.count else {
@@ -227,7 +253,7 @@ final class PinShelf: NSObject, NSWindowDelegate {
     func restoreLayout() {
         endPeek()
         guard drag.id == nil else { return }
-        let saved = previousLayout.filter { windows[$0.key]?.locked == false && windows[$0.key]?.busy == false }
+        let saved = previousLayout.filter { canRestorePosition($0.key) }
         for id in saved.keys { previousLayout[id] = nil }
         applyLayout(saved)
     }

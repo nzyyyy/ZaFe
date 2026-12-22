@@ -42,12 +42,21 @@ struct WindowPinTests {
         // Drive delegate notifications without sending the test runner to the system Dock.
         shelf.windowWillMiniaturize(Notification(name: NSWindow.willMiniaturizeNotification, object: panel))
         #expect(shelf.hasMinimizedPreview)
+        let delegate = AppDelegate()
+        let app = NSMenu()
+        delegate.withStatusMenu(in: app, pins: shelf) { menu in
+            #expect(menu.item(withTitle: "恢复画中画") != nil)
+            #expect(menu.item(withTitle: "贴图管理") == nil)
+        }
         let still = try #require((panel.dockTile.contentView as? NSImageView)?.image)
         #expect(still.size == CGSize(width: 256, height: 160))
         preview.receive(.complete, buffer: buffer)
         #expect((panel.dockTile.contentView as? NSImageView)?.image === still)
         shelf.windowDidDeminiaturize(Notification(name: NSWindow.didDeminiaturizeNotification, object: panel))
         #expect(!shelf.hasMinimizedPreview)
+        delegate.withStatusMenu(in: app, pins: shelf) { menu in
+            #expect(menu.item(withTitle: "恢复画中画") == nil)
+        }
         #expect(panel.dockTile.contentView == nil)
         #expect(dockChanges == 2)
         #expect(!shelf.restoreMinimizedPreview())

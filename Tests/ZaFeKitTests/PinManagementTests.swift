@@ -23,6 +23,66 @@ struct PinManagementTests {
         return (frame, edge.snapped(frame, in: area))
     }
 
+    @Test func statusMenuShowsOnlyAvailablePinActions() throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let shelf = PinShelf(directory: directory)
+        defer { shelf.stop() }
+        let delegate = AppDelegate()
+        let root = NSMenu()
+        let app = NSMenu()
+        root.addItem(withTitle: "ZaFe", action: nil, keyEquivalent: "").submenu = app
+        let note = app.addItem(withTitle: "新建便签", action: nil, keyEquivalent: "n")
+        let files = app.addItem(withTitle: "添加文件…", action: nil, keyEquivalent: "o")
+        try delegate.withStatusMenu(in: app, pins: shelf) { menu in
+            #expect(menu === root.items.first?.submenu)
+            #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == [
+                "打开管理窗口", "新建桌面便签", "开始截图", "贴剪贴板", "窗口画中画…", "翻译", "设置…", "退出 ZaFe"
+            ])
+            #expect(menu.items.filter(\.isSeparatorItem).count == 2)
+            let translations = try #require(menu.item(withTitle: "翻译")?.submenu)
+            #expect(translations.items.map(\.title) == HotKeyAction.translationActions.map(\.title))
+            for item in translations.items {
+                #expect(item.target === delegate && item.action != nil)
+                #expect(HotKeyAction(rawValue: UInt32(item.tag))?.title == item.title)
+            }
+        }
+        #expect(app.items == [note, files])
+        #expect(app.items.map(\.keyEquivalent) == ["n", "o"])
+        func actions() -> [String] {
+            delegate.withStatusMenu(in: app, pins: shelf) { menu in
+                let submenu = menu.item(withTitle: "贴图管理")?.submenu
+                return submenu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
+            }
+        }
+        let frame = CGRect(x: 120, y: 120, width: 300, height: 200)
+        let first = try panel(shelf, frame: frame)
+        #expect(actions() == ["隐藏全部贴图"])
+        shelf.setPinsVisible(false)
+        #expect(actions() == ["显示全部贴图"])
+        shelf.beginPeek()
+        #expect(actions() == ["显示全部贴图"])
+        shelf.endPeek()
+        let second = try panel(shelf, frame: frame)
+        #expect(actions() == ["平铺贴图", "-", "显示全部贴图", "隐藏全部贴图"])
+        shelf.tile()
+        #expect(actions() == ["平铺贴图", "恢复上次排列", "-", "隐藏全部贴图"])
+        shelf.restoreLayout()
+        let context = try #require(second.contentView?.menu)
+        context.delegate?.menuNeedsUpdate?(context)
+        for title in ["锁定", "开启鼠标穿透"] {
+            let item = try #require(context.item(withTitle: title))
+            context.performActionForItem(at: context.index(of: item))
+        }
+        #expect(actions() == ["显示全部贴图", "隐藏全部贴图", "解除所有贴图的鼠标穿透"])
+        shelf.disablePassThrough()
+        second.close()
+        #expect(actions() == ["恢复最近贴图", "-", "显示全部贴图"])
+        first.close()
+        #expect(actions() == ["恢复最近贴图"])
+    }
+
     @Test func stackWheelTileUndoPeekAndReopen() throws {
         let (frame, docked) = try positions()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -63,6 +123,7 @@ struct PinManagementTests {
         #expect(first.isVisible && !second.isVisible)
         tab.sendEvent(wheel)
         #expect(tab.selected == ids[0])
+        #expect(shelf.pinVisibility.visible && !shelf.pinVisibility.hidden)
         shelf.tile()
         #expect(shelf.canRestoreLayout && shelf.tabs.isEmpty)
         #expect(first.isVisible && second.isVisible && !first.frame.intersects(second.frame))
