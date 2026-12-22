@@ -6,6 +6,13 @@ import Testing
 
 @MainActor
 struct NativeLibraryTests {
+    @Test func listResizePreservesBothPanes() {
+        #expect(NativeLibraryView.listWidth(120, available: 886) == 285)
+        #expect(NativeLibraryView.listWidth(410, available: 886) == 410)
+        #expect(NativeLibraryView.listWidth(700, available: 886) == 462)
+        #expect(NativeLibraryView.listWidth(410, available: 709) == 285)
+    }
+
     // Only dispatch to the fixture window. Coordinates are in points at the fixed test sizes below.
     private func click(_ window: NSWindow, x: CGFloat, y: CGFloat) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -63,6 +70,34 @@ struct NativeLibraryTests {
         field.selectText(nil)
         try await Task.sleep(for: .milliseconds(50))
         #expect(field.currentEditor() != nil)
+    }
+
+    @Test func imageDetailToolbarReceivesMouseEvents() async throws {
+        let env = try TestEnvironment()
+        defer { env.cleanUp() }
+        let image = try #require(try env.seedNativeBaseline().first { $0.kind == .image })
+        env.controller.showManager()
+        let host = try #require(env.controller.windows.libraryHost as? NativeLibraryController)
+        let window = host.window
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        host.select(image.id)
+        let content = try #require(window.contentView)
+        let frame = try #require(content.superview)
+        for visible in [true, false] {
+            env.controller.setSidebarVisible(visible)
+            try await Task.sleep(for: .milliseconds(200))
+            let right = content.bounds.width
+            let y = content.bounds.height - 33
+            // The image scroll view used to intercept all four button centers.
+            let preview = try #require(frame.hitTest(NSPoint(x: right - 151, y: y - 100)))
+            #expect(preview is NSScrollView || preview.enclosingScrollView != nil)
+            for inset: CGFloat in [151, 114, 77, 40] {
+                #expect(frame.hitTest(NSPoint(x: right - inset, y: y)) === content)
+            }
+            let favorite = image.isFavorite
+            try click(window, x: right - 151, y: y)
+            #expect(image.isFavorite != favorite)
+        }
     }
 
     @Test func nativeWindowFiltersScopeAndSearch() async throws {

@@ -1,6 +1,15 @@
 import AppKit
 
 enum PinLayout {
+    static func shouldDock(_ frame: CGRect, displays: [CGRect]) -> Bool {
+        guard !frame.isEmpty, !displays.isEmpty else { return false }
+        let visible = displays.reduce(CGFloat.zero) { sum, display in
+            let part = frame.intersection(display)
+            return sum + part.width * part.height
+        }
+        return visible <= frame.width * frame.height * 0.2
+    }
+
     // Align nearby sides or leave a narrow gutter between adjacent windows.
     static func aligned(_ frame: CGRect, to others: [CGRect], in area: CGRect) -> CGRect {
         func nearest(_ offsets: [CGFloat]) -> CGFloat {

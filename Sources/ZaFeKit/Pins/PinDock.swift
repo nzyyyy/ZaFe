@@ -106,6 +106,7 @@ enum PinDockEdge: String, Codable, CaseIterable {
 final class PinDockTab: NSPanel {
     let edge: PinDockEdge
     var onExpand: (() -> Void)?
+    var onDrag: ((CGPoint, Bool) -> Void)?
     private(set) var reserved = false
     private var retraction: Task<Void, Never>?
     var selected: UUID?
@@ -228,10 +229,34 @@ final class PinDockTab: NSPanel {
 
     private final class TabButton: NSButton {
         var pressedPoint: CGPoint?
+        private var dragging = false
+
         override func mouseDown(with event: NSEvent) {
+            guard let tab = window as? PinDockTab, tab.onDrag != nil else {
+                super.mouseDown(with: event)
+                return
+            }
+            tab.hover?.cancel()
             pressedPoint = event.locationInWindow
-            defer { pressedPoint = nil }
-            super.mouseDown(with: event)
+            dragging = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let tab = window as? PinDockTab, let start = pressedPoint else { return }
+            let point = event.locationInWindow
+            guard dragging || hypot(point.x - start.x, point.y - start.y) >= 4 else { return }
+            dragging = true
+            tab.onDrag?(tab.convertPoint(toScreen: point), false)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard let tab = window as? PinDockTab, pressedPoint != nil else { return }
+            defer { pressedPoint = nil; dragging = false }
+            if dragging {
+                tab.onDrag?(tab.convertPoint(toScreen: event.locationInWindow), true)
+            } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
+                tab.expand()
+            }
         }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

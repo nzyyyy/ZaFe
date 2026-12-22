@@ -409,7 +409,6 @@ struct NativeTranslationPanel: View {
         .foregroundStyle(style.ink)
         .padding(.horizontal, 13)
         .frame(height: headerHeight)
-        .background(style.chrome)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(style.line).frame(height: 1)

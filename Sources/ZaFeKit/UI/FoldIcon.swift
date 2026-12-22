@@ -56,6 +56,7 @@ struct FoldIcon: View {
         case "magnifyingglass": "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M16 16l5 5"
         case "plus": "M12 4v16M4 12h16"
         case "doc.on.doc", "document.on.document": "M8 8h12v13H8zM4 16V3h11"
+        case "desktop.pin": "M8 5H2v13h20v-4M12 18v3m-4 0h8M11 3h11v8H11z"
         case "pin", "pin.fill": "M10 3h10v10l-3-1-5 5 1 4L3 11l4 1 5-5zM8 16l-5 5"
         case "eye", "rectangle.split.3x1", "arrow.up.left.and.arrow.down.right", "macwindow": "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"
         case "bolt", "list.bullet.rectangle": "M13 2L4 14h7l-1 8 10-13h-8z"

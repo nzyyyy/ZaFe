@@ -34,12 +34,25 @@ struct PinManagementTests {
         let second = try panel(shelf, frame: frame)
         let ids = try archive.load().map(\.id)
         try #require(ids.count == 2)
-        for window in [first, second] {
-            shelf.beginDrag(window)
+        for (id, window) in zip(ids, [first, second]) {
             window.setFrame(docked, display: true)
-            shelf.finishDrag()
+            try #require(shelf.stash(id))
         }
         let tab = try #require(shelf.tabs[ids[0]])
+        let source = try #require(shelf.tabs[ids[1]])
+        try #require(source !== tab)
+        let button = try #require(source.contentView)
+        let start = CGPoint(x: source.frame.width / 2, y: source.frame.height / 2)
+        let end = source.convertPoint(fromScreen: CGPoint(x: tab.frame.midX, y: tab.frame.midY))
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: source.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        button.mouseDown(with: try event(.leftMouseDown, start))
+        button.mouseDragged(with: try event(.leftMouseDragged, end))
+        #expect(shelf.tabs[ids[1]] !== tab)
+        button.mouseUp(with: try event(.leftMouseUp, end))
         try #require(shelf.tabs[ids[1]] === tab)
         #expect(tab.selected == ids[1])
         let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,

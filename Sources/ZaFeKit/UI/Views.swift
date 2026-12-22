@@ -51,7 +51,7 @@ struct RecordDetailView: View {
                             Button { host.perform(.edit, id: record.id) } label: { FoldIcon("square.and.pencil") }
                                 .help("独立编辑").accessibilityLabel("独立编辑")
                         } else {
-                            Button { host.perform(.pin, id: record.id) } label: { FoldIcon("pin") }
+                            Button { host.perform(.pin, id: record.id) } label: { FoldIcon("desktop.pin") }
                                 .help("贴到桌面").accessibilityLabel("贴到桌面")
                         }
                     } else if record.kind == .note {
@@ -63,7 +63,7 @@ struct RecordDetailView: View {
                         Button {
                             do { try controller.pinRecord(record) }
                             catch { controller.store.report(error, record: record) }
-                        } label: { FoldIcon("pin") }
+                        } label: { FoldIcon("desktop.pin") }
                             .help("贴到桌面").accessibilityLabel("贴到桌面")
                     }
                 }

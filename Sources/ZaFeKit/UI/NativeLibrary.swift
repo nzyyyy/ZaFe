@@ -97,6 +97,7 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
     private func install() {
         let host = LibraryHostingView(rootView: NativeLibraryView(model: self))
         host.sizingOptions = []
+        host.safeAreaRegions = []
         host.themeProvider = { [weak controller] in controller?.settings.workspaceTheme ?? .native }
         host.registerForDraggedTypes([.fileURL])
         window.contentView = host
@@ -508,6 +509,8 @@ final class NativeLibraryController: NSObject, LibraryWindowHost, NSWindowDelega
 
 struct NativeLibraryView: View {
     let model: NativeLibraryController
+    @State private var preferredListWidth: CGFloat?
+    @GestureState private var dragOffset: CGFloat = 0
     @State private var showScope = false
     @State private var draftSource: LibraryOptions.Source = .all
     @State private var draftFavorites = false
@@ -526,13 +529,34 @@ struct NativeLibraryView: View {
             GeometryReader { proxy in
                 let visible = controller.settings.sidebarVisible
                 let remaining = proxy.size.width - (visible ? 191 : 14)
+                let initial = preferredListWidth ?? remaining * (visible ? 0.32 : 0.36)
+                let base = Self.listWidth(initial, available: remaining)
+                let width = Self.listWidth(base + dragOffset, available: remaining)
                 HStack(spacing: 0) {
                     if visible { rail.frame(width: 184) }
                     HStack(spacing: 0) {
                         listPane(collapsed: !visible)
-                            .frame(width: max(285, remaining * (visible ? 0.32 : 0.36)))
-                            .overlay(alignment: .trailing) { divider }
+                            .frame(width: width)
                         detailPane.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .overlay(alignment: .leading) {
+                        // Keep the drag target clear of the list scroller.
+                        Rectangle().fill(style.line).frame(width: 1)
+                            .padding(.leading, 1).padding(.trailing, 7)
+                            .contentShape(Rectangle())
+                            .pointerStyle(.columnResize)
+                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .updating($dragOffset) { value, offset, _ in offset = value.translation.width }
+                                .onEnded { value in
+                                    preferredListWidth = Self.listWidth(base + value.translation.width, available: remaining)
+                                })
+                            .accessibilityElement()
+                            .accessibilityLabel("列表宽度")
+                            .accessibilityValue("\(Int(width)) 点")
+                            .accessibilityAdjustableAction { direction in
+                                preferredListWidth = Self.listWidth(base + (direction == .increment ? 20 : -20), available: remaining)
+                            }
+                            .offset(x: width - 2)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 15))
                     .padding([.vertical, .trailing], 7).padding(.leading, visible ? 0 : 7)
@@ -543,7 +567,6 @@ struct NativeLibraryView: View {
         .font(.system(size: 13)).foregroundStyle(style.ink)
         .foldShell(theme, glass: controller.settings.liquidGlassEnabled && !reduceTransparency)
         .workspaceTheme(theme)
-        .ignoresSafeArea()
         .alert(controller.pendingDeletion?.title ?? "删除记录？", isPresented: Binding(
             get: { controller.pendingDeletion?.origin == .manager },
             set: { if !$0, controller.pendingDeletion?.origin == .manager { controller.pendingDeletion = nil } }
@@ -556,6 +579,11 @@ struct NativeLibraryView: View {
         } message: { request in
             Text(request.message)
         }
+    }
+
+    static func listWidth(_ proposed: CGFloat, available: CGFloat) -> CGFloat {
+        // Preserve the detail width at the smallest three-column window.
+        max(285, min(proposed, available - 424))
     }
 
     private var divider: some View {
@@ -584,9 +612,9 @@ struct NativeLibraryView: View {
                 style.tool("plus", label: "新建便签") { controller.newNote(origin: .manager) }
             }
         }
-        // When collapsed the first list control must clear the zoom button.
-        .padding(.leading, controller.settings.sidebarVisible ? PanelScrollStyling.columnInset : 92)
-        .padding(.trailing, PanelScrollStyling.columnInset).frame(height: 61)
+        .padding(.horizontal, PanelScrollStyling.columnInset)
+        .frame(height: controller.settings.sidebarVisible ? 61 : 52)
+        .padding(.top, controller.settings.sidebarVisible ? 0 : 35)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: model.multiIDs.isEmpty)
         .alert("彻底删除 \(model.pendingPurge?.count ?? 0) 条记录？", isPresented: Binding(
             get: { model.pendingPurge != nil },

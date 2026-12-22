@@ -33,6 +33,40 @@ struct PinDockTests {
         }
     }
 
+    @Test func automaticDockCountsVisibleAreaAcrossDisplays() {
+        let left = CGRect(x: -1000, y: 0, width: 1000, height: 800)
+        let right = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let pin = CGRect(x: -20, y: 100, width: 100, height: 100)
+        #expect(!PinLayout.shouldDock(pin.offsetBy(dx: -1, dy: 0), displays: [left]))
+        #expect(PinLayout.shouldDock(pin, displays: [left]))
+        #expect(!PinLayout.shouldDock(pin, displays: [left, right]))
+        #expect(PinLayout.shouldDock(pin.offsetBy(dx: 1000, dy: 0), displays: [left, right]))
+        #expect(PinLayout.shouldDock(CGRect(x: -1040, y: -75, width: 100, height: 100), displays: [left, right]))
+    }
+
+    @MainActor @Test func releaseKeepsPartialPositionUntilEightyPercentOffscreen() throws {
+        _ = NSApplication.shared
+        let screen = try #require(NSScreen.screens.min { $0.frame.minX < $1.frame.minX })
+        let frame = CGRect(x: screen.frame.minX + 40, y: screen.visibleFrame.midY, width: 300, height: 160)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let shelf = PinShelf(directory: directory)
+        defer { shelf.stop() }
+        let old = Set(NSApp.windows.map(ObjectIdentifier.init))
+        try shelf.openImage(MarkupDocument.decode(samplePNG()), marks: [], near: frame)
+        let window = try #require(NSApp.windows.first { !old.contains(ObjectIdentifier($0)) && $0.title == "ZaFe 贴图" })
+        func release(_ percent: CGFloat) {
+            shelf.beginDrag(window)
+            window.setFrame(frame.offsetBy(dx: -40 - 3 * percent, dy: 0), display: true)
+            shelf.finishDrag()
+        }
+        release(79)
+        #expect(window.isVisible && shelf.tabs.isEmpty)
+        #expect(window.frame.minX == screen.frame.minX - 237)
+        release(80)
+        #expect(!window.isVisible && shelf.tabs.values.first?.edge == .left)
+    }
+
     @MainActor @Test func dragDockHideRestoreAndDetach() async throws {
         _ = NSApplication.shared
         let screen = try #require(NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) })
@@ -50,14 +84,20 @@ struct PinDockTests {
         try shelf.openImage(MarkupDocument.decode(samplePNG()), marks: [], near: frame)
         let window = try #require(NSApp.windows.first { !previous.contains(ObjectIdentifier($0)) && $0.title == "ZaFe 贴图" })
         let id = try #require(archive.load().first?.id)
+        let snapped = edge.snapped(frame, in: area)
         shelf.beginDrag(window)
-        window.setFrame(edge.snapped(frame, in: area), display: true)
+        window.setFrame(snapped, display: true)
         shelf.finishDrag()
+        #expect(window.isVisible && shelf.tabs[id] == nil)
+        let menu = try #require((window.contentView as? PinBody)?.menu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        let item = try #require(menu.item(withTitle: "收纳到边缘"))
+        menu.performActionForItem(at: menu.index(of: item))
         let tab = try #require(shelf.tabs[id])
         #expect(tab.isVisible && !window.isVisible)
         #expect(tab.edge == edge)
         shelf.expand(id)
-        #expect(window.isVisible && !tab.isVisible)
+        #expect(window.isVisible && tab.isVisible)
         shelf.setPinsVisible(false)
         #expect(!window.isVisible && !tab.isVisible)
         shelf.setPinsVisible(true)
@@ -78,7 +118,7 @@ struct PinDockTests {
         #expect(newTab.isVisible && !newWindow.isVisible)
         restored.expand(id)
         restored.beginDrag(newWindow)
-        newWindow.setFrame(frame, display: true)
+        newWindow.setFrame(newWindow.frame.offsetBy(dx: 2, dy: 2), display: true)
         restored.finishDrag()
         #expect(newWindow.isVisible && restored.tabs[id] == nil)
         restored.setPinsVisible(false)
@@ -130,7 +170,7 @@ struct PinDockTests {
         menu.performActionForItem(at: menu.index(of: item))
         try #require(body.tools != nil)
         try await Task.sleep(for: .milliseconds(650))
-        #expect(panel.isVisible && !tab.isVisible)
+        #expect(panel.isVisible && tab.isVisible)
         restored.setPinsVisible(false)
         restored.setPinsVisible(true)
         restored.expand(saved.id)
@@ -161,7 +201,7 @@ struct PinDockTests {
         #expect(window.isVisible && window.ignoresMouseEvents)
         shelf.undock(pin.id)
         #expect(shelf.tabs[pin.id] != nil)
-        for _ in 0..<25 where !tab.isVisible { try await Task.sleep(for: .milliseconds(60)) }
+        for _ in 0..<25 where window.isVisible { try await Task.sleep(for: .milliseconds(60)) }
         #expect(tab.isVisible && !window.isVisible)
         shelf.disablePassThrough()
         #expect(!window.ignoresMouseEvents)
