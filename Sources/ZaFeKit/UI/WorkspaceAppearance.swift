@@ -1,28 +1,99 @@
 import AppKit
 import SwiftUI
 
-enum WorkspaceTheme: String, CaseIterable, Identifiable {
-    case native, light, dark
+struct WorkspaceTheme: Hashable, CaseIterable {
+    enum Mode: String, CaseIterable {
+        case native, light, dark
 
-    var id: Self { self }
-    var title: String {
-        switch self {
-        case .native: "跟随系统"
-        case .light: "浅色"
-        case .dark: "深色"
+        var title: String {
+            switch self {
+            case .native: "跟随系统"
+            case .light: "浅色"
+            case .dark: "深色"
+            }
         }
     }
 
-    init(preference: String?) {
-        switch preference {
-        case "paper", "comic", "geometry", "collage", "light": self = .light
-        case "graphite", "pixel", "blueprint", "deco", "dark": self = .dark
-        default: self = .native
+    enum Preset: String, CaseIterable {
+        case violet, cobalt, teal, terracotta, berry
+
+        var title: String {
+            switch self {
+            case .violet: "折光紫"
+            case .cobalt: "钴蓝"
+            case .teal: "松石绿"
+            case .terracotta: "陶土橙"
+            case .berry: "莓果红"
+            }
         }
+
+        struct Colors {
+            let accent, selection, canvas, surface, rail, ink, muted: UInt32
+        }
+
+        var colors: (light: Colors, dark: Colors, detail: UInt32) {
+            switch self {
+            case .violet:
+                (Colors(accent: 0x6945ad, selection: 0xeee9fc, canvas: 0xfffefd, surface: 0xf8f6f8,
+                        rail: 0xeeeaf1, ink: 0x292530, muted: 0x6d6677),
+                 Colors(accent: 0xc8acff, selection: 0x433859, canvas: 0x25222b, surface: 0x2b2832,
+                        rail: 0x211e27, ink: 0xf8f5fa, muted: 0xbbb4c6),
+                 0xe3f678)
+            case .cobalt:
+                (Colors(accent: 0x2453cf, selection: 0xe4ecff, canvas: 0xfcfcff, surface: 0xf3f6fc,
+                        rail: 0xebf0f9, ink: 0x19243b, muted: 0x59667c),
+                 Colors(accent: 0x91b6ff, selection: 0x233d68, canvas: 0x161f30, surface: 0x1d293e,
+                        rail: 0x121a29, ink: 0xedf3ff, muted: 0xb0bfd9),
+                 0xffb773)
+            case .teal:
+                (Colors(accent: 0x00746a, selection: 0xd9f3ec, canvas: 0xfafdfb, surface: 0xf0f7f4,
+                        rail: 0xe5f0ec, ink: 0x18312e, muted: 0x506965),
+                 Colors(accent: 0x6ee0c9, selection: 0x184942, canvas: 0x142623, surface: 0x1b302c,
+                        rail: 0x101f1d, ink: 0xeaf9f5, muted: 0xafc9c2),
+                 0xf2d281)
+            case .terracotta:
+                (Colors(accent: 0xaf4726, selection: 0xfbe6da, canvas: 0xfffaf4, surface: 0xfaf2e9,
+                        rail: 0xf5ebe1, ink: 0x38251f, muted: 0x735f54),
+                 Colors(accent: 0xffa57d, selection: 0x5a3326, canvas: 0x2d211d, surface: 0x382b25,
+                        rail: 0x251b18, ink: 0xfff2e9, muted: 0xd4b9a9),
+                 0xa8dad3)
+            case .berry:
+                (Colors(accent: 0xa52b53, selection: 0xfbe4ec, canvas: 0xfffbfa, surface: 0xfbf3f5,
+                        rail: 0xf6eaef, ink: 0x36222b, muted: 0x715b65),
+                 Colors(accent: 0xff95b5, selection: 0x59283d, canvas: 0x2c1d25, surface: 0x372630,
+                        rail: 0x24181f, ink: 0xfff0f6, muted: 0xd6b7c6),
+                 0xf5cb9d)
+            }
+        }
+    }
+
+    let mode: Mode
+    let preset: Preset
+
+    static let native = WorkspaceTheme(mode: .native)
+    static let light = WorkspaceTheme(mode: .light)
+    static let dark = WorkspaceTheme(mode: .dark)
+    static let allCases = Preset.allCases.flatMap { preset in
+        Mode.allCases.map { WorkspaceTheme(mode: $0, preset: preset) }
+    }
+    var rawValue: String { preset == .violet ? mode.rawValue : "\(mode.rawValue)-\(preset.rawValue)" }
+
+    init(mode: Mode, preset: Preset = .violet) {
+        self.mode = mode
+        self.preset = preset
+    }
+
+    init(preference: String?, preset: String?) {
+        switch preference {
+        case "paper", "comic", "geometry", "collage", "light": mode = .light
+        case "graphite", "pixel", "blueprint", "deco", "dark": mode = .dark
+        default: mode = .native
+        }
+        self.preset = preset.flatMap(Preset.init(rawValue:)) ?? .violet
     }
 
     var appearanceName: NSAppearance.Name? {
-        switch self {
+        switch mode {
         case .native: nil
         case .light: .aqua
         case .dark: .darkAqua
@@ -30,7 +101,7 @@ enum WorkspaceTheme: String, CaseIterable, Identifiable {
     }
 
     func color(_ light: UInt32, _ dark: UInt32) -> NSColor {
-        switch self {
+        switch mode {
         case .light: return Palette.color(light)
         case .dark: return Palette.color(dark)
         case .native:
@@ -49,21 +120,26 @@ enum WorkspaceTheme: String, CaseIterable, Identifiable {
         }
     }
 
-    private static let palettes = Dictionary(uniqueKeysWithValues: allCases.map { mode in
-        let ink = mode.color(0x292530, 0xf8f5fa)
-        let base = mode.color(0xf8f6f8, 0x2b2832)
-        let muted = mode.color(0x6d6677, 0xbbb4c6)
-        let accent = mode.color(0x6945ad, 0xc8acff)
-        return (mode, Palette(canvas: mode.color(0xfffefd, 0x25222b), surface: base,
-                              rail: mode.color(0xeeeaf1, 0x211e27), control: base,
-                              ink: ink, muted: muted, line: mode.color(0x292530, 0xeee7ff).withAlphaComponent(0.12),
-                              accent: accent, selection: mode.color(0xeee9fc, 0x433859),
-                              onAccent: mode.color(0xfffefd, 0x292530), thumb: muted, thumbHover: accent))
+    private static let palettes = Dictionary(uniqueKeysWithValues: allCases.map { theme in
+        let (light, dark, _) = theme.preset.colors
+        let ink = theme.color(light.ink, dark.ink)
+        let base = theme.color(light.surface, dark.surface)
+        let muted = theme.color(light.muted, dark.muted)
+        let accent = theme.color(light.accent, dark.accent)
+        let line = theme.color(light.ink, theme.preset == .violet ? 0xeee7ff : dark.ink)
+        return (theme, Palette(canvas: theme.color(light.canvas, dark.canvas), surface: base,
+                               rail: theme.color(light.rail, dark.rail), control: base,
+                               ink: ink, muted: muted, line: line.withAlphaComponent(0.12),
+                               accent: accent, selection: theme.color(light.selection, dark.selection),
+                               onAccent: theme.color(light.canvas, light.ink), thumb: muted, thumbHover: accent))
     })
     var palette: Palette? { Self.palettes[self] }
-    var brand: Color { Color(nsColor: color(0x292530, 0xe3f678)) }
+    var detail: Color { Color(nsColor: Palette.color(preset.colors.detail)) }
+    var darkInk: Color { Color(nsColor: Palette.color(preset.colors.light.ink)) }
+    var nsBrand: NSColor { color(preset.colors.light.ink, preset.colors.detail) }
+    var brand: Color { Color(nsColor: nsBrand) }
     var onBrand: Color { Color(nsColor: nsOnAccent) }
-    var highlight: Color { Color(nsColor: color(0xe3f678, 0x292530)) }
+    var highlight: Color { Color(nsColor: color(preset.colors.detail, preset.colors.light.ink)) }
     var canvas: Color { Color(nsColor: palette?.canvas ?? .textBackgroundColor) }
     var surface: Color { Color(nsColor: palette?.surface ?? .windowBackgroundColor) }
     var rail: Color { Color(nsColor: palette?.rail ?? .windowBackgroundColor) }

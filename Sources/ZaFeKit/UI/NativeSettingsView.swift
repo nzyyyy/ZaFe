@@ -377,12 +377,13 @@ struct NativeSettingsView: View {
     private var appearanceContent: some View {
         VStack(spacing: 22) {
             HStack(spacing: 9) {
-                ForEach(WorkspaceTheme.allCases) { mode in
+                ForEach(WorkspaceTheme.Mode.allCases, id: \.self) { appearance in
+                    let mode = WorkspaceTheme(mode: appearance, preset: theme.preset)
                     let selected = theme == mode
                     Button { model.setTheme(mode) } label: {
                         VStack(spacing: 6) {
                             FoldSample(mode: mode)
-                            Text(mode.title).font(.system(size: 14, weight: .medium))
+                            Text(appearance.title).font(.system(size: 14, weight: .medium))
                         }
                         .foregroundStyle(selected ? theme.accent : theme.ink)
                         .padding(8)
@@ -391,6 +392,38 @@ struct NativeSettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            WorkspaceDivider()
+            VStack(alignment: .leading, spacing: 10) {
+                Text("主题配色").font(.headline)
+                HStack(spacing: 8) {
+                    ForEach(WorkspaceTheme.Preset.allCases, id: \.self) { preset in
+                        let sample = WorkspaceTheme(mode: theme.mode, preset: preset)
+                        let selected = theme == sample
+                        Button { model.setTheme(sample) } label: {
+                            VStack(spacing: 6) {
+                                HStack(spacing: 0) {
+                                    sample.accent.frame(width: 26)
+                                        .overlay {
+                                            if selected {
+                                                FoldIcon("checkmark").foregroundStyle(sample.onBrand)
+                                            }
+                                        }
+                                    sample.detail.frame(width: 12)
+                                }
+                                .frame(height: 22).clipShape(FoldShape(radius: 5))
+                                Text(preset.title).font(.system(size: 13, weight: .medium))
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .foregroundStyle(selected ? theme.accent : theme.ink)
+                            .background(selected ? theme.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(selected ? theme.accent : theme.line) }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
                 }
             }
             WorkspaceDivider()
@@ -960,14 +993,16 @@ private struct DestinationRowButtonStyle: ButtonStyle {
 }
 
 private struct FoldSwitch: ToggleStyle {
+    @Environment(\.workspaceTheme) private var theme
+
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             RoundedRectangle(cornerRadius: 4)
-                .fill(configuration.isOn ? Color(nsColor: WorkspaceTheme.Palette.color(0x292530)) : .white)
+                .fill(configuration.isOn ? theme.darkInk : .white)
                 .frame(width: 12, height: 12)
                 .frame(width: 26, alignment: configuration.isOn ? .trailing : .leading)
                 .padding(3)
-                .background(Color(nsColor: WorkspaceTheme.Palette.color(configuration.isOn ? 0xe3f678 : 0x938c9c)),
+                .background(configuration.isOn ? theme.detail : Color(nsColor: WorkspaceTheme.Palette.color(0x938c9c)),
                             in: RoundedRectangle(cornerRadius: 6))
                 .padding(.vertical, 6)
         }.buttonStyle(.plain).accessibilityValue(configuration.isOn ? "开启" : "关闭")
@@ -978,10 +1013,10 @@ private struct FoldSample: View {
     let mode: WorkspaceTheme
     var body: some View {
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: WorkspaceTheme.Palette.color(0x38303f)))
+            RoundedRectangle(cornerRadius: 5).fill(mode.darkInk)
                 .frame(width: 28)
                 .overlay(alignment: .top) {
-                    RoundedRectangle(cornerRadius: 4).fill(Color(nsColor: WorkspaceTheme.Palette.color(0xe3f678))).frame(height: 14)
+                    RoundedRectangle(cornerRadius: 4).fill(mode.detail).frame(height: 14)
                 }
             VStack(spacing: 8) {
                 ForEach(0..<4) { _ in Capsule().fill(mode.muted.opacity(0.26)).frame(height: 4) }
@@ -989,8 +1024,9 @@ private struct FoldSample: View {
         }
         .padding(10).frame(height: 78)
         .background {
-            if mode == .native {
-                LinearGradient(colors: [WorkspaceTheme.light.rail, WorkspaceTheme.dark.rail],
+            if mode.mode == .native {
+                LinearGradient(colors: [WorkspaceTheme(mode: .light, preset: mode.preset).rail,
+                                        WorkspaceTheme(mode: .dark, preset: mode.preset).rail],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             } else { mode.rail }
         }

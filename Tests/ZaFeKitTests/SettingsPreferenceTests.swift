@@ -306,6 +306,28 @@ struct SettingsPreferenceTests {
         #expect(!AppSettings(defaults: defaults).smartSelectionEnabled)
     }
 
+    @Test func workspacePresetsKeepModeAndHaveDistinctAccents() {
+        let defaults = MemoryDefaults()
+        defaults.set("dark", forKey: "appearanceMode")
+        defaults.set("unknown", forKey: "appearancePreset")
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.workspaceTheme == .dark)
+
+        for mode in WorkspaceTheme.Mode.allCases {
+            let themes = WorkspaceTheme.allCases.filter { $0.mode == mode }
+            #expect(themes.count == 5)
+            for theme in themes {
+                settings.workspaceTheme = theme
+                #expect(defaults.string(forKey: "appearanceMode") == mode.rawValue)
+                #expect(defaults.string(forKey: "appearancePreset") == theme.preset.rawValue)
+                #expect(theme.appearanceName == WorkspaceTheme(mode: mode).appearanceName)
+            }
+            if mode != .native {
+                #expect(Set(themes.map(\.nsAccent)).count == 5)
+            }
+        }
+    }
+
     @Test func workspaceAppearancePreferencesRoundTripIndependently() {
         let defaults = MemoryDefaults()
         let settings = AppSettings(defaults: defaults)

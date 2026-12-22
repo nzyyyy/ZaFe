@@ -12,7 +12,6 @@ extension WorkspaceTheme {
     var nsSelection: NSColor { palette?.selection ?? .selectedControlColor }
     var nsOnAccent: NSColor { palette?.onAccent ?? .white }
 
-    var nsBrand: NSColor { color(0x292530, 0xe3f678) }
     var nsChrome: NSColor { nsCanvas }
     var nsChromeInk: NSColor { nsInk }
     var frameBorderWidth: CGFloat { 1 }
